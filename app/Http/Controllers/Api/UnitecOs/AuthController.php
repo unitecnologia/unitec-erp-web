@@ -158,16 +158,32 @@ class AuthController
      */
     private function userPayload(User $user): array
     {
-        $user->loadMissing(['vendedor', 'empresa']);
+        $user->loadMissing(['vendedor.estoqueCadastro', 'empresa']);
 
         $bloquearEstoqueNegativo = (bool) ($user->empresa?->param_geral_bloquear_estoque_negativo ?? false);
+        $empresa = $user->empresa;
+        $empresaNome = trim((string) (
+            $empresa?->fantasia
+            ?: $empresa?->nome
+            ?: $empresa?->razao_social
+            ?: ''
+        ));
+        $estoque = $user->vendedor?->estoqueCadastro;
+        $estoqueId = $user->vendedor?->estoque_id ? (int) $user->vendedor->estoque_id : null;
+        $estoqueNome = trim((string) ($estoque?->nome ?? ''));
+        if ($estoqueNome === '' && $estoqueId !== null) {
+            $estoqueNome = 'Estoque #'.$estoqueId;
+        }
 
         return [
             'id' => $user->id,
             'name' => $user->name,
             'empresa_id' => (int) $user->empresa_id,
+            'empresa_nome' => $empresaNome !== '' ? mb_strtoupper($empresaNome, 'UTF-8') : null,
             'vendedor_id' => $user->vendedor_id,
             'tecnico' => $user->vendedor?->nome ?? $user->name,
+            'estoque_id' => $estoqueId,
+            'estoque_nome' => $estoqueNome !== '' ? mb_strtoupper($estoqueNome, 'UTF-8') : null,
             // Informativo para o app (alerta). Baixa de estoque só no faturamento ERP.
             'bloquear_estoque_negativo' => $bloquearEstoqueNegativo,
         ];

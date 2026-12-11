@@ -12,7 +12,8 @@ App OS **1.0.7+13** homologado (canal próprio `unitec-os-app`; não faz parte d
 - Unitec OS API — histórico: filtros em `GET /api/v1/unitec-os/ordens`
   (`cliente_id`, `cliente`, `equipamento`, `placa`, `excluir_id`), sempre dentro do `scopedQuery` (empresa + técnico).
 - Payload OS: campo `cliente_id` em `OrdemServicoApiPayload`.
-- Commit de referência: `206ef08d`.
+- Auth `/auth/login` e `/auth/me`: `empresa_nome`, `estoque_id`, `estoque_nome` para o cabeçalho do App OS.
+- Commit de referência: `206ef08d` (+ auth header fields).
 
 ### Já publicado em 6.4.1.286 (manter no pacote FULL; clientes com 286 já têm)
 
