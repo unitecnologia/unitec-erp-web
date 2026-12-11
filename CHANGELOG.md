@@ -1,6 +1,8 @@
 # Changelog — Unitec ERP
 
-## 6.4.1.285 (DEV — aguardando autorização para publicação oficial)
+## 6.4.1.286 (oficial — canal `update`)
+
+Publicação oficial completa com as melhorias e correções homologadas em DEV (base 6.4.1.285).
 
 ### PDV
 - Acesso Rápido (F3): abas Favoritos/grupos com até 30 atalhos; fotos; modal Livewire isolado (sem remorph do PDV); preços/promoções em lote; miniaturas com cache (fallback para foto original); grupos só na edição.
@@ -28,7 +30,7 @@
 - Licença: tolerância emergencial de comunicação (`emergency_days`).
 - Seletores de vendedor/estoque na barra do PDV; combo compartilhado de vendedor.
 
-### Migrations (próxima atualização oficial)
+### Migrations (aplicadas no update oficial)
 - `2026_11_25_220000_create_lojas_virtuais_tables`
 - `2026_11_26_140000_create_etiqueta_modelos_table`
 - `2026_12_09_120000_add_controle_taxas_cartao_and_cartao_taxas_table`
@@ -37,3 +39,6 @@
 - `2026_12_09_170000_add_param_pdv_habilitar_acrescimo_to_empresas`
 - `2026_12_10_140000_add_ordem_servico_to_estoque_reservas`
 - `2026_12_10_220000_add_abas_to_pdv_acesso_rapido_table`
+
+## 6.4.1.285
+Snapshot DEV consolidado (PDV, cartão, fiscal, OS, lojas, etiquetas). Substituído no canal `update` pela 6.4.1.286.
