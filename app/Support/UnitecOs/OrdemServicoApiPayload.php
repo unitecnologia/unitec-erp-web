@@ -109,6 +109,7 @@ final class OrdemServicoApiPayload
             'id' => (int) $os->id,
             'empresa_id' => (int) ($os->empresa_id ?? 0),
             'numero_os' => (string) $os->numero,
+            'cliente_id' => $os->cliente_id ? (int) $os->cliente_id : null,
             'cliente' => $os->clienteNome(),
             'telefone' => (string) ($os->fone1 ?: $os->fone2 ?: ''),
             'endereco' => self::endereco($os),

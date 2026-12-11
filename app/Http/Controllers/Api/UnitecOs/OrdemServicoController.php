@@ -44,6 +44,50 @@ class OrdemServicoController
             $query->where('updated_at', '>', $since);
         }
 
+        // Histórico / filtros leves — sempre dentro do scopedQuery (empresa + técnico).
+        $clienteId = (int) $request->query('cliente_id', 0);
+        if ($clienteId > 0) {
+            $query->where('cliente_id', $clienteId);
+        }
+
+        $clienteNome = trim((string) $request->query('cliente', ''));
+        if ($clienteNome !== '') {
+            $like = '%'.$clienteNome.'%';
+            $query->where(function ($q) use ($like): void {
+                $q->where('nome', 'like', $like)
+                    ->orWhereHas('cliente', function ($c) use ($like): void {
+                        $c->where('nome_razao', 'like', $like)
+                            ->orWhere('apelido_fantasia', 'like', $like);
+                    });
+            });
+        }
+
+        $equipamento = trim((string) $request->query('equipamento', ''));
+        if ($equipamento !== '') {
+            $likeEq = '%'.$equipamento.'%';
+            $query->where(function ($q) use ($likeEq): void {
+                $q->where('descricao', 'like', $likeEq)
+                    ->orWhere('marca', 'like', $likeEq)
+                    ->orWhere('modelo', 'like', $likeEq)
+                    ->orWhere('marca_veiculo', 'like', $likeEq)
+                    ->orWhere('modelo_veiculo', 'like', $likeEq)
+                    ->orWhere('numero_serie', 'like', $likeEq);
+            });
+        }
+
+        $placa = preg_replace('/[\s\-]/', '', mb_strtoupper(trim((string) $request->query('placa', '')), 'UTF-8')) ?? '';
+        if ($placa !== '') {
+            $query->where(function ($q) use ($placa): void {
+                $q->whereRaw("REPLACE(REPLACE(UPPER(COALESCE(placa,'')), '-', ''), ' ', '') = ?", [$placa])
+                    ->orWhereRaw("REPLACE(REPLACE(UPPER(COALESCE(placa_veiculo,'')), '-', ''), ' ', '') = ?", [$placa]);
+            });
+        }
+
+        $excluirId = (int) $request->query('excluir_id', 0);
+        if ($excluirId > 0) {
+            $query->where('id', '!=', $excluirId);
+        }
+
         $limit = max(1, min(500, (int) $request->query('limit', 200)));
         $page = max(1, (int) $request->query('page', 1));
 

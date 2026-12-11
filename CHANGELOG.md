@@ -1,5 +1,12 @@
 # Changelog — Unitec ERP
 
+## Próxima oficial (DEV — ainda não publicar)
+
+Pendências já no código DEV para o próximo pacote `update` (quando autorizado):
+
+- Unitec OS API: filtros de histórico em `GET /api/v1/unitec-os/ordens` (`cliente_id`, `cliente`, `equipamento`, `placa`, `excluir_id`) e `cliente_id` no payload.
+- Migration de reservas OS `2026_12_10_140000_add_ordem_servico_to_estoque_reservas` **já foi** incluída em 6.4.1.286; clientes com essa versão já a aplicam. Próximas oficiais mantêm o arquivo no pacote FULL (pasta `database/migrations`).
+
 ## 6.4.1.286 (oficial — canal `update`)
 
 Publicação oficial completa com as melhorias e correções homologadas em DEV (base 6.4.1.285).
