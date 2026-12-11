@@ -12,6 +12,7 @@ use App\Support\Erp\BrDecimal;
 use App\Support\Erp\ErpFormReturnUrl;
 use App\Support\Erp\ErpScreen;
 use App\Support\Erp\ErpUppercase;
+use App\Support\Erp\Printing\Documents\Gondola50x30EtiquetaPrintDocument;
 use App\Support\Erp\Printing\Documents\GondolaEtiquetaPrintDocument;
 use App\Support\Erp\Printing\EtiquetasPrintPrefs;
 use App\Support\Erp\Printing\PrintFacade;
@@ -790,7 +791,7 @@ trait ErpProductFormPage
             return;
         }
 
-        if ($modelo !== 'gondola') {
+        if (! in_array($modelo, ['gondola', 'gondola_50x30'], true)) {
             Notification::make()
                 ->title('Configure o modelo e a impressora na tela de Impressão de Etiquetas.')
                 ->warning()
@@ -808,6 +809,7 @@ trait ErpProductFormPage
             'codigo_barras' => (string) ($product->codigo_barras ?? ''),
             'descricao' => (string) ($product->descricao ?? ''),
             'preco' => $preco,
+            'unidade' => (string) ($product->unidade ?? 'UN'),
             'quantidade' => 1,
         ]];
 
@@ -830,7 +832,9 @@ trait ErpProductFormPage
             return;
         }
 
-        $document = new GondolaEtiquetaPrintDocument($itens);
+        $document = $modelo === 'gondola_50x30'
+            ? new Gondola50x30EtiquetaPrintDocument($itens)
+            : new GondolaEtiquetaPrintDocument($itens);
         $payload = $document->buildEscPosPayload($target);
         $printer = $payload['printer'] ?? null;
         $raw = $payload['raw_base64'] ?? '';

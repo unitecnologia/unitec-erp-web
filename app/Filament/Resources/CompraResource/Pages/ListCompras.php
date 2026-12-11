@@ -1059,11 +1059,7 @@ JS);
             return;
         }
 
-        $produto = Product::query()
-            ->where('codigo', $term)
-            ->orWhere('codigo_barras', $term)
-            ->orWhere('referencia', $term)
-            ->first();
+        $produto = app(\App\Support\Erp\ProductExactLookupService::class)->findUnique($term, somenteAtivos: false);
 
         if ($produto) {
             $this->selectLancamentoRomaneioProduto((int) $produto->id);

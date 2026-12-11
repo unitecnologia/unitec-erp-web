@@ -6,12 +6,15 @@ use App\Filament\Pages\Dashboard;
 use App\Filament\Resources\PersonResource;
 use App\Filament\Resources\ProductResource;
 use App\Models\CaixaConta;
+use App\Models\Vendedor;
 use App\Support\Erp\CloudflaredStatus;
 use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\ErpScreen;
 use App\Support\Erp\Pdv\PdvMesaService;
 use App\Support\Erp\Pdv\PdvMesaSessao;
+use App\Support\Erp\VendedorAtivoEmpresa;
+use App\Support\Erp\VendedorEstoque;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
 
@@ -39,6 +42,7 @@ trait ManagesPdvUi
     use ManagesPdvReimprimirNfce;
     use ManagesPdvRemoverItens;
     use ManagesPdvSerial;
+    use ManagesPdvStatusBarSelects;
     use ManagesPdvTabelaPreco;
     use ManagesPdvVenda {
         ManagesPdvVenda::afterBoletoPosDocumentoFluxo insteadof ManagesBoletoPosDocumentoPrompt;
@@ -247,6 +251,7 @@ trait ManagesPdvUi
     {
         $this->loadVendedorFromSession();
         $this->loadPdvPriceTableFromSession();
+        $this->loadPdvEstoqueFromSession();
         $this->loadCaixaFromDatabase();
     }
 
@@ -277,8 +282,11 @@ trait ManagesPdvUi
             $this->prepareSangriaFormOnOpen();
         }
 
+        // Acesso Rápido (F3): Livewire isolado — não remorpha o PDV.
         if ($modal === 'acesso_rapido') {
-            $this->prepareAcessoRapidoOnOpen();
+            $this->openAcessoRapidoModalIsolado();
+
+            return;
         }
 
         $this->activeModal = $modal;
@@ -293,16 +301,13 @@ trait ManagesPdvUi
 
     public function closePdvModal(): void
     {
-        if ($this->activeModal === 'acesso_rapido' && ($this->acessoRapidoEditando ?? false)) {
-            $this->saveAcessoRapidoToDb();
-            $this->acessoRapidoEditando = false;
-            $this->acessoRapidoBusca = '';
-            $this->acessoRapidoBuscaResults = [];
-            $this->acessoRapidoSlotAlvo = null;
+        if ($this->activeModal === 'acesso_rapido') {
+            $this->dispatch('erp-pdv-acesso-rapido-close')->to(\App\Livewire\Erp\PdvAcessoRapidoModal::class);
         }
 
         $wasSair = $this->activeModal === 'sair';
         $wasFinalizar = $this->activeModal === 'finalizar';
+        $wasAcessoRapido = $this->activeModal === 'acesso_rapido';
 
         if ($this->fechamentoMoedasModalOpen ?? false) {
             $this->fechamentoMoedasModalOpen = false;
@@ -320,6 +325,13 @@ trait ManagesPdvUi
         if ($wasSair) {
             $this->skipRender();
             $this->dispatch('erp-pdv-sair-closed');
+            $this->dispatch('erp-pdv-focus-search');
+
+            return;
+        }
+
+        if ($wasAcessoRapido) {
+            $this->skipRender();
             $this->dispatch('erp-pdv-focus-search');
 
             return;
@@ -391,6 +403,18 @@ trait ManagesPdvUi
 
             if ($this->activeModal === 'excluir_item') {
                 $this->cancelExcluirItemCupom();
+
+                return;
+            }
+
+            if ($this->activeModal === 'status_vendedor') {
+                $this->cancelStatusVendedor();
+
+                return;
+            }
+
+            if ($this->activeModal === 'status_estoque') {
+                $this->cancelStatusEstoque();
 
                 return;
             }
@@ -626,23 +650,58 @@ trait ManagesPdvUi
     }
 
     /**
+     * Barra inferior do PDV: Empresa + Vendedor/Caixa/Estoque/Tabela + Usuário/Data/Hora.
+     *
      * @return array<string, mixed>
      */
     public function getPdvStatusBarProperty(): array
     {
         $user = Auth::user();
-        $conta = trim((string) ($user?->defaultCaixaContaNome(ErpContext::currentEmpresaId()) ?? ''));
         $empresaNome = trim((string) (ErpContext::currentEmpresa()?->nome ?? ''));
+        $ctx = $this->caixaModalContexto;
+        $caixa = trim((string) ($ctx['caixa'] ?? ''));
+
+        if ($caixa === '' || $caixa === 'SEM CAIXA PDV VINCULADO') {
+            $fallback = trim((string) ($user?->defaultCaixaContaNome(ErpContext::currentEmpresaId()) ?? ''));
+            $caixa = $fallback !== '' ? mb_strtoupper($fallback, 'UTF-8') : CaixaConta::NOME_CAIXA_GERAL;
+        }
+
+        $vendedorLabel = trim($this->statusBarVendedorLabel());
+
+        if ($vendedorLabel === '') {
+            $vendedorId = (int) ($this->vendedorId ?? 0);
+            $vendedorLabel = trim((string) ($this->vendedor ?? ''));
+
+            if ($vendedorId > 0) {
+                $vendedor = Vendedor::query()->with('rhFuncionario')->find($vendedorId);
+
+                if ($vendedor) {
+                    $vendedorLabel = VendedorAtivoEmpresa::rotulo($vendedor);
+                }
+            }
+        }
+
+        $estoqueLabel = trim((string) ($this->pdvEstoqueLabel ?? ''));
+
+        if ($estoqueLabel === '') {
+            $estoque = VendedorEstoque::fromVendedorId((int) ($this->vendedorId ?? 0) ?: null);
+            $estoqueLabel = trim((string) ($estoque['label'] ?? ''));
+        }
 
         return [
             'empresa' => $empresaNome !== ''
                 ? mb_strtoupper($empresaNome, 'UTF-8')
                 : '—',
-            'conta' => $conta !== '' ? $conta : CaixaConta::NOME_CAIXA_GERAL,
+            'caixa' => $caixa !== '' ? $caixa : '—',
+            'conta' => $caixa !== '' ? $caixa : '—',
             'usuario' => $user?->name ?? 'USUARIO',
-            'vendedor' => $this->vendedor,
+            'vendedor' => $vendedorLabel !== '' ? mb_strtoupper($vendedorLabel, 'UTF-8') : '—',
+            'estoque' => $estoqueLabel !== '' ? mb_strtoupper($estoqueLabel, 'UTF-8') : '—',
             'tabela_preco' => $this->pdvTabelaPrecoLabel,
             'data_hora' => now()->format('d/m/Y H:i:s'),
+            'vendedor_editavel' => $this->caixaAberto,
+            'estoque_editavel' => $this->pdvPodeAlterarEstoque(),
+            'tabela_editavel' => $this->pdvHabilitarTabelaPreco && $this->caixaAberto,
             'tunel' => \App\Support\Erp\ErpSystemConfig::acessoRemotoHabilitado()
                 ? CloudflaredStatus::forUi()
                 : null,

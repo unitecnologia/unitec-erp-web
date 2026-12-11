@@ -2,6 +2,7 @@
 
 namespace App\Support\Fiscal;
 
+use App\Models\DevolucaoCompraItem;
 use App\Models\Empresa;
 use App\Models\Nfe;
 use App\Models\NfeItem;
@@ -24,6 +25,9 @@ use Unitec\FiscalEngine\Util\XmlHelper;
 
 final class NfeFiscalPayloadBuilder
 {
+    /** @var array<int, array<string, float>> */
+    private array $percentualDevolucaoPorChave = [];
+
     public function build(Nfe $nfe, Empresa $empresa, VendasParametro $parametros): EmitirNfeRequest
     {
         $this->validarPreRequisitos($empresa, $parametros);
@@ -149,6 +153,8 @@ final class NfeFiscalPayloadBuilder
                 $emissao,
                 $clienteUf,
                 $difal['por_item'][(int) $item->id] ?? null,
+                $finNFe,
+                $nfe,
             ))
             ->all();
 
@@ -254,9 +260,9 @@ final class NfeFiscalPayloadBuilder
             finNFe: $finNFe,
             modFrete: $this->resolveModFrete($nfe),
             valorDesconto: $valorDesconto,
-            valorFrete: $this->sumItensCampo($nfe, 'frete'),
-            valorSeguro: $this->sumItensCampo($nfe, 'seguro'),
-            valorOutros: $this->sumItensCampo($nfe, 'outros'),
+            valorFrete: $this->resolveTotalExtra($nfe, 'frete'),
+            valorSeguro: $this->resolveTotalExtra($nfe, 'seguro'),
+            valorOutros: $this->resolveTotalExtra($nfe, 'outros'),
             valorTotTrib: $valorTotTrib,
             dataSaida: $dataSaida,
             parcelas: ($this->exigeSemPagamento($finNFe, $nfe)) ? [] : $parcelas,
@@ -438,6 +444,8 @@ final class NfeFiscalPayloadBuilder
         ?\DateTimeInterface $dataEmissao = null,
         string $ufCons = 'SC',
         ?array $difalCalc = null,
+        int $finNFe = 1,
+        ?Nfe $nfe = null,
     ): ItemDto {
         $origem = $item->origem !== null
             ? (int) $item->origem
@@ -511,6 +519,9 @@ final class NfeFiscalPayloadBuilder
             ? (string) $item->cest
             : ($item->product?->cest !== null ? (string) $item->product->cest : null);
 
+        $valorIpi = round((float) ($item->valor_ipi ?? 0), 2);
+        $ipiDevolvido = $finNFe === 4 && $valorIpi > 0;
+
         $imposto = IbscbsImpostoFactory::fromNfeItem(
             item: $item,
             origem: $origem,
@@ -519,6 +530,10 @@ final class NfeFiscalPayloadBuilder
             vTotTrib: $vTotTrib,
             crt: $crt,
             dataEmissao: $dataEmissao,
+            ipiDevolvido: $ipiDevolvido,
+            pDevol: $ipiDevolvido && $nfe !== null
+                ? $this->percentualMercadoriaDevolvida($nfe, $item)
+                : null,
         );
 
         if (is_array($difalCalc) && $difalCalc !== []) {
@@ -601,6 +616,18 @@ final class NfeFiscalPayloadBuilder
         );
     }
 
+    /** Preferência: soma dos itens; se zerada, usa o cabeçalho (rateio pendente). */
+    private function resolveTotalExtra(Nfe $nfe, string $campo): float
+    {
+        $itens = $this->sumItensCampo($nfe, $campo);
+
+        if ($itens > 0) {
+            return $itens;
+        }
+
+        return round((float) ($nfe->{$campo} ?? 0), 2);
+    }
+
     private function resolveIdDest(string $empresaUf, string $clienteUf): int
     {
         if ($clienteUf === '' || $clienteUf === 'EX') {
@@ -608,6 +635,68 @@ final class NfeFiscalPayloadBuilder
         }
 
         return $empresaUf === $clienteUf ? 1 : 2;
+    }
+
+    /**
+     * pDevol da mercadoria devolvida. Sem a quantidade original, a linha da NF-e
+     * é a própria mercadoria devolvida (100,00).
+     */
+    private function percentualMercadoriaDevolvida(Nfe $nfe, NfeItem $item): float
+    {
+        $id = (int) ($nfe->devolucao_compra_id ?? 0);
+        if ($id <= 0) {
+            return 100.0;
+        }
+
+        if (! isset($this->percentualDevolucaoPorChave[$id])) {
+            $this->percentualDevolucaoPorChave[$id] = $this->carregarPercentuaisDevolucao($id);
+        }
+
+        $mapa = $this->percentualDevolucaoPorChave[$id];
+        $produto = (int) ($item->product_id ?? 0);
+        $exata = $produto.'|'.number_format((float) $item->quantidade, 4, '.', '');
+        if (isset($mapa[$exata])) {
+            return $mapa[$exata];
+        }
+
+        $doProduto = [];
+        $prefixo = $produto.'|';
+        foreach ($mapa as $chave => $percentual) {
+            if (str_starts_with((string) $chave, $prefixo)) {
+                $doProduto[] = $percentual;
+            }
+        }
+
+        return count($doProduto) === 1 ? $doProduto[0] : 100.0;
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    private function carregarPercentuaisDevolucao(int $devolucaoId): array
+    {
+        $mapa = [];
+        $linhas = DevolucaoCompraItem::query()
+            ->where('devolucao_compra_id', $devolucaoId)
+            ->get(['product_id', 'qtd', 'qtd_comprada']);
+
+        foreach ($linhas as $linha) {
+            $chave = (int) $linha->product_id.'|'.number_format((float) $linha->qtd, 4, '.', '');
+            $mapa[$chave] = self::percentualDevolvido((float) $linha->qtd, (float) $linha->qtd_comprada);
+        }
+
+        return $mapa;
+    }
+
+    private static function percentualDevolvido(float $qtdDevolvida, float $qtdOriginal): float
+    {
+        if ($qtdOriginal <= 0 || $qtdDevolvida <= 0) {
+            return 100.0;
+        }
+
+        $p = round(min(100.0, $qtdDevolvida / $qtdOriginal * 100), 2);
+
+        return $p < 0.01 ? 0.01 : $p;
     }
 
     private function mapFinNFe(string $finalidade): int

@@ -30,8 +30,8 @@
 
         <div class="erp-aviso-modal__body">
             <p class="erp-aviso-modal__text" x-show="!!$wire.fvImprimirPosVendaPopupBloqueado" x-cloak>
-                O navegador bloqueou a abertura automática do comprovante.
-                Use o botão abaixo para abrir a impressão desta venda — o faturamento já foi concluído.
+                Não foi possível abrir a impressão automaticamente.
+                Use o botão abaixo para tentar de novo — o faturamento já foi concluído.
             </p>
             <p class="erp-aviso-modal__text" x-show="!$wire.fvImprimirPosVendaPopupBloqueado" x-cloak>
                 Deseja imprimir o comprovante?
@@ -66,7 +66,7 @@
                 x-text="$wire.fvAposConcluirPermanecer ? 'Continuar na venda' : 'Ir ao Monitor'"
             ></button>
 
-            {{-- Open síncrono no clique (URL já em $wire): não espera remorph Livewire da TV. --}}
+            {{-- Impressão nativa síncrona no clique (ErpPrintFila / iframe): sem nova aba. --}}
             <button
                 type="button"
                 id="erp-fv-imprimir-pos-venda-sim"

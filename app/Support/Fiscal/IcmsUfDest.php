@@ -441,6 +441,9 @@ final class IcmsUfDest
             vFcpUfDest: $vFcp,
             vIcmsUfDest: round((float) $calc['v_icms_uf_dest'], 2),
             vIcmsUfRemet: round((float) $calc['v_icms_uf_remet'], 2),
+            cEnqIpi: $base->cEnqIpi,
+            vIpiDevol: $base->vIpiDevol,
+            pDevol: $base->pDevol,
         );
     }
 

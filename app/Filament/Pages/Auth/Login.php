@@ -753,18 +753,10 @@ class Login extends BaseLogin
                 $licencas->checkCnpj($cnpj, forceRefresh: false),
             );
 
-            if (! $this->shouldSkipAtualizacaoPrompt($local)) {
-                $licencas->rememberLoginGate($local);
+            $licencas->rememberLoginGate($local);
+            $licencas->scheduleRemoteValidation($cnpj);
 
-                return $local;
-            }
-
-            $fresh = $licencas->applyMensalidadeExpiry(
-                $licencas->checkCnpj($cnpj, forceRefresh: true),
-            );
-            $licencas->rememberLoginGate($fresh);
-
-            return $fresh;
+            return $local;
         } catch (\Throwable $e) {
             Log::warning('Falha ao consultar licença para o gate de atualização.', [
                 'message' => $e->getMessage(),

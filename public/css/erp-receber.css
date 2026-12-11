@@ -1287,6 +1287,64 @@
     box-shadow: 0 18px 40px rgba(15, 52, 96, 0.28);
 }
 
+/*
+ * Canhoto POS / consulta taxas na Baixa CR:
+ * overlay cobrindo o modal de baixa (à frente da janela); consulta à frente do canhoto.
+ * Layout visual vem de erp-pdv.css (.erp-pdv-parcelas / .erp-pdv-canhoto) — padrão OS/TV.
+ * Escopo só Contas a Receber — não altera PDV/TV/OS.
+ */
+.erp-receber-page .erp-receber-baixa-modal .erp-receber-baixa-canhoto-overlay,
+.erp-receber-page .erp-receber-baixa-modal .erp-pdv-canhoto-overlay.erp-receber-baixa-canhoto-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.75rem;
+    background: rgb(15 23 42 / 42%);
+}
+
+.erp-receber-page .erp-receber-baixa-modal .erp-receber-baixa-canhoto-overlay[x-cloak],
+.erp-receber-page .erp-receber-baixa-modal .erp-receber-baixa-canhoto-overlay[style*="display: none"] {
+    display: none !important;
+}
+
+.erp-receber-page .erp-receber-baixa-modal .erp-receber-baixa-canhoto,
+.erp-receber-page .erp-receber-baixa-modal .erp-pdv-parcelas.erp-receber-baixa-canhoto {
+    position: relative;
+    z-index: 1;
+    width: min(56rem, calc(100% - 1rem));
+    max-height: min(94%, 38rem);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.erp-receber-page .erp-receber-baixa-modal .erp-receber-baixa-consulta-taxas {
+    position: absolute;
+    inset: 0.45rem;
+    z-index: 30;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    background: #eef3f9;
+    border: 1px solid #7f95b2;
+    border-radius: 8px;
+    box-shadow: 0 12px 28px rgb(15 52 96 / 28%);
+}
+
+.erp-receber-page .erp-receber-baixa-modal .erp-receber-baixa-consulta-taxas[x-cloak],
+.erp-receber-page .erp-receber-baixa-modal .erp-receber-baixa-consulta-taxas[style*="display: none"] {
+    display: none !important;
+}
+
+.erp-receber-page .erp-receber-baixa-modal .erp-receber-baixa-consulta-taxas .erp-pdv-parcelas__tabelas-list {
+    flex: 1 1 auto;
+    max-height: none;
+    min-height: 8rem;
+}
+
 .erp-receber-page .erp-receber-baixa-modal .erp-lookup-modal__titlebar {
     padding: 0.22rem 0.4rem 0.22rem 0.55rem;
     font-size: 0.76rem;

@@ -153,6 +153,9 @@ final class OsReabrirService
                         app(OsOrcamentoVinculo::class)
                             ->garantirImportadoAoReabrirOs($orcamentoIdVinculado);
                     }
+
+                    // Após estorno do faturamento, volta a reservar as peças abertas.
+                    app(OsEstoqueReservaService::class)->sincronizar($travada->fresh(['itens.product', 'atendente', 'cliente']));
                 } elseif ($situacaoFinal === OrdemServico::SITUACAO_CANCELADA) {
                     $espelho->marcarCancelada($travada);
 
@@ -161,6 +164,9 @@ final class OsReabrirService
                         app(OsOrcamentoVinculo::class)
                             ->devolverAposCancelarOs($orcamentoIdVinculado, (int) $travada->id);
                     }
+
+                    // Libera reserva (OS não faturada ou residual).
+                    app(OsEstoqueReservaService::class)->liberar($travada);
                 }
 
                 return $resumo;

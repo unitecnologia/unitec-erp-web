@@ -21,6 +21,13 @@ class LicencaRemotaService
     /** @var array{allowed: bool, field: string, detail: string}|null */
     private static ?array $lastAccessDecision = null;
 
+    private ?LicencaAutorizacaoPersistente $persistente = null;
+
+    public function persistente(): LicencaAutorizacaoPersistente
+    {
+        return $this->persistente ??= app(LicencaAutorizacaoPersistente::class);
+    }
+
     public function isEnabled(): bool
     {
         if (! $this->resolveEnabled()) {
@@ -57,11 +64,8 @@ class LicencaRemotaService
 
     /**
      * Verificação da sessão no login (barra Abrindo o sistema).
-     * Consulta /api/licenca só se não houver cache/grace. Mensalidade (portal de
-     * pagamento) é agendada pós-resposta — não segura a tela de boot.
-     * Depois disso o middleware só lê o gate da sessão — sem HTTP.
-     *
-     * Portal offline: mantém grace/INDISPONIVEL (libera), exceto se mensalidade local estiver vencida.
+     * Prefere autorização local (arquivo/cache/grace) — sem HTTP no caminho quente.
+     * Revalidação do portal e mensalidade rodam após a resposta.
      */
     public function validateAtLogin(): LicencaSnapshot
     {
@@ -88,21 +92,44 @@ class LicencaRemotaService
             return $snapshot;
         }
 
-        // Licença em cache/grace ainda vale e bloqueia se estiver vencida ou bloqueada.
-        // Sem cache, consulta o portal uma vez. Mensalidade (portal de pagamento) NÃO
-        // bloqueia o login: agenda pós-resposta — sync síncrono custava 1,5–3s+ e
-        // segurava a tela "Abrindo o sistema". Bloqueio usa status/valido_ate/cache.
-        $snapshot = $this->checkCnpj($cnpj, forceRefresh: false);
-        $this->rememberLoginGate($snapshot);
+        $this->hydrateMensalidadeFromPersistent($cnpj);
         $this->hydrateMensalidadeFromCache($cnpj);
+
+        $local = $this->resolveLocalSnapshot($cnpj);
+
+        if ($local !== null) {
+            $snapshot = $this->applyMensalidadeExpiry($local);
+            $this->rememberLoginGate($snapshot);
+            $this->scheduleRemoteValidation($cnpj);
+
+            if ($this->mensalidadeFromCache($cnpj) === null && $this->loginGateMensalidadeDueDate() === null) {
+                $this->scheduleMensalidadeSync($cnpj);
+            }
+
+            $decision = $this->resolveAccess($snapshot);
+            if (! $decision['allowed']) {
+                $this->logBloqueio($decision, $snapshot);
+            }
+
+            return $snapshot;
+        }
+
+        // Sem autorização local: uma tentativa ao portal; falha → bootstrap 7 dias.
+        $snapshot = $this->checkCnpj($cnpj, forceRefresh: false);
+        $this->hydrateMensalidadeFromCache($cnpj);
+        $snapshot = $this->applyMensalidadeExpiry($snapshot);
+        $this->rememberLoginGate($snapshot);
 
         if ($this->mensalidadeFromCache($cnpj) === null) {
             $this->scheduleMensalidadeSync($cnpj);
         }
 
-        $this->rememberLoginGate($snapshot);
+        $decision = $this->resolveAccess($snapshot);
+        if (! $decision['allowed']) {
+            $this->logBloqueio($decision, $snapshot);
+        }
 
-        return $this->applyMensalidadeExpiry($snapshot);
+        return $snapshot;
     }
 
     /**
@@ -176,7 +203,22 @@ class LicencaRemotaService
     }
 
     /**
-     * Snapshot só de memo/sessão/cache/grace — nunca HTTP.
+     * Snapshot local (arquivo/cache/grace/sessão) — nunca HTTP.
+     * Usado no PDV/quotas para não travar o caixa se o portal estiver fora.
+     */
+    public function peekLocalSnapshot(?string $cnpj = null): ?LicencaSnapshot
+    {
+        $cnpj = $this->normalizeCnpj((string) ($cnpj ?? $this->currentCnpj() ?? ''));
+
+        if (strlen($cnpj) !== 14) {
+            return null;
+        }
+
+        return $this->resolveLocalSnapshot($cnpj);
+    }
+
+    /**
+     * Snapshot só de memo/sessão/cache/grace/arquivo — nunca HTTP.
      */
     private function resolveLocalSnapshot(string $cnpj): ?LicencaSnapshot
     {
@@ -210,10 +252,12 @@ class LicencaRemotaService
 
         if (is_array($cached)) {
             $snapshot = LicencaSnapshot::fromArray($cached, true);
-            self::$requestMemo[$cnpj] = $snapshot;
-            $this->storeSessionFastPath($cnpj, $snapshot);
+            if ($snapshot->status !== LicencaSnapshot::STATUS_NAO_ENCONTRADO) {
+                self::$requestMemo[$cnpj] = $snapshot;
+                $this->storeSessionFastPath($cnpj, $snapshot);
 
-            return $snapshot;
+                return $snapshot;
+            }
         }
 
         $graceHit = $this->fromGraceFastPath($cnpj);
@@ -223,6 +267,15 @@ class LicencaRemotaService
             $this->storeSessionFastPath($cnpj, $graceHit);
 
             return $graceHit;
+        }
+
+        $persistent = $this->persistente()->toSnapshot($this->persistente()->load($cnpj));
+
+        if ($persistent !== null) {
+            self::$requestMemo[$cnpj] = $persistent;
+            $this->storeSessionFastPath($cnpj, $persistent);
+
+            return $persistent;
         }
 
         return null;
@@ -280,12 +333,32 @@ class LicencaRemotaService
 
     /**
      * Se a janela local (vencimento + grace_days) já acabou, força status bloqueado.
-     * Vale também quando o portal ainda devolve status=ativo (tolerância antiga no portal).
+     * Durante emergência de comunicação (7 dias), o calendário financeiro não corta.
+     * Bloqueio financeiro só é confirmado com portal saudável ou flag já persistida.
      */
     public function applyMensalidadeExpiry(LicencaSnapshot $snapshot): LicencaSnapshot
     {
         if (! $this->isEnabled()) {
             return $snapshot;
+        }
+
+        $cnpj = $this->currentCnpj();
+        $auth = $cnpj !== null ? $this->persistente()->load($cnpj) : null;
+
+        if ($this->persistente()->hasConfirmedFinanceiroBlock($auth)) {
+            $due = $this->loginGateMensalidadeDueDate() ?? ($auth['mensalidade_due_date'] ?? null);
+
+            return new LicencaSnapshot(
+                status: LicencaSnapshot::STATUS_BLOQUEADO,
+                validoAte: $due ?: $snapshot->validoAte,
+                nome: $snapshot->nome ?? ($auth['nome'] ?? null),
+                mensagem: 'Mensalidade vencida. Regularize o pagamento para continuar usando o sistema.',
+                bloquearAtualizacao: $snapshot->bloquearAtualizacao,
+                quantidadeComputadores: $snapshot->quantidadeComputadores ?? ($auth['quantidade_computadores'] ?? null),
+                quantidadeTelefones: $snapshot->quantidadeTelefones ?? ($auth['quantidade_telefones'] ?? null),
+                fromCache: $snapshot->fromCache,
+                modoAtualizacao: $snapshot->modoAtualizacao ?? ($auth['modo_atualizacao'] ?? null),
+            );
         }
 
         if (! $this->mensalidadeVencida()) {
@@ -296,7 +369,15 @@ class LicencaRemotaService
             return $snapshot;
         }
 
+        if ($this->shouldDeferFinanceiroForEmergency($snapshot, $auth)) {
+            return $snapshot;
+        }
+
         $due = $this->loginGateMensalidadeDueDate();
+
+        if ($cnpj !== null) {
+            $this->persistente()->markFinanceiroBloqueado($auth, $cnpj, $due);
+        }
 
         return new LicencaSnapshot(
             status: LicencaSnapshot::STATUS_BLOQUEADO,
@@ -318,7 +399,35 @@ class LicencaRemotaService
      */
     public function resolveAccess(LicencaSnapshot $snapshot): array
     {
-        // Janela local sempre prevalece: não reaproveita valido_ate/tolerância antiga do portal.
+        $cnpj = $this->currentCnpj();
+        $auth = $cnpj !== null ? $this->persistente()->load($cnpj) : null;
+
+        if ($this->persistente()->hasConfirmedAdminBlock($auth)) {
+            return self::$lastAccessDecision = [
+                'allowed' => false,
+                'field' => 'admin_bloqueado_api',
+                'detail' => 'admin_bloqueado_em='.($auth['admin_bloqueado_em'] ?? 'null'),
+            ];
+        }
+
+        if ($this->persistente()->hasConfirmedFinanceiroBlock($auth)) {
+            return self::$lastAccessDecision = [
+                'allowed' => false,
+                'field' => 'financeiro_confirmado',
+                'detail' => 'financeiro_bloqueado_em='.($auth['financeiro_bloqueado_em'] ?? 'null')
+                    .'; mensalidade_due_date='.($auth['mensalidade_due_date'] ?? 'null'),
+            ];
+        }
+
+        if ($auth !== null && ! $this->persistente()->isWithinOfflineWindow($auth)) {
+            return self::$lastAccessDecision = [
+                'allowed' => false,
+                'field' => 'offline_emergency_expired',
+                'detail' => 'offline_expires_at='.($auth['offline_expires_at'] ?? 'null')
+                    .'; checked_at='.($auth['checked_at'] ?? 'null'),
+            ];
+        }
+
         if ($this->mensalidadeVencida()) {
             $due = (string) ($this->loginGateMensalidadeDueDate() ?? '');
             $liberadoAte = LicencaLiberacao::liberadoAte(
@@ -326,9 +435,23 @@ class LicencaRemotaService
                 $due !== '' ? null : $snapshot->validoAte,
             );
 
+            if ($this->shouldDeferFinanceiroForEmergency($snapshot, $auth)) {
+                return self::$lastAccessDecision = [
+                    'allowed' => true,
+                    'field' => 'offline_emergency_overrides_mensalidade_calendar',
+                    'detail' => 'liberado_ate='.($liberadoAte?->toDateString() ?? 'null')
+                        .'; offline_expires_at='.($auth['offline_expires_at'] ?? 'null')
+                        .'; grace_days='.LicencaLiberacao::graceDays(),
+                ];
+            }
+
+            if ($cnpj !== null) {
+                $this->persistente()->markFinanceiroBloqueado($auth, $cnpj, $due !== '' ? $due : null);
+            }
+
             return self::$lastAccessDecision = [
                 'allowed' => false,
-                'field' => 'mensalidade_due_date+grace_days',
+                'field' => 'financeiro_confirmado',
                 'detail' => 'liberado_ate='.($liberadoAte?->toDateString() ?? 'null')
                     .'; mensalidade_due_date='.($due !== '' ? $due : 'null')
                     .'; grace_days='.LicencaLiberacao::graceDays(),
@@ -346,19 +469,31 @@ class LicencaRemotaService
         if (in_array($snapshot->status, [
             LicencaSnapshot::STATUS_DESABILITADO,
             LicencaSnapshot::STATUS_INDISPONIVEL,
+            LicencaSnapshot::STATUS_NAO_ENCONTRADO,
         ], true)) {
+            // 404/nao_encontrado legado: não bloqueia sem confirmação administrativa persistida.
             return self::$lastAccessDecision = [
                 'allowed' => true,
                 'field' => 'status',
-                'detail' => $snapshot->status,
+                'detail' => $snapshot->status === LicencaSnapshot::STATUS_NAO_ENCONTRADO
+                    ? 'nao_encontrado_treated_as_unavailable'
+                    : $snapshot->status,
             ];
         }
 
         if ($snapshot->status === LicencaSnapshot::STATUS_BLOQUEADO) {
             return self::$lastAccessDecision = [
                 'allowed' => false,
-                'field' => 'status',
+                'field' => 'admin_bloqueado_api',
                 'detail' => 'bloqueado',
+            ];
+        }
+
+        if ($snapshot->status === LicencaSnapshot::STATUS_SEM_CNPJ) {
+            return self::$lastAccessDecision = [
+                'allowed' => false,
+                'field' => 'sem_cnpj',
+                'detail' => 'sem_cnpj',
             ];
         }
 
@@ -438,6 +573,65 @@ class LicencaRemotaService
         session(['erp.licenca.last_diagnostico' => $diag]);
 
         Log::warning('erp.licenca.verificacao', $diag);
+
+        if (! ($decision['allowed'] ?? true)) {
+            $this->logBloqueio($decision);
+        }
+    }
+
+    /**
+     * Preserva autorizações (arquivo) a partir do cache Laravel antes de optimize:clear.
+     *
+     * @param  list<string>|null  $cnpjs
+     */
+    public function preserveBeforeOptimizeClear(?array $cnpjs = null, ?string $appPath = null): int
+    {
+        $cnpjs ??= $this->cnpjsForPreserve($appPath);
+
+        return $this->persistente()->preserveFromCaches($cnpjs, $appPath);
+    }
+
+    /**
+     * Rehidrata cache curto após cache:clear.
+     *
+     * @param  list<string>|null  $cnpjs
+     */
+    public function rehydrateAfterOptimizeClear(?array $cnpjs = null, ?string $appPath = null): int
+    {
+        $cnpjs ??= $this->cnpjsForPreserve($appPath);
+        $fromFiles = $this->persistente()->listCnpjs($appPath);
+        $cnpjs = array_values(array_unique([...$cnpjs, ...$fromFiles]));
+
+        return $this->persistente()->rehydrateLaravelCache($cnpjs, $appPath);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function cnpjsForPreserve(?string $appPath = null): array
+    {
+        $cnpjs = $this->persistente()->listCnpjs($appPath);
+
+        try {
+            if (class_exists(\App\Models\Empresa::class)) {
+                $rows = \App\Models\Empresa::query()->pluck('cnpj');
+                foreach ($rows as $raw) {
+                    $n = $this->normalizeCnpj((string) $raw);
+                    if (strlen($n) === 14) {
+                        $cnpjs[] = $n;
+                    }
+                }
+            }
+        } catch (Throwable) {
+            // Apply/update pode rodar sem DB pronto.
+        }
+
+        $current = $this->currentCnpj();
+        if ($current !== null) {
+            $cnpjs[] = $current;
+        }
+
+        return array_values(array_unique($cnpjs));
     }
 
     /**
@@ -697,6 +891,7 @@ class LicencaRemotaService
             'erp.licenca.mensalidade_sync_scheduled',
             'erp.licenca.mensalidade_sync_tried',
             'erp.licenca.aviso_startup_shown',
+            'erp.licenca.remote_validation_scheduled',
         ]);
     }
 
@@ -764,10 +959,12 @@ class LicencaRemotaService
 
             if (is_array($cached)) {
                 $snapshot = LicencaSnapshot::fromArray($cached, true);
-                self::$requestMemo[$cnpj] = $snapshot;
-                $this->storeSessionFastPath($cnpj, $snapshot);
+                if ($snapshot->status !== LicencaSnapshot::STATUS_NAO_ENCONTRADO) {
+                    self::$requestMemo[$cnpj] = $snapshot;
+                    $this->storeSessionFastPath($cnpj, $snapshot);
 
-                return $snapshot;
+                    return $snapshot;
+                }
             }
 
             // Grace estática (sem refresh em background — só no login/botão).
@@ -779,6 +976,15 @@ class LicencaRemotaService
 
                 return $graceHit;
             }
+
+            $persistent = $this->persistente()->toSnapshot($this->persistente()->load($cnpj));
+
+            if ($persistent !== null) {
+                self::$requestMemo[$cnpj] = $persistent;
+                $this->storeSessionFastPath($cnpj, $persistent);
+
+                return $persistent;
+            }
         }
 
         try {
@@ -787,6 +993,7 @@ class LicencaRemotaService
             Cache::put($this->cacheKey($cnpj), $snapshot->toArray(), now()->addSeconds($ttl));
             $this->rememberGrace($cnpj, $snapshot);
             $this->storeSessionFastPath($cnpj, $snapshot);
+            $this->persistAuthorizationFromApi($cnpj, $snapshot);
             self::$requestMemo[$cnpj] = $snapshot;
 
             return $snapshot;
@@ -851,13 +1058,9 @@ class LicencaRemotaService
 
         $this->rememberApiFetch($cnpj, $url, $httpStatus, $payload);
 
+        // 404 genérico (manutenção/proxy) = indisponibilidade, nunca bloqueio automático.
         if ($httpStatus === 404) {
-            $erro = is_array($payload) ? (string) ($payload['erro'] ?? 'Cliente não encontrado') : 'Cliente não encontrado';
-
-            return new LicencaSnapshot(
-                status: LicencaSnapshot::STATUS_NAO_ENCONTRADO,
-                mensagem: $erro,
-            );
+            throw new \RuntimeException('HTTP 404 ao consultar licença (tratado como indisponibilidade).');
         }
 
         if (! $response->successful()) {
@@ -1050,6 +1253,19 @@ class LicencaRemotaService
         $snapshot = LicencaSnapshot::fromArray($grace, true);
 
         if ($snapshot->status === LicencaSnapshot::STATUS_ATIVO) {
+            if ($this->persistente()->load($cnpj) === null) {
+                $mensalidade = $this->mensalidadeFromCache($cnpj);
+                $this->persistente()->saveFromSnapshot(
+                    $cnpj,
+                    $snapshot,
+                    is_array($mensalidade) ? ($mensalidade['due_date'] ?? null) : null,
+                    false,
+                    null,
+                    false,
+                    false,
+                );
+            }
+
             return new LicencaSnapshot(
                 status: LicencaSnapshot::STATUS_ATIVO,
                 validoAte: $snapshot->validoAte,
@@ -1063,24 +1279,51 @@ class LicencaRemotaService
             );
         }
 
-        if (in_array($snapshot->status, [
-            LicencaSnapshot::STATUS_BLOQUEADO,
-            LicencaSnapshot::STATUS_NAO_ENCONTRADO,
-        ], true)) {
+        if ($snapshot->status === LicencaSnapshot::STATUS_BLOQUEADO) {
+            if ($this->persistente()->load($cnpj) === null) {
+                $this->persistente()->saveFromSnapshot($cnpj, $snapshot, null, false, null, false, false);
+            }
+
             return $snapshot;
         }
 
+        // nao_encontrado legado: ignora (404 não bloqueia).
         return null;
     }
 
     private function graceOrUnavailable(string $cnpj, string $reason): LicencaSnapshot
     {
+        $auth = $this->persistente()->load($cnpj);
+        $persistent = $this->persistente()->toSnapshot($auth);
+
+        if ($persistent !== null) {
+            return new LicencaSnapshot(
+                status: $persistent->status,
+                validoAte: $persistent->validoAte,
+                nome: $persistent->nome,
+                mensagem: $persistent->status === LicencaSnapshot::STATUS_ATIVO
+                    ? 'Usando autorização local (API indisponível).'
+                    : ($persistent->mensagem ?? 'Licença bloqueada (autorização local).'),
+                bloquearAtualizacao: $persistent->bloquearAtualizacao,
+                quantidadeComputadores: $persistent->quantidadeComputadores,
+                quantidadeTelefones: $persistent->quantidadeTelefones,
+                fromCache: true,
+                modoAtualizacao: $persistent->modoAtualizacao,
+            );
+        }
+
         $grace = Cache::get($this->graceKey($cnpj));
 
         if (is_array($grace)) {
             $snapshot = LicencaSnapshot::fromArray($grace, true);
 
             if ($snapshot->status === LicencaSnapshot::STATUS_ATIVO) {
+                $this->persistente()->saveFromSnapshot(
+                    $cnpj,
+                    $snapshot,
+                    is_array($this->mensalidadeFromCache($cnpj)) ? ($this->mensalidadeFromCache($cnpj)['due_date'] ?? null) : null,
+                );
+
                 return new LicencaSnapshot(
                     status: LicencaSnapshot::STATUS_ATIVO,
                     validoAte: $snapshot->validoAte,
@@ -1094,12 +1337,11 @@ class LicencaRemotaService
                 );
             }
 
-            if (in_array($snapshot->status, [
-                LicencaSnapshot::STATUS_BLOQUEADO,
-                LicencaSnapshot::STATUS_NAO_ENCONTRADO,
-            ], true)) {
+            if ($snapshot->status === LicencaSnapshot::STATUS_BLOQUEADO) {
+                $this->persistente()->saveFromSnapshot($cnpj, $snapshot);
+
                 return new LicencaSnapshot(
-                    status: $snapshot->status,
+                    status: LicencaSnapshot::STATUS_BLOQUEADO,
                     validoAte: $snapshot->validoAte,
                     nome: $snapshot->nome,
                     mensagem: $snapshot->mensagem ?? 'Licença bloqueada (última consulta).',
@@ -1112,22 +1354,163 @@ class LicencaRemotaService
             }
         }
 
-        $lastDate = is_array($grace) ? ($grace['valido_ate'] ?? null) : null;
-        $lastNome = is_array($grace) && filled($grace['nome'] ?? null) ? (string) $grace['nome'] : null;
+        // Transição: sem cache/arquivo e portal fora → 7 dias temporários.
+        $boot = $this->persistente()->bootstrapUnproven($cnpj);
+        $bootSnap = $this->persistente()->toSnapshot($boot);
+
+        if ($bootSnap !== null) {
+            return $bootSnap;
+        }
 
         return new LicencaSnapshot(
             status: LicencaSnapshot::STATUS_INDISPONIVEL,
-            validoAte: filled($lastDate) ? (string) $lastDate : $this->localFallbackDate(),
-            nome: $lastNome,
+            validoAte: $this->localFallbackDate(),
             mensagem: 'Não foi possível validar a licença agora: '.$reason,
         );
     }
 
     private function rememberGrace(string $cnpj, LicencaSnapshot $snapshot): void
     {
+        if ($snapshot->status === LicencaSnapshot::STATUS_NAO_ENCONTRADO) {
+            return;
+        }
+
         $hours = max(1, (int) config('unitec.licenca_api.grace_hours', 24));
 
         Cache::put($this->graceKey($cnpj), $snapshot->toArray(), now()->addHours($hours));
+    }
+
+    private function persistAuthorizationFromApi(string $cnpj, LicencaSnapshot $snapshot): void
+    {
+        $due = null;
+        $mensalidade = $this->mensalidadeFromCache($cnpj);
+        if (is_array($mensalidade) && filled($mensalidade['due_date'] ?? null)) {
+            $due = (string) $mensalidade['due_date'];
+        }
+        $due ??= $this->loginGateMensalidadeDueDate();
+
+        $clearFinanceiro = $snapshot->status === LicencaSnapshot::STATUS_ATIVO;
+
+        $this->persistente()->saveFromSnapshot(
+            $cnpj,
+            $snapshot,
+            $due,
+            false,
+            null,
+            $clearFinanceiro,
+            true,
+        );
+    }
+
+    /**
+     * Revalidação pós-login/menu — não segura a UI.
+     */
+    public function scheduleRemoteValidation(?string $cnpj = null): void
+    {
+        $cnpj = $this->normalizeCnpj((string) ($cnpj ?? $this->currentCnpj() ?? ''));
+
+        if (strlen($cnpj) !== 14) {
+            return;
+        }
+
+        if (session('erp.licenca.remote_validation_scheduled')) {
+            return;
+        }
+
+        session(['erp.licenca.remote_validation_scheduled' => true]);
+
+        dispatch(function () use ($cnpj): void {
+            try {
+                $service = app(self::class);
+                $snapshot = $service->checkCnpj($cnpj, forceRefresh: true);
+                $service->hydrateMensalidadeFromCache($cnpj);
+                $snapshot = $service->applyMensalidadeExpiry($snapshot);
+                $service->rememberLoginGate($snapshot);
+                $decision = $service->resolveAccess($snapshot);
+                if (! $decision['allowed']) {
+                    $service->logBloqueio($decision, $snapshot);
+                }
+            } catch (Throwable $e) {
+                Log::warning('erp.licenca.remote_validation_failed', [
+                    'cnpj' => $cnpj,
+                    'message' => $e->getMessage(),
+                ]);
+            }
+        })->afterResponse();
+    }
+
+    public function hydrateMensalidadeFromPersistent(?string $cnpj = null): void
+    {
+        $cnpj = $this->normalizeCnpj((string) ($cnpj ?? $this->currentCnpj() ?? ''));
+
+        if (strlen($cnpj) !== 14) {
+            return;
+        }
+
+        $auth = $this->persistente()->load($cnpj);
+
+        if ($auth === null || ! filled($auth['mensalidade_due_date'] ?? null)) {
+            return;
+        }
+
+        if ($this->loginGateMensalidadeDueDate() !== null) {
+            return;
+        }
+
+        $this->rememberMensalidadeGate(
+            $auth['mensalidade_due_date'],
+            null,
+            null,
+            $cnpj,
+            null,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $auth
+     */
+    private function shouldDeferFinanceiroForEmergency(LicencaSnapshot $snapshot, ?array $auth): bool
+    {
+        if ($this->persistente()->hasConfirmedFinanceiroBlock($auth)) {
+            return false;
+        }
+
+        if (! $this->persistente()->isEmergencyValid($auth)) {
+            return false;
+        }
+
+        // Portal respondeu com prova fresca ativo: não adia — confirma financeiro se due estourou.
+        if (! $snapshot->fromCache && $snapshot->status === LicencaSnapshot::STATUS_ATIVO) {
+            return false;
+        }
+
+        return $snapshot->fromCache
+            || $snapshot->status === LicencaSnapshot::STATUS_INDISPONIVEL
+            || $snapshot->status === LicencaSnapshot::STATUS_NAO_ENCONTRADO;
+    }
+
+    /**
+     * @param  array{allowed: bool, field: string, detail: string}  $decision
+     */
+    public function logBloqueio(array $decision, ?LicencaSnapshot $snapshot = null): void
+    {
+        $cnpj = $this->currentCnpj();
+        $auth = $cnpj !== null ? $this->persistente()->load($cnpj) : null;
+        $fetch = $this->lastApiFetch();
+
+        Log::warning('erp.licenca.bloqueio', [
+            'cnpj' => $cnpj,
+            'at' => now()->toDateTimeString(),
+            'decision_field' => (string) ($decision['field'] ?? ''),
+            'decision_detail' => (string) ($decision['detail'] ?? ''),
+            'snapshot_status' => $snapshot?->status,
+            'http_status' => isset($fetch['http_status']) ? (int) $fetch['http_status'] : null,
+            'offline_expires_at' => $auth['offline_expires_at'] ?? null,
+            'financeiro_bloqueado_em' => $auth['financeiro_bloqueado_em'] ?? null,
+            'admin_bloqueado_em' => $auth['admin_bloqueado_em'] ?? null,
+            'bootstrap_unproven' => (bool) ($auth['bootstrap_unproven'] ?? false),
+            'from_persistent' => $auth !== null,
+        ]);
     }
 
     private function forgetCache(string $cnpj): void

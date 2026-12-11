@@ -23,8 +23,14 @@
 @php
     $dividirJsPath = public_path('js/erp-dividir-conta.js');
     $dividirJsVersion = $version.'-div'.(is_file($dividirJsPath) ? (int) filemtime($dividirJsPath) : time());
+    $finAjusteJsPath = public_path('js/erp-fin-ajuste.js');
+    $finAjusteJsVersion = $version.'-finaj'.(is_file($finAjusteJsPath) ? (int) filemtime($finAjusteJsPath) : time());
+    $finClienteJsPath = public_path('js/erp-fin-cliente-lookup.js');
+    $finClienteJsVersion = $version.'-fincli'.(is_file($finClienteJsPath) ? (int) filemtime($finClienteJsPath) : time());
 @endphp
 <script src="{{ asset('js/erp-dividir-conta.js') }}?v={{ $dividirJsVersion }}"></script>
+<script src="{{ asset('js/erp-fin-ajuste.js') }}?v={{ $finAjusteJsVersion }}"></script>
+<script src="{{ asset('js/erp-fin-cliente-lookup.js') }}?v={{ $finClienteJsVersion }}"></script>
 {{-- PDV sob demanda: SPA não reexecuta script da tela; loader carrega/teardown ao entrar/sair. --}}
 <script>
     window.__erpPdvScriptUrl = @json($pdvScriptUrl);
@@ -38,7 +44,11 @@
         ensureUrl: @json(route('erp.device-service.ensure'))
     };
 </script>
-<script src="{{ asset('js/erp-device-service.js') }}?v={{ $version }}"></script>
+@php
+    $deviceJsPath = public_path('js/erp-device-service.js');
+    $deviceJsVersion = $version.'-dev'.(is_file($deviceJsPath) ? (int) filemtime($deviceJsPath) : time());
+@endphp
+<script src="{{ asset('js/erp-device-service.js') }}?v={{ $deviceJsVersion }}"></script>
 <script src="{{ asset('js/erp-silent-print.js') }}?v={{ $silentPrintJsVersion }}"></script>
 @include('filament.components.erp.form-scripts')
 @if (request()->is('admin/orcamentos*'))

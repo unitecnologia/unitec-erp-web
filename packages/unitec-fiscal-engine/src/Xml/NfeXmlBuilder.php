@@ -79,6 +79,7 @@ final class NfeXmlBuilder
             'vFcpUfDest' => 0.0,
             'vIcmsUfDest' => 0.0,
             'vIcmsUfRemet' => 0.0,
+            'vIpiDevol' => 0.0,
         ];
 
         foreach ($request->itens as $item) {
@@ -365,6 +366,9 @@ final class NfeXmlBuilder
 
         IbscbsXmlBuilder::appendItem($imposto, $item->imposto);
 
+        // Schema PL_010: impostoDevol vem depois de imposto e antes de infAdProd.
+        NfeImpostoXmlBuilder::appendImpostoDevol($det, $item->imposto);
+
         // Schema PL_010: infAdProd é filho de det (após imposto), não de prod.
         $infoAdicionais = XmlHelper::sanitizeInfAdProd((string) ($item->infoAdicionais ?? ''));
         if ($infoAdicionais !== '') {
@@ -464,7 +468,7 @@ final class NfeXmlBuilder
         $vIcmsDesonDeduzivel = round((float) ($totaisImposto['vIcmsDesonDeduzivel'] ?? 0), 2);
         $vIpi = round((float) ($totaisImposto['vIpi'] ?? 0), 2);
         $vIi = 0.0;
-        $vIpiDevol = 0.0;
+        $vIpiDevol = round((float) ($totaisImposto['vIpiDevol'] ?? 0), 2);
         $vNfCalculado = round(
             $request->valorProdutos
             - $request->valorDesconto
@@ -481,7 +485,7 @@ final class NfeXmlBuilder
         );
         $vNfErp = round((float) $request->valorNota, 2);
         // FCP próprio / DIFAL isolados NÃO disparam. Preferência ao ERP se já bater (±0,02).
-        if ($vSt > 0 || $vFcpSt > 0 || $vIcmsDesonDeduzivel > 0 || $vIpi > 0) {
+        if ($vSt > 0 || $vFcpSt > 0 || $vIcmsDesonDeduzivel > 0 || $vIpi > 0 || $vIpiDevol > 0) {
             $vNf = abs($vNfErp - $vNfCalculado) <= 0.02 ? $vNfErp : $vNfCalculado;
         } else {
             $vNf = $vNfErp;

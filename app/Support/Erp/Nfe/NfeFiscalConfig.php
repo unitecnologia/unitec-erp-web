@@ -684,7 +684,8 @@ final class NfeFiscalConfig
             'proxy_usuario' => $params->proxy_usuario ?? '',
             'proxy_senha' => (string) ($params->safeEncrypted('proxy_senha') ?? ''),
             'numero_serie_certificado' => $params->numero_serie_certificado ?? '',
-            'senha_certificado' => filled($params->caminho_certificado) && $params->hasStoredSenhaCertificado()
+            // Senha do A1 independente do .pfx: migração/legado pode gravar só a senha/série.
+            'senha_certificado' => $params->hasStoredSenhaCertificado()
                 ? (string) ($params->safeSenhaCertificado() ?? '')
                 : '',
             'crypt_lib' => (string) ($params->crypt_lib ?? '1'),

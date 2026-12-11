@@ -7,6 +7,7 @@ use App\Models\PdvMesa;
 use App\Support\Erp\Pdv\PdvDavCupomLayout;
 use App\Support\Erp\Pdv\PdvMesaService;
 use App\Support\Erp\Printing\EscPos\EscPosCharset;
+use App\Support\Erp\Printing\EscPos\EscPosCupomStyle;
 use App\Support\Erp\Printing\EscPos\Mike42EscPosWriter;
 use App\Support\Erp\Printing\PrintDocument;
 use App\Support\Erp\Printing\PrintTarget;
@@ -109,30 +110,14 @@ final class PdvMesaCupomPrintDocument implements PrintDocument
 
         $p->setJustification(Printer::JUSTIFY_LEFT);
         $p->selectCharacterTable(EscPosCharset::TABLE_PC850);
-
-        $fontAtual = Printer::FONT_A;
-        $lineSpacingAtual = null;
-        $p->setFont($fontAtual);
-        $p->setLineSpacing(30);
+        EscPosCupomStyle::reset($p);
 
         foreach ($layout['lines'] as $row) {
             $text = EscPosCharset::encode((string) ($row['text'] ?? ''));
             $bold = (bool) ($row['bold'] ?? false);
-            $font = (($row['font'] ?? 'A') === 'B') ? Printer::FONT_B : Printer::FONT_A;
             $grande = (int) ($row['size'] ?? 1) > 1;
-
-            if ($font !== $fontAtual) {
-                $p->setFont($font);
-                $fontAtual = $font;
-            }
-
-            $lineSpacing = $font === Printer::FONT_B ? 24 : 30;
-            if ($lineSpacingAtual !== $lineSpacing && ! $grande) {
-                $p->setLineSpacing($lineSpacing);
-                $lineSpacingAtual = $lineSpacing;
-            }
-
             $center = (bool) ($row['center'] ?? false);
+
             if ($grande) {
                 $p->setTextSize(2, 2);
                 if ($center) {
@@ -152,8 +137,7 @@ final class PdvMesaCupomPrintDocument implements PrintDocument
             }
         }
 
-        $p->setEmphasis(false);
-        $p->setFont(Printer::FONT_A);
+        EscPosCupomStyle::reset($p);
         $p->setLineSpacing();
         $p->feed(2);
         $p->cut();

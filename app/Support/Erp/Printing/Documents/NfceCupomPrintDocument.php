@@ -9,6 +9,7 @@ use App\Support\Erp\Pdv\PdvDavCupomLayout;
 use App\Support\Erp\Pdv\PdvFinalizarOperacao;
 use App\Support\Erp\Pdv\PdvNfceSimuladaService;
 use App\Support\Erp\Printing\EscPos\EscPosCharset;
+use App\Support\Erp\Printing\EscPos\EscPosCupomStyle;
 use App\Support\Erp\Printing\EscPos\Mike42EscPosWriter;
 use App\Support\Erp\Printing\EscPos\NfceQrInfoRaster;
 use App\Support\Erp\Printing\PrintDocument;
@@ -95,6 +96,7 @@ final class NfceCupomPrintDocument implements PrintDocument
      */
     public function buildEscPosPayload(PrintTarget $target, PdvNfceSimuladaService $service): array
     {
+        $w = PdvDavCupomLayout::width($target->charsPerLine);
         $data = $service->buildViewData(
             venda: $this->venda->loadMissing(['itens.product', 'pagamentos', 'person', 'nfce']),
             empresa: $this->empresa,
@@ -102,6 +104,7 @@ final class NfceCupomPrintDocument implements PrintDocument
             operacao: $this->operacao,
             copias: 1,
             autoPrint: false,
+            charsPerLine: $w,
         );
 
         $writer = new Mike42EscPosWriter;
@@ -110,12 +113,10 @@ final class NfceCupomPrintDocument implements PrintDocument
         /** @var PdvVenda $venda */
         $venda = $data['venda'];
         $emitente = $data['emitente'] ?? [];
-        $wItems = PdvDavCupomLayout::WIDTH_ITEMS;
 
         $p->selectCharacterTable(EscPosCharset::TABLE_PC850);
+        EscPosCupomStyle::reset($p);
         $p->setJustification(Printer::JUSTIFY_CENTER);
-        $p->setLineSpacing(30);
-        $p->setFont(Printer::FONT_A);
         $p->setEmphasis(true);
         $p->textRaw(EscPosCharset::encode((string) ($emitente['fantasia'] ?: $emitente['nome'] ?? ''))."\n");
         $p->setEmphasis(false);
@@ -123,46 +124,35 @@ final class NfceCupomPrintDocument implements PrintDocument
         $p->textRaw(EscPosCharset::encode('CNPJ: '.($emitente['cnpj'] ?? '').' IE: '.($emitente['ie'] ?? ''))."\n");
         $p->textRaw(EscPosCharset::encode((string) ($emitente['endereco'] ?? ''))."\n");
         $p->textRaw(EscPosCharset::encode(trim(($emitente['municipio'] ?? '').' - '.($emitente['uf'] ?? '')))."\n");
-        $p->textRaw(str_repeat('-', 48)."\n");
-        $p->setEmphasis(true);
-        $p->textRaw("DANFE NFC-e\n");
-        $p->setEmphasis(false);
-        $p->textRaw(EscPosCharset::encode((string) ($data['ambienteLabel'] ?? ''))."\n");
-        $p->textRaw(EscPosCharset::encode('Emissao: '.$data['dataEmissao'].' '.$data['horaEmissao'])."\n");
-        $p->textRaw(EscPosCharset::encode('Operador: '.$data['usuario'])."\n");
-
-        if (! empty($data['numeroPedido'])) {
-            $p->textRaw(EscPosCharset::encode('Numero: '.$data['numeroPedido'])."\n");
-        }
-
-        $p->textRaw(EscPosCharset::encode('DAV: '.($data['numeroPdv'] ?? str_pad((string) $venda->numero, 6, '0', STR_PAD_LEFT)))."\n");
-
-        if (! empty($data['vendedorNome'])) {
-            $p->textRaw(EscPosCharset::encode('Vendedor: '.$data['vendedorNome'])."\n");
-        }
-
-        if (! empty($data['consumidorNome'])) {
-            $p->textRaw(EscPosCharset::encode('Consumidor: '.$data['consumidorNome'])."\n");
-            if (! empty($data['consumidorEndereco'])) {
-                $p->textRaw(EscPosCharset::encode('Endereco: '.$data['consumidorEndereco'])."\n");
+        $p->textRaw(str_repeat('-', $w)."\n");
+        // Bloco NFC-e/PDV/usuário compacto (mesmas linhas do cupom HTML).
+        $infoLines = $data['infoHeaderLines'] ?? PdvNfceSimuladaService::infoHeaderLines($data, $w);
+        $firstInfo = true;
+        foreach ($infoLines as $infoLine) {
+            if ($firstInfo) {
+                $p->setEmphasis(true);
+            }
+            $p->textRaw(EscPosCharset::encode((string) $infoLine)."\n");
+            if ($firstInfo) {
+                $p->setEmphasis(false);
+                $firstInfo = false;
             }
         }
 
-        $p->textRaw(str_repeat('-', 48)."\n");
-        $p->setJustification(Printer::JUSTIFY_LEFT);
-        $p->setFont(Printer::FONT_B);
-        $p->setLineSpacing(24);
+        $p->textRaw(str_repeat('-', $w)."\n");
+        EscPosCupomStyle::beforeItems($p);
 
         $p->setEmphasis(true);
-        $p->textRaw(EscPosCharset::encode(PdvDavCupomLayout::itemHeaderLine($wItems))."\n");
+        foreach (($data['itemHeaderLines'] ?? PdvDavCupomLayout::itemHeaderLines($w)) as $hdr) {
+            $p->textRaw(EscPosCharset::encode((string) $hdr)."\n");
+        }
         $p->setEmphasis(false);
-        $p->textRaw(str_repeat('-', $wItems)."\n");
+        $p->textRaw(str_repeat('-', $w)."\n");
 
-        $descricaoCompleta = (bool) ($this->empresa?->param_pdv_nfce_descricao_completa ?? false);
         $itens = $venda->itens->values();
         $ultimo = $itens->count() - 1;
         foreach ($itens as $index => $item) {
-            foreach (PdvDavCupomLayout::formatItemLines($item, $wItems, $descricaoCompleta) as $linha) {
+            foreach (PdvDavCupomLayout::formatItemLines($item, $w, true) as $linha) {
                 $p->textRaw(EscPosCharset::encode($linha)."\n");
             }
             if ($index < $ultimo) {
@@ -170,9 +160,8 @@ final class NfceCupomPrintDocument implements PrintDocument
             }
         }
 
-        $p->setFont(Printer::FONT_A);
-        $p->setLineSpacing(30);
-        $p->textRaw(str_repeat('-', 48)."\n");
+        EscPosCupomStyle::fontA($p);
+        $p->textRaw(str_repeat('-', $w)."\n");
         $p->textRaw(EscPosCharset::encode('Subtotal: R$ '.number_format((float) $venda->subtotal, 2, ',', ''))."\n");
 
         if ((float) $venda->desconto > 0) {
@@ -209,7 +198,7 @@ final class NfceCupomPrintDocument implements PrintDocument
 
         $observacoes = trim((string) ($venda->observacoes ?? ''));
         if ($observacoes !== '') {
-            foreach (preg_split('/\R/u', wordwrap($observacoes, 48, "\n", true)) ?: [] as $linhaObs) {
+            foreach (preg_split('/\R/u', wordwrap($observacoes, $w, "\n", true)) ?: [] as $linhaObs) {
                 if (trim($linhaObs) === '') {
                     continue;
                 }
@@ -219,7 +208,7 @@ final class NfceCupomPrintDocument implements PrintDocument
 
         $obsNfce = trim((string) ($data['obsNfce'] ?? ''));
         if ($obsNfce !== '') {
-            foreach (preg_split('/\R/u', wordwrap($obsNfce, 48, "\n", true)) ?: [] as $linhaObsNfce) {
+            foreach (preg_split('/\R/u', wordwrap($obsNfce, $w, "\n", true)) ?: [] as $linhaObsNfce) {
                 if (trim($linhaObsNfce) === '') {
                     continue;
                 }
@@ -230,7 +219,7 @@ final class NfceCupomPrintDocument implements PrintDocument
         $mensagemCreditoDanfe = trim((string) ($data['mensagemCreditoDanfeNfce'] ?? ''));
         if ($mensagemCreditoDanfe !== '') {
             $p->setEmphasis(true);
-            foreach (preg_split('/\R/u', wordwrap($mensagemCreditoDanfe, 48, "\n", true)) ?: [] as $linhaCredito) {
+            foreach (preg_split('/\R/u', wordwrap($mensagemCreditoDanfe, $w, "\n", true)) ?: [] as $linhaCredito) {
                 if (trim($linhaCredito) === '') {
                     continue;
                 }
@@ -246,7 +235,7 @@ final class NfceCupomPrintDocument implements PrintDocument
                 if ($mensagemLegal === '' || $mensagemLegal === $mensagemCreditoDanfe) {
                     continue;
                 }
-                foreach (preg_split('/\R/u', wordwrap($mensagemLegal, 48, "\n", true)) ?: [] as $linhaLegal) {
+                foreach (preg_split('/\R/u', wordwrap($mensagemLegal, $w, "\n", true)) ?: [] as $linhaLegal) {
                     if (trim($linhaLegal) === '') {
                         continue;
                     }
@@ -255,7 +244,7 @@ final class NfceCupomPrintDocument implements PrintDocument
             }
         }
 
-        $p->textRaw(str_repeat('-', 48)."\n");
+        $p->textRaw(str_repeat('-', $w)."\n");
 
         $qr = trim((string) ($data['qrTexto'] ?? ''));
         $chave = preg_replace('/\D+/', '', (string) ($data['chave'] ?? '')) ?: (string) ($data['chave'] ?? '');
@@ -293,9 +282,8 @@ final class NfceCupomPrintDocument implements PrintDocument
             }
         }
 
-        $p->setJustification(Printer::JUSTIFY_LEFT);
-        $p->setFont(Printer::FONT_A);
-        $p->textRaw(str_repeat('-', 48)."\n");
+        EscPosCupomStyle::fontA($p);
+        $p->textRaw(str_repeat('-', $w)."\n");
 
         $linhasIbpt = $data['linhasIbpt'] ?? null;
         if (! is_array($linhasIbpt) || $linhasIbpt === []) {
@@ -305,7 +293,7 @@ final class NfceCupomPrintDocument implements PrintDocument
                 'trib_mun' => (float) ($data['tribMun'] ?? 0),
                 'v_tot_trib' => (float) ($data['vTotTrib'] ?? 0),
                 'fonte' => 'IBPT',
-            ], PdvDavCupomLayout::WIDTH);
+            ], $w);
         }
         foreach ($linhasIbpt as $linhaIbpt) {
             $linhaIbpt = trim((string) $linhaIbpt);
@@ -320,8 +308,7 @@ final class NfceCupomPrintDocument implements PrintDocument
         $p->textRaw(EscPosCharset::encode('DESENVOLVIDO POR UNITECNOLOGIA SISTEMAS LTDA')."\n");
         $p->setEmphasis(false);
 
-        $p->setFont(Printer::FONT_A);
-        $p->setLineSpacing();
+        EscPosCupomStyle::reset($p);
         $p->feed(2);
         $p->cut();
 

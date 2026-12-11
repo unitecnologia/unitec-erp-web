@@ -60,6 +60,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // HF4: CSOSN 500 / ICMSSN500 (packages/ fora do ZIP de hotfix) — aplica antes do XML fiscal.
+        \App\Support\Fiscal\Icmssn500XmlHotfixPatch::applyIfNeeded();
+
         // Após update incompleto/disco cheio, sessions/views podem sumir e o ERP quebra no boot.
         \App\Support\Erp\ErpUpdateService::ensureFrameworkStorageDirectories();
 

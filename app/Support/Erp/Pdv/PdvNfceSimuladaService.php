@@ -34,6 +34,7 @@ final class PdvNfceSimuladaService
         int $copias = 1,
         bool $autoPrint = false,
         ?Carbon $printedAt = null,
+        ?int $charsPerLine = null,
     ): array {
         $venda->loadMissing(['itens.product', 'pagamentos', 'person', 'nfce', 'venda', 'vendedor']);
         $printedAt ??= now();
@@ -45,15 +46,17 @@ final class PdvNfceSimuladaService
         $numeroNf = str_pad((string) ($documento?->numero ?? $venda->numero), 9, '0', STR_PAD_LEFT);
         $protocolo = $documento?->protocolo ?? $this->gerarProtocolo($venda);
         $qrTexto = $documento?->qr_code_conteudo ?? $this->gerarQrTexto($chave, $operacao);
-        $ibpt = $this->calcularIbptDaVenda($venda);
+        $w = PdvDavCupomLayout::width($charsPerLine);
+        $ibpt = $this->calcularIbptDaVenda($venda, $w);
         $consumidor = NfceConsumidorIdentificado::resolvePerson($venda);
         $numeroPdv = str_pad((string) $venda->numero, 6, '0', STR_PAD_LEFT);
         $numeroPedido = $venda->venda?->numero !== null
             ? str_pad((string) $venda->venda->numero, 6, '0', STR_PAD_LEFT)
             : null;
         $vendedorNome = trim((string) ($venda->vendedor_nome ?: $venda->vendedor?->nome ?: ''));
+        $itemHeaderLines = PdvDavCupomLayout::itemHeaderLines($w);
 
-        return [
+        $data = [
             'venda' => $venda,
             'empresa' => $empresa,
             'usuario' => $usuario,
@@ -93,18 +96,113 @@ final class PdvNfceSimuladaService
             'tribMun' => $ibpt['trib_mun'],
             'vTotTrib' => $ibpt['v_tot_trib'],
             'economizado' => PdvDavCupomLayout::totalDescontosEconomizados($venda),
-            'itemHeader' => PdvDavCupomLayout::itemHeaderLine(PdvDavCupomLayout::WIDTH_ITEMS),
+            'bobinaWidth' => $w,
+            'itemHeader' => $itemHeaderLines[0] ?? PdvDavCupomLayout::itemHeaderLine($w),
+            'itemHeaderLines' => $itemHeaderLines,
             'itemLines' => $venda->itens->map(
-                static fn ($item) => PdvDavCupomLayout::formatItemLines(
-                    $item,
-                    PdvDavCupomLayout::WIDTH_ITEMS,
-                    (bool) ($empresa?->param_pdv_nfce_descricao_completa ?? false),
-                )
-            )->all(),
+                static fn ($item) => PdvDavCupomLayout::formatItemLines($item, $w, true)
+            )->values()->all(),
             'copias' => max(1, min(3, $copias)),
             'autoPrint' => $autoPrint,
             'printedAt' => $printedAt,
         ];
+        $data['infoHeaderLines'] = self::infoHeaderLines($data, $w);
+
+        return $data;
+    }
+
+    /**
+     * Bloco NFC-e / PDV / usuário em linhas compactas (economiza papel sem omitir campos).
+     *
+     * @param  array<string, mixed>  $data
+     * @return list<string>
+     */
+    public static function infoHeaderLines(array $data, int $charsPerLine, bool $incluirModoStatus = true): array
+    {
+        $w = PdvDavCupomLayout::width($charsPerLine);
+        $lines = [];
+
+        $lines = array_merge($lines, self::pairCupomLines(
+            'DANFE NFC-e',
+            trim((string) ($data['ambienteLabel'] ?? '')),
+            $w,
+        ));
+
+        if ($incluirModoStatus) {
+            $lines = array_merge($lines, self::pairCupomLines(
+                trim((string) ($data['modoLabel'] ?? '')),
+                trim((string) ($data['statusLabel'] ?? '')),
+                $w,
+            ));
+        }
+
+        $emissao = trim((string) ($data['dataEmissao'] ?? ''));
+        $hora = trim((string) ($data['horaEmissao'] ?? ''));
+        $emissaoLine = trim('Emissão: '.$emissao.($hora !== '' ? ' '.$hora : ''));
+        $operador = trim((string) ($data['usuario'] ?? ''));
+        $lines = array_merge($lines, self::pairCupomLines(
+            $emissaoLine,
+            $operador !== '' ? 'Operador: '.$operador : '',
+            $w,
+        ));
+
+        $numeroPedido = trim((string) ($data['numeroPedido'] ?? ''));
+        $dav = trim((string) ($data['numeroPdv'] ?? ''));
+        if ($dav === '' && isset($data['venda']) && is_object($data['venda']) && isset($data['venda']->numero)) {
+            $dav = str_pad((string) $data['venda']->numero, 6, '0', STR_PAD_LEFT);
+        }
+        $lines = array_merge($lines, self::pairCupomLines(
+            $numeroPedido !== '' ? 'Número: '.$numeroPedido : '',
+            $dav !== '' ? 'DAV: '.$dav : '',
+            $w,
+        ));
+
+        $vendedor = trim((string) ($data['vendedorNome'] ?? ''));
+        if ($vendedor !== '') {
+            $lines[] = 'Vendedor: '.$vendedor;
+        }
+
+        $consumidor = trim((string) ($data['consumidorNome'] ?? ''));
+        if ($consumidor !== '') {
+            $lines[] = 'Consumidor: '.$consumidor;
+            $endereco = trim((string) ($data['consumidorEndereco'] ?? ''));
+            if ($endereco !== '') {
+                $lines[] = 'Endereço: '.$endereco;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Junta dois campos na mesma linha quando cabem; senão empilha (sem perder texto).
+     *
+     * @return list<string>
+     */
+    private static function pairCupomLines(string $left, string $right, int $w): array
+    {
+        $left = trim($left);
+        $right = trim($right);
+
+        if ($left === '' && $right === '') {
+            return [];
+        }
+        if ($right === '') {
+            return [$left];
+        }
+        if ($left === '') {
+            return [$right];
+        }
+
+        foreach (['   ', '  ', ' '] as $gap) {
+            $combined = $left.$gap.$right;
+            if (mb_strlen($combined) <= $w) {
+                return [$combined];
+            }
+        }
+
+        // Bobina estreita: empilha em vez de truncar (não perde informação).
+        return [$left, $right];
     }
 
     /**
@@ -137,10 +235,11 @@ final class PdvNfceSimuladaService
     /**
      * @return array{texto: string, linhas: list<string>, trib_fed: float, trib_est: float, trib_mun: float, v_tot_trib: float}
      */
-    private function calcularIbptDaVenda(PdvVenda $venda): array
+    private function calcularIbptDaVenda(PdvVenda $venda, ?int $charsPerLine = null): array
     {
         $lookup = app(\App\Support\Erp\Fiscal\IbptLookupService::class);
         $rows = [];
+        $w = PdvDavCupomLayout::width($charsPerLine);
 
         foreach ($venda->itens as $item) {
             $ibpt = $lookup->calcularParaProduto($item->product, (float) $item->total);
@@ -159,7 +258,7 @@ final class PdvNfceSimuladaService
 
         return [
             'texto' => $lookup->formatarTextoLei12741($agg),
-            'linhas' => $lookup->linhasBobina($agg, PdvDavCupomLayout::WIDTH),
+            'linhas' => $lookup->linhasBobina($agg, $w),
             'trib_fed' => (float) $agg['trib_fed'],
             'trib_est' => (float) $agg['trib_est'],
             'trib_mun' => (float) $agg['trib_mun'],

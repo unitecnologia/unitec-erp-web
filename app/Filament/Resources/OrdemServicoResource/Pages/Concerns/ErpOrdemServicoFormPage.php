@@ -49,7 +49,9 @@ use Livewire\Attributes\On;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema as DbSchema;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 trait ErpOrdemServicoFormPage
 {
@@ -57,6 +59,7 @@ trait ErpOrdemServicoFormPage
     use ManagesBoletoPosDocumentoPrompt;
     use ManagesOrdemServicoFotos;
     use ManagesOrdemServicoFaturamentoParcelas;
+    use ManagesOrdemServicoCartaoCanhoto;
     use ManagesEquipamentoVeiculo;
     use ManagesOrdemServicoImportarOrcamento;
     use ManagesOrdemServicoOperacional;
@@ -2686,31 +2689,33 @@ trait ErpOrdemServicoFormPage
 
     protected function findProductByCodigo(string $codigo): ?Product
     {
-        return Product::query()
-            ->where('ativo', true)
-            ->where('is_servico', $this->activeItemTab === 'servicos')
-            ->where(function ($query) use ($codigo): void {
-                $query->where('codigo', $codigo)
-                    ->orWhere('referencia', $codigo)
-                    ->orWhere('codigo_barras', $codigo)
-                    ->orWhere('codigo_barras_caixa', $codigo);
-            })
-            ->first();
+        $isServico = $this->activeItemTab === 'servicos';
+
+        return app(\App\Support\Erp\ProductExactLookupService::class)->findUnique(
+            $codigo,
+            true,
+            static fn ($query) => $query->where('is_servico', $isServico),
+        );
     }
 
     protected function findProductByTerm(string $term): ?Product
     {
-        return Product::query()
+        $exact = $this->findProductByCodigo($term);
+
+        if ($exact) {
+            return $exact;
+        }
+
+        $isServico = $this->activeItemTab === 'servicos';
+        $hits = Product::query()
             ->where('ativo', true)
-            ->where('is_servico', $this->activeItemTab === 'servicos')
-            ->where(function ($query) use ($term): void {
-                $query->where('codigo', $term)
-                    ->orWhere('codigo_barras', $term)
-                    ->orWhere('codigo_barras_caixa', $term)
-                    ->orWhere('referencia', $term)
-                    ->orWhere('descricao', 'like', '%' . $term . '%');
-            })
-            ->first();
+            ->where('is_servico', $isServico)
+            ->where('descricao', 'like', '%'.$term.'%')
+            ->orderBy('descricao')
+            ->limit(2)
+            ->get();
+
+        return $hits->count() === 1 ? $hits->first() : null;
     }
 
     protected function validateBeforeSave(bool $finalizar): bool
@@ -3171,13 +3176,25 @@ trait ErpOrdemServicoFormPage
         $this->osParcelasRows = [];
         $this->dispatch('erp-os-focus-finalizar-pagamento', index: $index, valor: $valorFormatado);
 
+        $meioPos = $meios[$index];
+        if (
+            ErpMoney::parseBr($meioPos['valor'] ?? '0') > 0.009
+            && PdvFinalizarPagamentosHelper::isFormaUsaPos($meioPos)
+        ) {
+            $this->finalizarCartaoCanhotoConfirmado = false;
+            $this->finalizarCartaoParcelasRows = [];
+            $this->ensureCartaoCanhoto();
+
+            return;
+        }
+
         if (PdvFinalizarPagamentosHelper::precisaParcelasCarne($this->osPagamentoComoPdv($meios[$index]))) {
             $this->ensureOsTabelaPrazoCrediario();
         }
     }
 
     /**
-     * Sync local (atalho/Enter) + abre carnê se necessário. UI já atualizou no DOM.
+     * Sync local (atalho/Enter) + abre canhoto/carnê se necessário. UI já atualizou no DOM.
      *
      * @param  array<int|string, string>  $valores
      */
@@ -3187,8 +3204,12 @@ trait ErpOrdemServicoFormPage
             return;
         }
 
-        // Sem skipRender: carnê precisa remorphar. Só skip se não abrir parcelas.
-        $this->flushOsValoresPagamento($valores, $index, skipRender: false);
+        $meioPreview = $this->osMeiosPagamento[$index] ?? null;
+        $abreCanhotoPos = is_array($meioPreview)
+            && PdvFinalizarPagamentosHelper::isFormaUsaPos($meioPreview);
+
+        // Canhoto: skipRender. Carnê: remorph. Demais: skip.
+        $this->flushOsValoresPagamento($valores, $index, skipRender: $abreCanhotoPos);
 
         if (! isset($this->osMeiosPagamento[$index])) {
             $this->skipRender();
@@ -3196,8 +3217,18 @@ trait ErpOrdemServicoFormPage
             return;
         }
 
-        $pdv = $this->osPagamentoComoPdv($this->osMeiosPagamento[$index]);
-        $valorNum = ErpMoney::parseBr($this->osMeiosPagamento[$index]['valor'] ?? '0');
+        $meio = $this->osMeiosPagamento[$index];
+        $valorNum = ErpMoney::parseBr($meio['valor'] ?? '0');
+
+        if ($valorNum > 0.009 && $abreCanhotoPos) {
+            $this->finalizarCartaoCanhotoConfirmado = false;
+            $this->finalizarCartaoParcelasRows = [];
+            $this->ensureCartaoCanhoto();
+
+            return;
+        }
+
+        $pdv = $this->osPagamentoComoPdv($meio);
 
         if ($valorNum > 0.009 && PdvFinalizarPagamentosHelper::precisaParcelasCarne($pdv)) {
             $this->osTabelaPrazoDias = null;
@@ -3269,6 +3300,20 @@ trait ErpOrdemServicoFormPage
         }
 
         \App\Support\Erp\Os\OsFinPerf::mark('php.faturarOs.start');
+
+        if ($msg = $this->validaCartaoCanhotoFinalizar()) {
+            Notification::make()->title($msg)->warning()->send();
+            $this->ensureCartaoCanhoto();
+            \App\Support\Erp\Os\OsFinPerf::flushToLog('os-fin-perf-abort-canhoto');
+
+            return;
+        }
+
+        if (! $this->ensureCartaoCanhoto(abrirSeNecessario: true)) {
+            \App\Support\Erp\Os\OsFinPerf::flushToLog('os-fin-perf-abort-canhoto-open');
+
+            return;
+        }
 
         if (! $this->ensureOsTabelaPrazoCrediario(abrirSeNecessario: true)) {
             \App\Support\Erp\Os\OsFinPerf::flushToLog('os-fin-perf-abort-parcelas');
@@ -3358,9 +3403,11 @@ trait ErpOrdemServicoFormPage
                     $ordem->total_geral = (float) $liquido;
                 }
 
+                $pagamentosFaturar = $this->osMeiosComCartaoCanhotoPayload($this->osMeiosPagamento);
+
                 return app(OsFaturamentoService::class)->faturar(
                     $ordem,
-                    $this->osMeiosPagamento,
+                    $pagamentosFaturar,
                     $this->osTabelaPrazoDiasList(),
                     $this->osParcelasChequeNumerosList(),
                 );
@@ -3388,6 +3435,7 @@ trait ErpOrdemServicoFormPage
 
         $this->osFaturamentoOpen = false;
         $this->resetOsParcelasFaturamento();
+        $this->resetFinalizarCartaoCanhoto();
         \App\Support\Erp\Os\OsFinPerf::mark('php.modal_closed_state');
 
         Notification::make()
@@ -3530,6 +3578,41 @@ trait ErpOrdemServicoFormPage
         return '—';
     }
 
+    public function getOsSolicitarVendedorCadaVendaProperty(): bool
+    {
+        return EmpresaParametros::solicitarVendedorCadaVenda(ErpContext::currentEmpresaId());
+    }
+
+    /**
+     * Combo do faturamento: troca o técnico/vendedor da OS (mesmo parâmetro do operacional).
+     */
+    public function selecionarVendedorFaturamentoOs(int $vendedorId): void
+    {
+        if (! $this->osSolicitarVendedorCadaVenda) {
+            return;
+        }
+
+        $id = (int) $vendedorId;
+
+        if ($id <= 0) {
+            return;
+        }
+
+        $existe = collect($this->atendenteOptions)->contains(
+            static fn (array $op): bool => (int) ($op['id'] ?? 0) === $id
+        );
+
+        if (! $existe) {
+            Notification::make()->title('Vendedor não encontrado.')->warning()->send();
+
+            return;
+        }
+
+        $this->atendenteId = $id;
+        $this->updatedAtendenteId($id);
+        $this->skipRender();
+    }
+
     public function confirmarValorOsPagamento(int $index, string $valor): void
     {
         if (! isset($this->osMeiosPagamento[$index])) {
@@ -3539,8 +3622,18 @@ trait ErpOrdemServicoFormPage
         $this->osMeiosPagamento[$index]['valor'] = $this->formatOsMoney($this->moneyOs($valor));
         $this->osPagamentoIndex = $index;
 
-        $pdv = $this->osPagamentoComoPdv($this->osMeiosPagamento[$index]);
-        $valorNum = ErpMoney::parseBr($this->osMeiosPagamento[$index]['valor'] ?? '0');
+        $meio = $this->osMeiosPagamento[$index];
+        $valorNum = ErpMoney::parseBr($meio['valor'] ?? '0');
+
+        if ($valorNum > 0 && PdvFinalizarPagamentosHelper::isFormaUsaPos($meio)) {
+            $this->finalizarCartaoCanhotoConfirmado = false;
+            $this->finalizarCartaoParcelasRows = [];
+            $this->ensureCartaoCanhoto();
+
+            return;
+        }
+
+        $pdv = $this->osPagamentoComoPdv($meio);
 
         if ($valorNum > 0 && PdvFinalizarPagamentosHelper::precisaParcelasCarne($pdv)) {
             $this->osTabelaPrazoDias = null;
@@ -3924,6 +4017,16 @@ trait ErpOrdemServicoFormPage
         } else {
             $remover->whereNotIn('id', $keptIds)->delete();
         }
+
+        // Mesmo mecanismo de reserva do app OS / estoque_reservas (sem baixa física).
+        try {
+            app(\App\Support\Erp\Os\OsEstoqueReservaService::class)
+                ->sincronizar($ordem->fresh(['itens.product', 'atendente', 'cliente']), Auth::user());
+        } catch (\RuntimeException $e) {
+            throw ValidationException::withMessages([
+                'itens' => $e->getMessage(),
+            ]);
+        }
     }
 
     protected function osPersistLockKey(): string
@@ -4253,11 +4356,24 @@ trait ErpOrdemServicoFormPage
         $this->osAcrescimoValor = '0,00';
         $this->osDescontoPct = '0,00';
         $this->osDescontoValor = '0,00';
+        $this->finalizarForm = ['acrescimo_venda' => '0,00'];
+        $this->resetFinalizarCartaoCanhoto();
     }
 
     protected function carregarMeiosPagamentoOs(): void
     {
-        $colunas = ['id', 'codigo', 'descricao', 'tipo', 'tipo_movimento', 'atalho', 'ativo', 'aparece_venda'];
+        $colunas = [
+            'id', 'codigo', 'descricao', 'tipo', 'tipo_movimento', 'atalho', 'ativo', 'aparece_venda',
+            'aparece_contas_receber', 'max_parcelas', 'prazo_cartao', 'intervalo_parcelas',
+            'modo_prazo', 'usa_pos', 'considerar_a_vista', 'nao_pagar_comissao',
+        ];
+
+        if (DbSchema::hasColumn('formas_pagamento', 'controle_taxas_cartao')) {
+            $colunas[] = 'controle_taxas_cartao';
+        }
+        if (DbSchema::hasColumn('formas_pagamento', 'repasse_taxa_cartao')) {
+            $colunas[] = 'repasse_taxa_cartao';
+        }
 
         $formas = FormaPagamento::query()
             ->where('ativo', true)
@@ -4307,15 +4423,36 @@ trait ErpOrdemServicoFormPage
                 ? ErpMoney::formatBr((float) $valorExistente)
                 : ErpMoney::formatBr(ErpMoney::parseBr((string) $valorExistente));
 
-            return [
+            $row = [
                 'id' => $id,
+                'forma_pagamento_id' => $id,
                 'descricao' => $descricao,
                 'forma' => $descricao,
                 'tipo' => (string) ($forma->tipo ?? ''),
                 'tipo_movimento' => (string) ($forma->tipo_movimento ?? ''),
                 'atalho' => $atalho,
                 'valor' => $valor,
+                'aparece_contas_receber' => (bool) ($forma->aparece_contas_receber ?? false),
+                'max_parcelas' => max(1, (int) ($forma->max_parcelas ?: 12)),
+                'prazo_cartao' => max(0, (int) ($forma->prazo_cartao ?: 0)),
+                'intervalo_parcelas' => max(0, (int) ($forma->intervalo_parcelas ?: 30)),
+                'modo_prazo' => FormaPagamento::normalizeModoPrazo($forma->modo_prazo ?? null),
+                'usa_pos' => (bool) ($forma->usa_pos ?? false),
+                'considerar_a_vista' => (bool) ($forma->considerar_a_vista ?? false),
+                'nao_pagar_comissao' => (bool) ($forma->nao_pagar_comissao ?? false),
+                'controle_taxas_cartao' => false,
+                'repasse_taxa_cartao' => FormaPagamento::REPASSE_TAXA_NAO,
             ];
+
+            if (DbSchema::hasColumn('formas_pagamento', 'controle_taxas_cartao')) {
+                $row['controle_taxas_cartao'] = (bool) ($forma->controle_taxas_cartao ?? false);
+            }
+
+            if (DbSchema::hasColumn('formas_pagamento', 'repasse_taxa_cartao')) {
+                $row['repasse_taxa_cartao'] = FormaPagamento::normalizeRepasseTaxaCartao($forma->repasse_taxa_cartao ?? null);
+            }
+
+            return $row;
         })->values()->all();
     }
 

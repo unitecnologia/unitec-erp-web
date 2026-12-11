@@ -9,6 +9,7 @@ use App\Support\Gestor\GestorLoginDiag;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -49,26 +50,39 @@ class EnsureLicencaAtiva
         }
 
         if ($allowed === false) {
+            $decision = $this->licencas->lastAccessDecision()
+                ?? ['allowed' => false, 'field' => 'login_gate', 'detail' => 'allowed=false'];
+            $this->licencas->logBloqueio($decision, $this->licencas->loginGateSnapshot());
             GestorLoginDiag::log('bloqueio_licenca', [
                 'user_id' => $request->user()?->getAuthIdentifier(),
                 'target_url' => LicencaBloqueadaPage::getUrl(),
+                'decision_field' => $decision['field'] ?? null,
+                'decision_detail' => $decision['detail'] ?? null,
             ]);
 
             return redirect()->to(LicencaBloqueadaPage::getUrl());
         }
 
         // Sessão antiga / sem gate: NÃO força HTTP no portal (deixava menu lento).
-        // Usa cache/grace local; se ainda assim bloquear, manda para a tela.
+        // Usa cache/grace/arquivo local; se ainda assim bloquear, manda para a tela.
         $snapshot = $this->licencas->ensureLoginGateWithoutRemote();
+        $decision = $this->licencas->resolveAccess($snapshot);
 
-        if ($this->licencas->resolveAccess($snapshot)['allowed']) {
+        if ($decision['allowed']) {
             return $next($request);
         }
 
+        $this->licencas->logBloqueio($decision, $snapshot);
         GestorLoginDiag::log('bloqueio_licenca', [
             'user_id' => $request->user()?->getAuthIdentifier(),
             'target_url' => LicencaBloqueadaPage::getUrl(),
             'from_cache_gate' => true,
+            'decision_field' => $decision['field'] ?? null,
+            'decision_detail' => $decision['detail'] ?? null,
+        ]);
+        Log::warning('erp.licenca.bloqueio_middleware', [
+            'decision_field' => $decision['field'] ?? null,
+            'decision_detail' => $decision['detail'] ?? null,
         ]);
 
         return redirect()->to(LicencaBloqueadaPage::getUrl());

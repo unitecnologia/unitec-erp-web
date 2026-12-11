@@ -3,6 +3,7 @@
 namespace App\Support\Erp\Printing;
 
 use App\Support\Erp\Pdv\PdvPedidoReportData;
+use App\Support\Erp\Printing\EscPos\EscPosBobinaLargura;
 
 /**
  * Destino da impressão no caixa.
@@ -17,6 +18,8 @@ final class PrintTarget
         public readonly int $copies = 1,
         public readonly string $tipoImpressora = '1',
         public readonly bool $useDeviceService = true,
+        /** Colunas Font A da bobina (58mm≈32, 80mm≈48). */
+        public readonly int $charsPerLine = EscPosBobinaLargura::CHARS_80,
     ) {}
 
     public function hasPrinter(): bool

@@ -14,6 +14,7 @@ use App\Support\Erp\License\LicencaPortalParcelasService;
 use App\Filament\Resources\NfceResource;
 use App\Filament\Resources\NfeResource;
 use App\Filament\Pages\PdvPage;
+use App\Filament\Resources\LojaVirtualResource;
 use App\Filament\Resources\PromocaoResource;
 use App\Filament\Pages\ZeraEstoqueNegativoPage;
 use App\Filament\Pages\FabricarProdutoPage;
@@ -410,6 +411,7 @@ class ErpMenu
             ...$items,
             static::link('Lista de Vendas', VendaResource::getUrl('index'), permission: 'vendas.access', icon: 'heroicon-o-shopping-bag', iconColor: 'erp-menu-bar__icon--red'),
             static::link('Monitor de Vendas', ForcaVendasMonitorResource::getUrl('index'), permission: 'vendas.access', icon: 'heroicon-o-computer-desktop', iconColor: 'erp-menu-bar__icon--green'),
+            static::link('Lojas Virtuais', LojaVirtualResource::getUrl('index'), permission: 'lojas_virtuais.access', icon: 'heroicon-o-globe-alt', iconColor: 'erp-menu-bar__icon--indigo'),
             static::link('Devolução de Venda', DevolucaoVendaResource::getUrl('index'), permission: 'devolucoes_venda.access', icon: 'heroicon-o-arrow-uturn-left', iconColor: 'erp-menu-bar__icon--amber'),
         ];
     }

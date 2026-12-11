@@ -239,7 +239,8 @@ Route::prefix('v1/unitec-os')->group(function (): void {
         Route::get('users', [UnitecOsInfoController::class, 'users']);
         Route::post('auth/login', [UnitecOsAuthController::class, 'login']);
 
-        Route::middleware('auth:sanctum')->group(function (): void {
+        // device.user reforça vínculo aparelho↔usuário/token (compatível com apps OS atuais).
+        Route::middleware(['auth:sanctum', 'unitecos.device.user'])->group(function (): void {
             Route::get('auth/me', [UnitecOsAuthController::class, 'me']);
             Route::post('auth/logout', [UnitecOsAuthController::class, 'logout']);
             Route::get('clientes', [UnitecOsClienteController::class, 'index']);

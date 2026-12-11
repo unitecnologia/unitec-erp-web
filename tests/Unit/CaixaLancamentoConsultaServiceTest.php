@@ -16,6 +16,7 @@ use App\Models\Person;
 use App\Models\User;
 use App\Models\Venda;
 use App\Support\Erp\ErpContext;
+use App\Support\Erp\ErpSchema;
 use App\Support\Erp\Financeiro\CaixaLancamentoConsultaService;
 use App\Support\Erp\Financeiro\CaixaLivroAberturaDisplay;
 use Illuminate\Database\Schema\Blueprint;
@@ -40,6 +41,7 @@ class CaixaLancamentoConsultaServiceTest extends TestCase
     {
         parent::setUp();
         $this->criarSchemaMinimo();
+        ErpSchema::flush();
         ErpContext::clearMemo();
 
         $this->empresa = Empresa::query()->create([
@@ -172,6 +174,95 @@ class CaixaLancamentoConsultaServiceTest extends TestCase
         $this->assertContainsLabel($data['detalhes'], 'Valor do lançamento', '30,00');
         $this->assertContainsLabel($data['detalhes'], 'Total da venda', '100,00');
         $this->assertSame('CAIXA PDV 1', $data['conta']);
+        $this->assertNull($data['dados_cartao_pos']);
+    }
+
+    public function test_venda_pdv_pos_credito_exibe_canhoto_e_parcelas_na_consulta(): void
+    {
+        $payload = $this->criarMovimentoPdvVenda([
+            'forma' => 'POS CREDITO',
+            'valor_lancamento' => 90.00,
+            'total_venda' => 90.00,
+            'numero' => '000201',
+            'canhoto' => [
+                'cartao_maquininha' => 'STONE',
+                'cartao_bandeira' => 'VISA',
+                'cartao_nsu' => '998877',
+                'cartao_autorizacao' => 'A1B2C3',
+                'cartao_parcela' => '3x',
+            ],
+        ]);
+
+        \App\Models\ContaReceber::query()->create([
+            'empresa_id' => $this->empresa->id,
+            'numero' => '900001',
+            'documento' => 'PDV-000201/1',
+            'pdv_venda_id' => $payload['pdv_venda_id'],
+            'forma' => \App\Models\ContaReceber::FORMA_CARTAO,
+            'valor' => 30.00,
+            'vencimento' => '2026-11-24',
+            'cartao_maquininha' => 'STONE',
+            'cartao_bandeira' => 'VISA',
+            'cartao_nsu' => '998877',
+            'cartao_autorizacao' => 'A1B2C3',
+            'cartao_parcela' => '1/3',
+        ]);
+        \App\Models\ContaReceber::query()->create([
+            'empresa_id' => $this->empresa->id,
+            'numero' => '900002',
+            'documento' => 'PDV-000201/2',
+            'pdv_venda_id' => $payload['pdv_venda_id'],
+            'forma' => \App\Models\ContaReceber::FORMA_CARTAO,
+            'valor' => 30.00,
+            'vencimento' => '2026-12-24',
+            'cartao_maquininha' => 'STONE',
+            'cartao_bandeira' => 'VISA',
+            'cartao_nsu' => '998877',
+            'cartao_autorizacao' => 'A1B2C3',
+            'cartao_parcela' => '2/3',
+        ]);
+        \App\Models\ContaReceber::query()->create([
+            'empresa_id' => $this->empresa->id,
+            'numero' => '900003',
+            'documento' => 'PDV-000201/3',
+            'pdv_venda_id' => $payload['pdv_venda_id'],
+            'forma' => \App\Models\ContaReceber::FORMA_CARTAO,
+            'valor' => 30.00,
+            'vencimento' => '2027-01-24',
+            'cartao_maquininha' => 'STONE',
+            'cartao_bandeira' => 'VISA',
+            'cartao_nsu' => '998877',
+            'cartao_autorizacao' => 'A1B2C3',
+            'cartao_parcela' => '3/3',
+        ]);
+
+        $data = app(CaixaLancamentoConsultaService::class)->montar($payload['lancamento']);
+
+        $this->assertNotNull($data['dados_cartao_pos']);
+        $this->assertSame('STONE', $data['dados_cartao_pos']['maquininha']);
+        $this->assertSame('VISA', $data['dados_cartao_pos']['bandeira']);
+        $this->assertSame('998877', $data['dados_cartao_pos']['nsu']);
+        $this->assertSame('A1B2C3', $data['dados_cartao_pos']['autorizacao']);
+        $this->assertSame('3', $data['dados_cartao_pos']['qtd_parcelas']);
+        $this->assertCount(3, $data['dados_cartao_pos']['parcelas']);
+        $this->assertSame('1/3', $data['dados_cartao_pos']['parcelas'][0]['parcela']);
+        $this->assertSame('30,00', $data['dados_cartao_pos']['parcelas'][0]['valor']);
+        $this->assertSame('24/11/2026', $data['dados_cartao_pos']['parcelas'][0]['vencimento']);
+        $this->assertSame('24/01/2027', $data['dados_cartao_pos']['parcelas'][2]['vencimento']);
+    }
+
+    public function test_pix_nao_exibe_secao_dados_cartao_pos(): void
+    {
+        $payload = $this->criarMovimentoPdvVenda([
+            'forma' => 'PIX',
+            'valor_lancamento' => 10.00,
+            'total_venda' => 10.00,
+            'numero' => '000202',
+            'com_item' => false,
+        ]);
+
+        $data = app(CaixaLancamentoConsultaService::class)->montar($payload['lancamento']);
+        $this->assertNull($data['dados_cartao_pos']);
     }
 
     public function test_venda_pdv_pix_e_supertef_respeitam_fk_e_nao_coincidencia_de_pedido(): void
@@ -328,11 +419,12 @@ class CaixaLancamentoConsultaServiceTest extends TestCase
             ]);
         }
 
-        PdvVendaPagamento::query()->create([
+        $canhoto = is_array($opts['canhoto'] ?? null) ? $opts['canhoto'] : [];
+        PdvVendaPagamento::query()->create(array_merge([
             'pdv_venda_id' => $venda->id,
             'forma' => $opts['forma'] ?? 'PIX',
             'valor' => $opts['valor_lancamento'] ?? 100,
-        ]);
+        ], $canhoto));
 
         if (! empty($opts['nfce_status'])) {
             PdvVendaNfce::query()->create([
@@ -467,6 +559,7 @@ class CaixaLancamentoConsultaServiceTest extends TestCase
         Schema::dropIfExists('pdv_caixa_movimentos');
         Schema::dropIfExists('pdv_caixa_sessoes');
         Schema::dropIfExists('pdv_vendas');
+        Schema::dropIfExists('contas_receber');
         Schema::dropIfExists('caixa_livro_movimentos');
         Schema::dropIfExists('caixa_lancamentos');
         Schema::dropIfExists('caixa_contas');
@@ -629,6 +722,28 @@ class CaixaLancamentoConsultaServiceTest extends TestCase
             $table->unsignedBigInteger('empresa_id')->nullable();
             $table->string('numero')->nullable();
             $table->decimal('total', 15, 2)->default(0);
+            $table->timestamps();
+        });
+
+        Schema::create('contas_receber', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('empresa_id')->nullable();
+            $table->string('numero')->nullable();
+            $table->date('emissao')->nullable();
+            $table->string('historico')->nullable();
+            $table->string('documento')->nullable();
+            $table->unsignedBigInteger('cliente_id')->nullable();
+            $table->date('vencimento')->nullable();
+            $table->decimal('valor', 15, 2)->default(0);
+            $table->decimal('valor_recebido', 15, 2)->default(0);
+            $table->decimal('saldo', 15, 2)->default(0);
+            $table->string('forma')->nullable();
+            $table->string('cartao_nsu')->nullable();
+            $table->string('cartao_autorizacao')->nullable();
+            $table->string('cartao_maquininha')->nullable();
+            $table->string('cartao_bandeira')->nullable();
+            $table->string('cartao_parcela')->nullable();
+            $table->unsignedBigInteger('pdv_venda_id')->nullable();
             $table->timestamps();
         });
     }

@@ -372,6 +372,59 @@ const NFE_FISCAL_PROGRESS_STEP_LABELS = [
     'Processando autorização',
 ];
 
+function collectNfeTotaisExtras() {
+    const modal = document.querySelector('.erp-nfe-lancamento-modal');
+    const pending = {};
+
+    if (! modal) {
+        return pending;
+    }
+
+    ERP_NFE_TOTAIS_ORDER.forEach((key) => {
+        const input = findNfeTotaisInput(modal, key);
+
+        if (! input) {
+            return;
+        }
+
+        finalizeNfeTotaisMask(input);
+        pending[key] = String(input.value ?? '');
+    });
+
+    return pending;
+}
+
+function callNfeGravarWithPendingTotais() {
+    const component = getErpNfeLancamentoComponent();
+
+    if (! component) {
+        return false;
+    }
+
+    component.call('saveNfeWithPendingTotais', collectNfeTotaisExtras());
+
+    return true;
+}
+
+function callNfeTransmitWithPendingTotais() {
+    const button = document.querySelector('.erp-nfe-lancamento-modal [data-erp-nfe-transmit-btn]');
+
+    if (! button || button.disabled) {
+        return false;
+    }
+
+    const component = getErpNfeLancamentoComponent();
+
+    if (! component) {
+        return false;
+    }
+
+    window.setTimeout(startNfeFiscalTransmitProgress, 30);
+    component.call('transmitNfeWithPendingTotais', collectNfeTotaisExtras());
+
+    return true;
+}
+
 function bindNfeFiscalTransmitTriggers() {
     if (window.__erpNfeFiscalTransmitTriggersBound) {
         return;
@@ -380,35 +433,57 @@ function bindNfeFiscalTransmitTriggers() {
     window.__erpNfeFiscalTransmitTriggersBound = true;
 
     document.addEventListener('click', (event) => {
-        const button = event.target.closest('[wire\\:click="transmitNfe"], [wire\\:click\\.prevent="transmitNfe"]');
+        const gravar = event.target.closest?.('[data-erp-nfe-gravar]');
 
-        if (! button || button.disabled) {
+        if (gravar instanceof HTMLElement) {
+            event.preventDefault();
+            event.stopPropagation();
+            callNfeGravarWithPendingTotais();
+
             return;
         }
 
-        window.setTimeout(startNfeFiscalTransmitProgress, 30);
+        const transmit = event.target.closest?.('[data-erp-nfe-transmit-btn]');
+
+        if (! (transmit instanceof HTMLElement) || transmit.disabled) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        callNfeTransmitWithPendingTotais();
     }, true);
 
     document.addEventListener('keydown', (event) => {
-        if (event.key !== 'F3' || event.defaultPrevented) {
-            return;
-        }
-
         if (! document.querySelector('.erp-nfe-lancamento-modal')) {
             return;
         }
 
-        const button = document.querySelector('.erp-nfe-lancamento-modal [wire\\:click="transmitNfe"]');
+        if (event.key === 'F2') {
+            event.preventDefault();
+            event.stopPropagation();
+            callNfeGravarWithPendingTotais();
 
-        if (! button || button.disabled) {
             return;
         }
 
-        window.setTimeout(startNfeFiscalTransmitProgress, 30);
+        if (event.key !== 'F3' || event.defaultPrevented) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        callNfeTransmitWithPendingTotais();
     }, true);
 
     bindNfeFiscalProgressStreamObserver();
 }
+
+window.ErpNfeLancamento = Object.assign(window.ErpNfeLancamento || {}, {
+    collectTotaisExtras: collectNfeTotaisExtras,
+    gravar: callNfeGravarWithPendingTotais,
+    transmitir: callNfeTransmitWithPendingTotais,
+});
 
 function getNfeFiscalTransmitProgressOverlay() {
     return document.querySelector('[data-erp-nfe-fiscal-progress]');
@@ -873,6 +948,7 @@ function openNfeDanfePrint(url) {
 
         try {
             frameWindow.focus();
+            // Diálogo nativo: visualização do DANFE + escolha de impressora / Salvar PDF.
             frameWindow.print();
             window.setTimeout(() => {
                 nfeDanfePrintInFlight = false;

@@ -122,7 +122,7 @@ trait ManagesOrdemServicoFaturamentoParcelas
 
     /**
      * @param  array<string, mixed>  $pagamento
-     * @return array{forma: string, tipo: string, tipo_movimento: string, valor: string}
+     * @return array<string, mixed>
      */
     protected function osPagamentoComoPdv(array $pagamento): array
     {
@@ -131,6 +131,16 @@ trait ManagesOrdemServicoFaturamentoParcelas
             'tipo' => (string) ($pagamento['tipo'] ?? ''),
             'tipo_movimento' => (string) ($pagamento['tipo_movimento'] ?? ''),
             'valor' => (string) ($pagamento['valor'] ?? '0,00'),
+            'forma_pagamento_id' => (int) ($pagamento['forma_pagamento_id'] ?? $pagamento['id'] ?? 0),
+            'usa_pos' => (bool) ($pagamento['usa_pos'] ?? false),
+            'considerar_a_vista' => (bool) ($pagamento['considerar_a_vista'] ?? false),
+            'aparece_contas_receber' => (bool) ($pagamento['aparece_contas_receber'] ?? false),
+            'max_parcelas' => max(1, (int) ($pagamento['max_parcelas'] ?? 12)),
+            'prazo_cartao' => max(0, (int) ($pagamento['prazo_cartao'] ?? 0)),
+            'intervalo_parcelas' => max(0, (int) ($pagamento['intervalo_parcelas'] ?? 30)),
+            'modo_prazo' => (string) ($pagamento['modo_prazo'] ?? ''),
+            'controle_taxas_cartao' => (bool) ($pagamento['controle_taxas_cartao'] ?? false),
+            'repasse_taxa_cartao' => (string) ($pagamento['repasse_taxa_cartao'] ?? ''),
         ];
     }
 

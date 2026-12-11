@@ -132,7 +132,7 @@ class ListNfces extends ListRecords
             'imprimir' => 'uma NFC-e na lista para imprimir',
             'cancelar' => 'uma NFC-e autorizada para cancelar',
             'recuperar' => 'uma NFC-e para consultar na SEFAZ',
-            'transmitir' => 'uma ou mais NFC-e em contingência para transmitir',
+            'transmitir' => 'uma NFC-e em contingência, gravada, rejeitada ou duplicidade para transmitir',
             'enviar' => 'uma NFC-e autorizada para enviar',
             'edit' => "{$entity} na lista",
             'delete' => "{$entity} para excluir",

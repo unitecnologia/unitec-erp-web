@@ -132,11 +132,16 @@ final class EmpresaParametros
             'param_pdv_pedido_duas_vias' => ['label' => 'Pedido em Duas Vias (PDV)', 'default' => false],
             'param_pdv_permitir_desconto_item' => ['label' => 'Permitir Desconto Item (PDV)', 'default' => true],
             'param_pdv_habilitar_desconto' => ['label' => 'Habilitar Desconto no PDV', 'default' => false],
+            'param_pdv_habilitar_acrescimo' => [
+                'label' => 'Habilitar Acréscimo no PDV',
+                'hint' => 'Libera o campo Acréscimo na finalização do PDV. O limite percentual continua em Parâmetros → Comercial → Acréscimo Máximo.',
+                'default' => false,
+            ],
             'param_pdv_ativar_som' => ['label' => 'Ativar Som no PDV (bip ao incluir item)', 'default' => false],
             'param_pdv_nfce_descricao_completa' => ['label' => 'NFC-e: Descrição Completa dos Itens (sem abreviar)', 'default' => false],
             self::COLUMN_SOLICITAR_VENDEDOR_CADA_VENDA => [
                 'label' => 'Solicitar vendedor a cada venda',
-                'hint' => 'PDV: pede o vendedor ao abrir o fechamento. Tela de Venda e OS: o campo Vendedor/Técnico inicia em Selecione e bloqueia a inclusão de item até escolher. Desmarcado: comportamento atual.',
+                'hint' => 'PDV: no fechamento exibe o Vendedor ao lado do Cliente e permite trocar (lista ativos da empresa); o padrão é o já vinculado. Tela de Venda e OS: o campo Vendedor/Técnico inicia em Selecione e bloqueia a inclusão de item até escolher. Desmarcado: PDV grava o operador da sessão e o campo fica só leitura.',
                 'default' => false,
                 'json_fallback' => true,
             ],

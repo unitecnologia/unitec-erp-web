@@ -2,6 +2,8 @@
 
 namespace App\Filament\Pages\Concerns;
 
+use App\Livewire\Erp\PdvAcessoRapidoModal;
+use App\Livewire\Erp\PdvHotPath;
 use App\Models\PriceTable;
 use App\Models\Product;
 use App\Support\Erp\ErpMoney;
@@ -40,6 +42,25 @@ trait ManagesPdvTabelaPreco
 
     public ?int $pdvLaunchPriceTableId = null;
 
+    /**
+     * Define a tabela atual como VAREJO (identificação por nível — sem ID fixo).
+     * Atualiza propriedade e sessão (barra inferior + preços do bip/Acesso Rápido).
+     */
+    protected function resetPdvPriceTableToVarejo(): void
+    {
+        $id = app(ProductTabelaPrecoService::class)->tabelaIdDoNivel(
+            ProductTabelaPrecoService::NIVEL_VAREJO
+        );
+
+        $this->pdvPriceTableId = $id;
+
+        if ($id) {
+            session(['erp.pdv.price_table_id' => $id]);
+        } else {
+            session()->forget('erp.pdv.price_table_id');
+        }
+    }
+
     protected function loadPdvPriceTableFromSession(): void
     {
         $sessionId = session('erp.pdv.price_table_id');
@@ -50,9 +71,18 @@ trait ManagesPdvTabelaPreco
             return;
         }
 
-        $this->pdvPriceTableId = app(ProductTabelaPrecoService::class)->tabelaIdDoNivel(
-            ProductTabelaPrecoService::NIVEL_VAREJO
-        );
+        $this->resetPdvPriceTableToVarejo();
+    }
+
+    /**
+     * Cupom vazio (abertura do PDV / após limpar): sempre inicia em VAREJO.
+     * Cupom com itens (F5 no meio da venda): mantém a tabela da sessão.
+     */
+    protected function ensurePdvPriceTableInicialAposCupom(): void
+    {
+        if (($this->cupomItens ?? []) === []) {
+            $this->resetPdvPriceTableToVarejo();
+        }
     }
 
     public function getPdvHabilitarTabelaPrecoProperty(): bool
@@ -244,12 +274,21 @@ trait ManagesPdvTabelaPreco
 
         $this->pdvPriceTableId = $tableId;
         session(['erp.pdv.price_table_id' => $tableId]);
-        $this->recheckCupomPricesForTable();
+        $alterados = $this->recheckCupomPricesForTable();
+        $this->dispatch('erp-pdv-acesso-rapido-refresh-precos')->to(PdvAcessoRapidoModal::class);
         $this->closePdvModal();
+
+        $body = $this->pdvTabelaPrecoLabel;
+
+        if ($alterados > 0) {
+            $body .= $alterados === 1
+                ? ' 1 item do cupom foi recalculado.'
+                : ' '.$alterados.' itens do cupom foram recalculados.';
+        }
 
         Notification::make()
             ->title('Tabela de preço alterada.')
-            ->body($this->pdvTabelaPrecoLabel)
+            ->body($body)
             ->success()
             ->send();
 
@@ -282,6 +321,7 @@ trait ManagesPdvTabelaPreco
 
         $this->pdvPriceTableId = $tableId;
         session(['erp.pdv.price_table_id' => $tableId]);
+        $this->dispatch('erp-pdv-acesso-rapido-refresh-precos')->to(PdvAcessoRapidoModal::class);
 
         $continuar = $this->pdvPendingTabPrecoContinuarLaunch;
         $gradeId = $this->pdvPendingTabPrecoGradeId;
@@ -327,42 +367,137 @@ trait ManagesPdvTabelaPreco
         $this->pdvPendingTabPrecoContinuarLaunch = false;
     }
 
-    protected function recheckCupomPricesForTable(): void
+    /**
+     * Recalcula o cupom após troca de tabela (mesmas regras comerciais da Tela de Vendas):
+     * - preço manual preservado
+     * - nível sem preço cadastrado (> 0) preserva o unitário
+     * - desconto/acréscimo de linha preservados
+     * - produtos com/sem usa_tab_preco seguem o nível da tabela
+     */
+    /**
+     * @return int quantidade de itens cujo unitário efetivamente mudou
+     */
+    protected function recheckCupomPricesForTable(): int
     {
+        $this->syncCupomFromHotPathSession();
+
         if ($this->cupomItens === []) {
-            return;
+            return 0;
         }
 
+        $priceService = $this->pdvPriceService();
         $tabSvc = app(ProductTabelaPrecoService::class);
-        $nivel = $tabSvc->nivelDaTabelaId($this->pdvPriceTableId);
+        $nivel = $tabSvc->nivelDaTabelaId($this->pdvPriceTableId)
+            ?? ProductTabelaPrecoService::NIVEL_VAREJO;
+
+        $productIds = [];
+        foreach ($this->cupomItens as $item) {
+            $pid = (int) ($item['product_id'] ?? 0);
+            if ($pid > 0) {
+                $productIds[$pid] = $pid;
+            }
+        }
+
+        $products = $productIds === []
+            ? collect()
+            : Product::query()->whereIn('id', array_values($productIds))->get()->keyBy('id');
+
+        $comTab = $products->filter(static fn (Product $p): bool => (bool) ($p->usa_tab_preco ?? false));
+        if ($comTab->isNotEmpty()) {
+            $tabSvc->carregarItens($comTab->values());
+        }
+
+        $alterados = 0;
 
         foreach ($this->cupomItens as $index => $item) {
             $productId = (int) ($item['product_id'] ?? 0);
+            $product = $productId > 0 ? $products->get($productId) : null;
+            $quantidade = max(0.001, (float) ($item['quantidade'] ?? 1));
+            $resolvido = $priceService->resolverUnitarioTrocaTabela(
+                $item,
+                $product,
+                (int) ($this->pdvPriceTableId ?? 0),
+                $nivel,
+                $quantidade,
+            );
 
-            if ($productId <= 0) {
+            if ($resolvido['preservado']) {
+                $this->cupomItens[$index] = $this->pdvRecalcularTotaisItemAposTrocaTabela(
+                    $item,
+                    (float) ($item['preco_base'] ?? $item['preco'] ?? 0),
+                    preserveUnitario: true,
+                );
+                $this->cupomItens[$index]['price_table_id'] = $this->pdvPriceTableId;
+                $this->cupomItens[$index]['tabela_nivel'] = $nivel;
+
                 continue;
             }
 
-            $product = Product::query()->find($productId);
-
-            if (! $product || ! ($product->usa_tab_preco ?? false)) {
-                continue;
+            if (! empty($resolvido['alterado'])) {
+                $alterados++;
             }
 
-            if (! $nivel || ! $tabSvc->habilitaNivel($product, $nivel)) {
-                continue;
-            }
-
-            $quantidade = (float) ($item['quantidade'] ?? 1);
-            $preco = $tabSvc->resolvePrecoNivel($product, $nivel, $quantidade);
-            $this->cupomItens[$index]['preco'] = $preco;
-            $this->cupomItens[$index]['preco_base'] = $preco;
+            $novoBase = (float) $resolvido['preco'];
+            $this->cupomItens[$index] = $this->pdvRecalcularTotaisItemAposTrocaTabela(
+                $item,
+                $novoBase,
+                preserveUnitario: false,
+            );
             $this->cupomItens[$index]['price_table_id'] = $this->pdvPriceTableId;
             $this->cupomItens[$index]['tabela_nivel'] = $nivel;
-            $this->cupomItens[$index]['total'] = round($quantidade * $preco, 2);
         }
 
         $this->persistCupomToSession();
+
+        // Grade/total do bip ficam no HotPath: sem reload a UI permanece com preços antigos.
+        if ($this->pdvHotPathEnabled ?? false) {
+            $this->dispatch('erp-pdv-hot-reload-cupom')->to(PdvHotPath::class);
+        }
+
+        return $alterados;
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>
+     */
+    protected function pdvRecalcularTotaisItemAposTrocaTabela(
+        array $item,
+        float $novoBase,
+        bool $preserveUnitario,
+    ): array {
+        $quantidade = max(0.001, (float) ($item['quantidade'] ?? 1));
+        $novoBase = round($novoBase, 2);
+
+        if ($preserveUnitario) {
+            // Mantém unitário; só garante total coerente com desc/acr de linha.
+            if (! empty($item['desconto_linha_fixo']) || ! empty($item['acrescimo_linha_fixo'])) {
+                return $this->pdvRecalcularItemPorQuantidade($item, $quantidade);
+            }
+
+            $preco = round((float) ($item['preco'] ?? $novoBase), 4);
+            $item['total'] = round($quantidade * $preco, 2);
+
+            return $item;
+        }
+
+        $item['preco_base'] = $novoBase;
+
+        if (! empty($item['desconto_linha_fixo']) || ! empty($item['acrescimo_linha_fixo'])) {
+            return $this->pdvRecalcularItemPorQuantidade($item, $quantidade);
+        }
+
+        $descontoUnit = round((float) ($item['desconto'] ?? 0), 4);
+        $acrescimoUnit = round((float) ($item['acrescimo'] ?? 0), 4);
+        $preco = round($novoBase + $acrescimoUnit - $descontoUnit, 4);
+        if ($preco < 0) {
+            $preco = 0.0;
+        }
+
+        $item['preco'] = $preco;
+        $item['total'] = round($quantidade * $preco, 2);
+
+        return $item;
     }
 
     public function cancelTabelaPreco(): void

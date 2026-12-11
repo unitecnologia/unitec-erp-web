@@ -132,7 +132,7 @@ final class NfeCalculoService
                 $editedField,
             );
 
-            // Devolução vinculada: bases PIS/COFINS/IPI vêm do override (não = BC ICMS).
+            // Devolução: BC de IPI/PIS/COFINS é a da nota original. Não copiar a BC do ICMS.
             $basePis = $isDevolucaoCompra
                 ? $this->rowMoney($row, 'base_pis_icms', 0.0)
                 : $baseIcms;
@@ -154,6 +154,7 @@ final class NfeCalculoService
                 'valor_pis_icms',
                 $defaultAliqPisRow,
                 $editedField,
+                $isDevolucaoCompra,
             );
 
             [$aliqCof, $valorCof] = $this->resolveTaxPair(
@@ -163,6 +164,7 @@ final class NfeCalculoService
                 'valor_cofins_icms',
                 $defaultAliqCofRow,
                 $editedField,
+                $isDevolucaoCompra,
             );
 
             [$aliqIpi, $valorIpi] = $this->resolveTaxPair(
@@ -172,6 +174,7 @@ final class NfeCalculoService
                 'valor_ipi',
                 $defaultAliqIpiRow,
                 $editedField,
+                $isDevolucaoCompra,
             );
 
             $valorDesoneracao = $this->rowMoney($row, 'valor_desoneracao', 0.0);
@@ -845,6 +848,10 @@ final class NfeCalculoService
     }
 
     /**
+     * Na devolução, alíquota e valor digitados permanecem mesmo com BC própria zerada
+     * ou diferente da BC do ICMS. A BC da entrada só recalcula o valor quando o usuário
+     * altera a alíquota. CST não tributado de PIS/COFINS continua zerando depois daqui.
+     *
      * @param  array<string, mixed>  $row
      * @return array{0: float, 1: float}
      */
@@ -855,18 +862,32 @@ final class NfeCalculoService
         string $valorKey,
         float $defaultAliq,
         ?string $editedField,
+        bool $manterValorDigitado = false,
     ): array {
-        if ($editedField === $valorKey && $base > 0) {
-            $valor = round($this->rowMoney($row, $valorKey, 0.0), 2);
-            $aliq = round($valor / $base * 100, 2);
+        $valorInformado = round($this->rowMoney($row, $valorKey, 0.0), 2);
+        $aliqInformada = $this->rowMoney($row, $aliqKey, $defaultAliq);
 
-            return [$aliq, $valor];
+        if ($manterValorDigitado) {
+            if ($editedField === $aliqKey && $base > 0) {
+                return [$aliqInformada, round($base * $aliqInformada / 100, 2)];
+            }
+
+            if ($valorInformado > 0 || ($editedField === $valorKey)) {
+                return [$aliqInformada, $valorInformado];
+            }
+
+            if ($base > 0 && $aliqInformada > 0) {
+                return [$aliqInformada, round($base * $aliqInformada / 100, 2)];
+            }
+
+            return [$aliqInformada, $valorInformado];
         }
 
-        $aliq = $this->rowMoney($row, $aliqKey, $defaultAliq);
-        $valor = round($base * $aliq / 100, 2);
+        if ($editedField === $valorKey && $base > 0) {
+            return [round($valorInformado / $base * 100, 2), $valorInformado];
+        }
 
-        return [$aliq, $valor];
+        return [$aliqInformada, round($base * $aliqInformada / 100, 2)];
     }
 
     private function parseQuantity(mixed $value): float

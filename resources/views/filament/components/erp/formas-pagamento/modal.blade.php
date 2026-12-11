@@ -10,13 +10,19 @@
     $contaDestinoId = (int) ($this->form['conta_destino_id'] ?? 0);
     $mostraBandeiras = $ui['bandeiras'];
     $mostraParcelamentoFinanceiro = $ui['taxa_cartao'] || $ui['prazo_cartao'] || $ui['max_parcelas'] || $ui['intervalo_parcelas'];
+    $mostraControleTaxas = ! empty($ui['controle_taxas_cartao']);
     $modoPrazoAtual = \App\Models\FormaPagamento::normalizeModoPrazo(
         (string) ($this->form['modo_prazo'] ?? \App\Models\FormaPagamento::MODO_PRAZO_TABELA)
     );
     // Só carnê aplica exclusão mútua; cartão/canhoto permanece livre.
     $financeiroCamposBloqueados = $ui['modo_prazo'] && $modoPrazoAtual === \App\Models\FormaPagamento::MODO_PRAZO_TABELA;
     $tabelasPrazoBloqueadas = $ui['modo_prazo'] && $modoPrazoAtual === \App\Models\FormaPagamento::MODO_PRAZO_FINANCEIRO;
+    $controleTaxasAtivoForm = $mostraControleTaxas && (bool) ($this->form['controle_taxas_cartao'] ?? false);
+    // Com controle de taxas: Nº Máximo fica editável mesmo em Tabela de Prazo (matriz até 36x).
+    $maxParcelasBloqueado = $financeiroCamposBloqueados && ! $controleTaxasAtivoForm;
+    $intervaloParcelasBloqueado = $financeiroCamposBloqueados;
     $avisos = $this->formaPagamentoAvisos();
+    $dialogWide = $mostraBandeiras || $mostraControleTaxas || $ui['tabelas_prazo'];
 @endphp
 
 @if ($this->showForm)
@@ -32,7 +38,7 @@
          ">
         <div class="erp-fpgto-modal__backdrop" wire:click="closeForm"></div>
 
-        <div class="erp-fpgto-modal__dialog @if ($mostraBandeiras) erp-fpgto-modal__dialog--wide @endif" role="dialog" aria-modal="true">
+        <div class="erp-fpgto-modal__dialog @if ($dialogWide) erp-fpgto-modal__dialog--wide @endif" role="dialog" aria-modal="true">
             <div class="erp-fpgto-modal__titlebar">
                 <span>Formas de Pagamento</span>
                 <button type="button" class="erp-fpgto-modal__close" wire:click="closeForm" aria-label="Fechar">&times;</button>
@@ -93,7 +99,33 @@
                             </label>
                             @error('form.atalho') <p class="erp-fpgto-modal__error">{{ $message }}</p> @enderror
                         </fieldset>
+                    </div>
 
+                    <div class="erp-fpgto-modal__col erp-fpgto-modal__col--side">
+                        <fieldset class="erp-fpgto-fieldset">
+                            <legend title="Define se a forma gera Caixa, Contas a Receber ou nenhum lançamento.">Tipo de Movimento</legend>
+                            <div class="erp-fpgto-radio-grid">
+                                @foreach ($movimentos as $value => $label)
+                                    <label class="erp-fpgto-check" title="{{ $movimentoHints[$value] ?? '' }}">
+                                        <input type="radio" wire:model.live="form.tipo_movimento" value="{{ $value }}"> {{ $label }}
+                                    </label>
+                                @endforeach
+                            </div>
+                            @error('form.tipo_movimento') <p class="erp-fpgto-modal__error">{{ $message }}</p> @enderror
+
+                            @if ($avisos !== [])
+                                <div class="erp-fpgto-avisos" role="status">
+                                    @foreach ($avisos as $aviso)
+                                        <p class="erp-fpgto-hint erp-fpgto-hint--warn">{{ $aviso }}</p>
+                                    @endforeach
+                                </div>
+                            @endif
+                        </fieldset>
+                    </div>
+                </div>
+
+                <div class="erp-fpgto-modal__main @if ($mostraControleTaxas) erp-fpgto-modal__main--split @endif">
+                    <div class="erp-fpgto-modal__main-left">
                         <fieldset class="erp-fpgto-fieldset">
                             <legend>Financeiro</legend>
 
@@ -118,11 +150,26 @@
 
                             @if ($mostraParcelamentoFinanceiro)
                                 @if ($ui['taxa_cartao'])
-                                    <label class="erp-fpgto-field">
+                                    <label class="erp-fpgto-field" title="Alternativa quando o controle detalhado estiver desligado ou a combinação não tiver taxa cadastrada.">
                                         <span class="erp-fpgto-field__label">Taxa Cartão</span>
-                                        <input type="number" step="0.01" min="0" wire:model="form.taxa_cartao" class="erp-fpgto-field__input erp-fpgto-field__input--num">
+                                        <span class="erp-fpgto-taxas__pct erp-fpgto-taxas__pct--field">
+                                            <input
+                                                type="text"
+                                                inputmode="decimal"
+                                                autocomplete="off"
+                                                placeholder="0,00"
+                                                wire:model="form.taxa_cartao"
+                                                class="erp-fpgto-field__input erp-fpgto-field__input--num erp-fpgto-taxas__input"
+                                            >
+                                            <span class="erp-fpgto-taxas__pct-symbol" aria-hidden="true">%</span>
+                                        </span>
                                     </label>
                                     @error('form.taxa_cartao') <p class="erp-fpgto-modal__error">{{ $message }}</p> @enderror
+                                    @if (! empty($this->form['controle_taxas_cartao']))
+                                        <p class="erp-fpgto-hint erp-fpgto-hint--info">
+                                            Alternativa: usada quando a combinação maquininha/bandeira/parcela não tiver taxa cadastrada.
+                                        </p>
+                                    @endif
                                 @endif
 
                                 @if ($ui['prazo_cartao'])
@@ -149,49 +196,29 @@
                                     </div>
                                 @endif
 
-                                <div class="erp-fpgto-modo-bloco @if ($financeiroCamposBloqueados) erp-fpgto-modo-bloco--disabled @endif"
-                                     @if ($financeiroCamposBloqueados) aria-disabled="true" @endif>
+                                <div class="erp-fpgto-modo-bloco">
                                     @if ($ui['max_parcelas'])
-                                        <label class="erp-fpgto-field">
+                                        <label class="erp-fpgto-field @if ($maxParcelasBloqueado) erp-fpgto-modo-bloco--disabled @endif"
+                                               @if ($maxParcelasBloqueado) aria-disabled="true" @endif>
                                             <span class="erp-fpgto-field__label">Nº Máximo de Parcelas</span>
-                                            <input type="number" min="0" wire:model="form.max_parcelas"
+                                            <input type="number" min="0" max="{{ \App\Models\CartaoTaxa::QTD_PARCELAS_MAX }}" wire:model.live="form.max_parcelas"
                                                    class="erp-fpgto-field__input erp-fpgto-field__input--num"
-                                                   @if ($financeiroCamposBloqueados) disabled tabindex="-1" @endif>
+                                                   title="{{ $controleTaxasAtivoForm ? 'Define as abas da matriz de taxas (até '.\App\Models\CartaoTaxa::QTD_PARCELAS_MAX.'x). Não altera a geração de vencimentos da Tabela de Prazo.' : 'Até '.\App\Models\CartaoTaxa::QTD_PARCELAS_MAX.'x no POS (matriz de taxas)' }}"
+                                                   @if ($maxParcelasBloqueado) disabled tabindex="-1" @endif>
                                         </label>
                                         @error('form.max_parcelas') <p class="erp-fpgto-modal__error">{{ $message }}</p> @enderror
                                     @endif
 
                                     @if ($ui['intervalo_parcelas'])
-                                        <label class="erp-fpgto-field">
+                                        <label class="erp-fpgto-field @if ($intervaloParcelasBloqueado) erp-fpgto-modo-bloco--disabled @endif"
+                                               @if ($intervaloParcelasBloqueado) aria-disabled="true" @endif>
                                             <span class="erp-fpgto-field__label">Intervalo entre Parcelas</span>
                                             <input type="number" min="0" wire:model="form.intervalo_parcelas"
                                                    class="erp-fpgto-field__input erp-fpgto-field__input--num"
-                                                   @if ($financeiroCamposBloqueados) disabled tabindex="-1" @endif>
+                                                   @if ($intervaloParcelasBloqueado) disabled tabindex="-1" @endif>
                                         </label>
                                         @error('form.intervalo_parcelas') <p class="erp-fpgto-modal__error">{{ $message }}</p> @enderror
                                     @endif
-                                </div>
-                            @endif
-                        </fieldset>
-                    </div>
-
-                    <div class="erp-fpgto-modal__col erp-fpgto-modal__col--side">
-                        <fieldset class="erp-fpgto-fieldset">
-                            <legend title="Define se a forma gera Caixa, Contas a Receber ou nenhum lançamento.">Tipo de Movimento</legend>
-                            <div class="erp-fpgto-radio-grid">
-                                @foreach ($movimentos as $value => $label)
-                                    <label class="erp-fpgto-check" title="{{ $movimentoHints[$value] ?? '' }}">
-                                        <input type="radio" wire:model.live="form.tipo_movimento" value="{{ $value }}"> {{ $label }}
-                                    </label>
-                                @endforeach
-                            </div>
-                            @error('form.tipo_movimento') <p class="erp-fpgto-modal__error">{{ $message }}</p> @enderror
-
-                            @if ($avisos !== [])
-                                <div class="erp-fpgto-avisos" role="status">
-                                    @foreach ($avisos as $aviso)
-                                        <p class="erp-fpgto-hint erp-fpgto-hint--warn">{{ $aviso }}</p>
-                                    @endforeach
                                 </div>
                             @endif
                         </fieldset>
@@ -234,6 +261,155 @@
                             </fieldset>
                         @endif
                     </div>
+
+                    @if ($mostraControleTaxas)
+                        @php
+                            $controleTaxasAtivo = (bool) ($this->form['controle_taxas_cartao'] ?? false);
+                            $taxasParcelas = $controleTaxasAtivo ? $this->taxasParcelasDisponiveis() : [];
+                            $taxasAbas = $controleTaxasAtivo ? $this->taxasAbasDisponiveis() : [];
+                            $taxasParcelasAba = $controleTaxasAtivo ? $this->taxasParcelasAbaAtual() : [];
+                            $taxasMaquininhas = $controleTaxasAtivo ? $this->taxasMaquininhaOptions() : [];
+                            $taxasBandeiras = $controleTaxasAtivo ? $this->taxasBandeiraOptions() : [];
+                            $taxasResumo = $controleTaxasAtivo ? $this->taxasResumo : [];
+                            $editorPronto = $controleTaxasAtivo
+                                && (int) ($this->taxasEditorMaquininhaId ?? 0) > 0
+                                && (int) ($this->taxasEditorBandeiraId ?? 0) > 0;
+                            $maxParcelasForma = (int) ($this->form['max_parcelas'] ?? 0);
+                        @endphp
+                        <div class="erp-fpgto-modal__main-right">
+                            <details class="erp-fpgto-fieldset erp-fpgto-bandeiras erp-fpgto-bandeiras--collapsible erp-fpgto-taxas" @if ($controleTaxasAtivo) open @endif>
+                                <summary class="erp-fpgto-bandeiras__summary">Controle de taxas</summary>
+                                <div class="erp-fpgto-bandeiras__body erp-fpgto-taxas__body">
+                                    <label class="erp-fpgto-check" title="Quando desligado, vale apenas o campo Taxa Cartão da forma.">
+                                        <input type="checkbox" wire:model.live="form.controle_taxas_cartao">
+                                        Habilitar controle de taxas por maquininha, bandeira e parcelas
+                                    </label>
+                                    <p class="erp-fpgto-bandeiras__hint">
+                                        Vazio = não cadastrada. Zero (0) = taxa zero.
+                                    </p>
+
+                                    @if ($controleTaxasAtivo)
+                                        <fieldset class="erp-fpgto-taxas__repasse">
+                                            <legend class="erp-fpgto-field__label">Repasse da taxa ao consumidor</legend>
+                                            @foreach (\App\Models\FormaPagamento::repasseTaxaCartaoLabels() as $repasseValor => $repasseLabel)
+                                                <label class="erp-fpgto-check">
+                                                    <input
+                                                        type="radio"
+                                                        wire:model.live="form.repasse_taxa_cartao"
+                                                        value="{{ $repasseValor }}"
+                                                    >
+                                                    {{ $repasseLabel }}
+                                                </label>
+                                            @endforeach
+                                        </fieldset>
+
+                                        <div class="erp-fpgto-taxas__filters">
+                                            <label class="erp-fpgto-field erp-fpgto-taxas__filter">
+                                                <span class="erp-fpgto-field__label">Maquininha</span>
+                                                <select wire:model.live="taxasEditorMaquininhaId" class="erp-fpgto-field__input erp-fpgto-taxas__select">
+                                                    <option value="">— Selecione —</option>
+                                                    @foreach ($taxasMaquininhas as $id => $nome)
+                                                        <option value="{{ $id }}">{{ $nome }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </label>
+                                            <label class="erp-fpgto-field erp-fpgto-taxas__filter">
+                                                <span class="erp-fpgto-field__label">Bandeira</span>
+                                                <select wire:model.live="taxasEditorBandeiraId" class="erp-fpgto-field__input erp-fpgto-taxas__select">
+                                                    <option value="">— Selecione —</option>
+                                                    @foreach ($taxasBandeiras as $id => $nome)
+                                                        <option value="{{ $id }}">{{ $nome }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </label>
+                                        </div>
+
+                                        @if ($taxasMaquininhas === [] || $taxasBandeiras === [])
+                                            <p class="erp-fpgto-hint erp-fpgto-hint--warn">
+                                                Cadastre ao menos uma maquininha e uma bandeira ativas para informar as taxas.
+                                            </p>
+                                        @elseif (! $editorPronto)
+                                            <p class="erp-fpgto-bandeiras__hint">Selecione maquininha e bandeira para editar as taxas.</p>
+                                        @else
+                                            <div class="erp-fpgto-taxas__toolbar">
+                                                <span class="erp-fpgto-bandeiras__hint">
+                                                    @if (($this->form['tipo'] ?? '') === 'cartao_debito')
+                                                        Modalidade débito (1 taxa).
+                                                    @else
+                                                        Crédito à vista (1x) até {{ count($taxasParcelas) }}x
+                                                        @if ($maxParcelasForma > 0 && $maxParcelasForma < \App\Models\CartaoTaxa::QTD_PARCELAS_MAX)
+                                                            (limitado pelo Nº Máximo de Parcelas)
+                                                        @endif
+                                                        .
+                                                    @endif
+                                                </span>
+                                                <button type="button" class="erp-bandeiras-modal__link erp-bandeiras-modal__link--danger" wire:click="limparTaxasComboAtual">
+                                                    Limpar combinação
+                                                </button>
+                                            </div>
+                                            @if (count($taxasAbas) > 1)
+                                                <div class="erp-fpgto-taxas__abas" role="tablist" aria-label="Faixas de parcelas">
+                                                    @foreach ($taxasAbas as $aba)
+                                                        <button
+                                                            type="button"
+                                                            role="tab"
+                                                            class="erp-fpgto-taxas__aba @if ((int) $this->taxasEditorAbaIndex === (int) $aba['index']) is-active @endif"
+                                                            wire:click="selecionarTaxasAba({{ (int) $aba['index'] }})"
+                                                            wire:key="fpgto-taxa-aba-{{ $aba['index'] }}"
+                                                            aria-selected="{{ (int) $this->taxasEditorAbaIndex === (int) $aba['index'] ? 'true' : 'false' }}"
+                                                        >
+                                                            {{ $aba['label'] }}
+                                                        </button>
+                                                    @endforeach
+                                                </div>
+                                            @endif
+                                            <div class="erp-fpgto-taxas__parcelas" role="group" aria-label="Taxas por parcela">
+                                                @foreach ($taxasParcelasAba as $parcela)
+                                                    <label
+                                                        class="erp-fpgto-taxas__parcela"
+                                                        wire:key="fpgto-taxa-{{ $this->taxasEditorMaquininhaId }}-{{ $this->taxasEditorBandeiraId }}-{{ $this->taxasEditorAbaIndex }}-{{ $parcela['qtd'] }}"
+                                                    >
+                                                        <span class="erp-fpgto-taxas__parcela-label">{{ $parcela['label'] }}</span>
+                                                        <span class="erp-fpgto-taxas__pct">
+                                                            <input
+                                                                type="text"
+                                                                inputmode="decimal"
+                                                                autocomplete="off"
+                                                                placeholder="—"
+                                                                wire:model.blur="taxasEditorValores.{{ $parcela['qtd'] }}"
+                                                                class="erp-fpgto-field__input erp-fpgto-field__input--num erp-fpgto-taxas__input"
+                                                                aria-label="Taxa {{ $parcela['label'] }} %"
+                                                            >
+                                                            <span class="erp-fpgto-taxas__pct-symbol" aria-hidden="true">%</span>
+                                                        </span>
+                                                    </label>
+                                                @endforeach
+                                            </div>
+                                        @endif
+
+                                        @if ($taxasResumo !== [])
+                                            <div class="erp-fpgto-taxas__resumo">
+                                                <p class="erp-fpgto-field__label">Combinações com taxa cadastrada</p>
+                                                <div class="erp-fpgto-taxas__resumo-list">
+                                                    @foreach ($taxasResumo as $item)
+                                                        <button
+                                                            type="button"
+                                                            class="erp-fpgto-taxas__resumo-item"
+                                                            wire:click="selecionarTaxasCombo(@js($item['key']))"
+                                                            title="Abrir para editar"
+                                                        >
+                                                            <span>{{ $item['maquininha'] }} · {{ $item['bandeira'] }}</span>
+                                                            <span>{{ $item['qtd'] }} taxa(s)</span>
+                                                        </button>
+                                                    @endforeach
+                                                </div>
+                                            </div>
+                                        @endif
+                                    @endif
+                                </div>
+                            </details>
+                        </div>
+                    @endif
                 </div>
 
                 @if ($mostraBandeiras)

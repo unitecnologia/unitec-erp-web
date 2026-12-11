@@ -70,6 +70,13 @@ final class PdvNfceFiscalMensagens
                         .'que emitirá com novo número.',
                 'modal' => false,
             ],
+            '526' => [
+                'titulo' => 'Consulta SEFAZ: chave de acesso muito antiga (cStat 526)',
+                'corpo' => 'A chave consultada tem Ano-Mês com atraso superior a 6 meses. '
+                    .'Use o portal público da SEFAZ para consultar o documento. '
+                    .'Em duplicidade 539 com chave antiga, use F5 na tela NFC-e para confirmação manual e renumeração segura.',
+                'modal' => false,
+            ],
             default => [
                 'titulo' => self::tituloAmigavel($exception),
                 'corpo' => null,

@@ -14,6 +14,7 @@ class PdvAcessoRapido extends Model
         'empresa_id',
         'slots_count',
         'itens',
+        'abas',
     ];
 
     protected function casts(): array
@@ -21,6 +22,7 @@ class PdvAcessoRapido extends Model
         return [
             'slots_count' => 'integer',
             'itens' => 'array',
+            'abas' => 'array',
         ];
     }
 
@@ -39,9 +41,18 @@ class PdvAcessoRapido extends Model
      */
     public function itensNormalizados(): array
     {
+        return self::normalizeItensList($this->itens);
+    }
+
+    /**
+     * @param  mixed  $itens
+     * @return list<array{pos: int, product_id: int}>
+     */
+    public static function normalizeItensList(mixed $itens): array
+    {
         $out = [];
 
-        foreach (is_array($this->itens) ? $this->itens : [] as $row) {
+        foreach (is_array($itens) ? $itens : [] as $row) {
             if (! is_array($row)) {
                 continue;
             }
@@ -57,6 +68,73 @@ class PdvAcessoRapido extends Model
                 'pos' => $pos,
                 'product_id' => $productId,
             ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Abas do Acesso Rápido. Favoritos sempre existe.
+     * Cada aba de grupo guarda atalhos próprios em `itens`.
+     *
+     * @return list<array{type: string, grupo: ?string, label: string, itens: list<array{pos: int, product_id: int}>}>
+     */
+    public function abasNormalizadas(): array
+    {
+        $out = [];
+        $hasFavoritos = false;
+        $grupos = [];
+
+        foreach (is_array($this->abas) ? $this->abas : [] as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $type = strtolower(trim((string) ($row['type'] ?? '')));
+
+            if ($type === 'favoritos') {
+                if ($hasFavoritos) {
+                    continue;
+                }
+
+                $out[] = [
+                    'type' => 'favoritos',
+                    'grupo' => null,
+                    'label' => 'Favoritos',
+                    'itens' => self::normalizeItensList($row['itens'] ?? []),
+                ];
+                $hasFavoritos = true;
+
+                continue;
+            }
+
+            if ($type !== 'grupo') {
+                continue;
+            }
+
+            $grupo = mb_strtoupper(trim((string) ($row['grupo'] ?? $row['nome'] ?? '')), 'UTF-8');
+
+            if ($grupo === '' || isset($grupos[$grupo])) {
+                continue;
+            }
+
+            $grupos[$grupo] = true;
+            $label = trim((string) ($row['label'] ?? ''));
+            $out[] = [
+                'type' => 'grupo',
+                'grupo' => $grupo,
+                'label' => $label !== '' ? mb_strtoupper($label, 'UTF-8') : $grupo,
+                'itens' => self::normalizeItensList($row['itens'] ?? []),
+            ];
+        }
+
+        if (! $hasFavoritos) {
+            array_unshift($out, [
+                'type' => 'favoritos',
+                'grupo' => null,
+                'label' => 'Favoritos',
+                'itens' => [],
+            ]);
         }
 
         return $out;

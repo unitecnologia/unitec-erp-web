@@ -23,6 +23,7 @@ use App\Support\Erp\Pdv\PdvProductSearchRanking;
 use App\Support\Erp\Pdv\PdvNfceFiscalMensagens;
 use App\Support\Erp\Pdv\PdvVendaNfceService;
 use App\Support\Erp\Pdv\TerminalResolver;
+use App\Support\Erp\ProductExactLookupService;
 use App\Support\Fiscal\NfceTerminalSequencia;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
 use Filament\Notifications\Notification;
@@ -84,7 +85,9 @@ trait ManagesPdvVenda
         'cpf_nota' => '',
         'informacoes_adicionais' => '',
         'desconto_venda' => '0,00',
+        'desconto_venda_pct' => '0,00',
         'acrescimo_venda' => '0,00',
+        'acrescimo_venda_pct' => '0,00',
     ];
 
     public string $finalizarAba = 'totais';
@@ -140,27 +143,12 @@ trait ManagesPdvVenda
             ->where('aparece_venda', true)
             ->with(['tabelasPrazo' => static fn ($q) => $q->orderBy('ordem')->select(['id', 'forma_pagamento_id', 'dias', 'ordem'])])
             ->orderBy('codigo')
-            ->get([
-                'id',
-                'descricao',
-                'atalho',
-                'tipo',
-                'tipo_movimento',
-                'aparece_contas_receber',
-                'max_parcelas',
-                'prazo_cartao',
-                'intervalo_parcelas',
-                'modo_prazo',
-                'gerar_qrcode_pdv',
-                'usa_super_tef',
-                'usa_pos',
-                'considerar_a_vista',
-                'nfce',
-            ]);
+            ->get($this->colunasFormaPagamentoFinalizar());
 
         if ($formas->isEmpty()) {
             return $this->fallbackFinalizarPagamentos();
         }
+
 
         $superTefOk = $this->pdvConfig()->usaSuperTefDebito();
         $usados = [];
@@ -182,6 +170,7 @@ trait ManagesPdvVenda
             $atalho = $this->resolveAtalhoForma((string) $forma->atalho, $descricao, $usados);
 
             $row = [
+                'forma_pagamento_id' => (int) $forma->id,
                 'forma' => $descricao,
                 'atalho' => $atalho,
                 'tipo' => (string) ($forma->tipo ?? ''),
@@ -196,6 +185,9 @@ trait ManagesPdvVenda
                 'usa_pos' => (bool) ($forma->usa_pos ?? false),
                 'considerar_a_vista' => (bool) ($forma->considerar_a_vista ?? false),
                 'nfce' => (bool) ($forma->nfce ?? false),
+                'taxa_cartao' => (float) ($forma->taxa_cartao ?? 0),
+                'controle_taxas_cartao' => (bool) ($forma->controle_taxas_cartao ?? false),
+                'repasse_taxa_cartao' => \App\Models\FormaPagamento::normalizeRepasseTaxaCartao($forma->repasse_taxa_cartao ?? null),
                 'valor' => '0,00',
                 'credito_cliente_linha' => (string) ($forma->tipo_movimento ?? '') === 'credito_cliente',
             ];
@@ -254,6 +246,46 @@ trait ManagesPdvVenda
     }
 
     /**
+     * Colunas do select de formas no F7 (cache de Schema::hasColumn por processo).
+     *
+     * @return list<string>
+     */
+    protected function colunasFormaPagamentoFinalizar(): array
+    {
+        static $colunas = null;
+
+        if (is_array($colunas)) {
+            return $colunas;
+        }
+
+        $base = [
+            'id',
+            'descricao',
+            'atalho',
+            'tipo',
+            'tipo_movimento',
+            'aparece_contas_receber',
+            'max_parcelas',
+            'prazo_cartao',
+            'intervalo_parcelas',
+            'modo_prazo',
+            'gerar_qrcode_pdv',
+            'usa_super_tef',
+            'usa_pos',
+            'considerar_a_vista',
+            'nfce',
+        ];
+
+        foreach (['taxa_cartao', 'controle_taxas_cartao', 'repasse_taxa_cartao'] as $coluna) {
+            if (\Illuminate\Support\Facades\Schema::hasColumn('formas_pagamento', $coluna)) {
+                $base[] = $coluna;
+            }
+        }
+
+        return $colunas = $base;
+    }
+
+    /**
      * Lista mÃ­nima usada caso o cadastro de formas de pagamento esteja vazio.
      *
      * @return array<int, array{forma: string, atalho: string, valor: string}>
@@ -302,13 +334,25 @@ trait ManagesPdvVenda
 
     protected function resetFinalizarForm(): void
     {
+        $descontoImport = $this->importDescontoVenda();
+        $acrescimoImport = $this->importAcrescimoVenda();
+        $subtotal = $this->finalizarSubtotalValor();
+        $descontoPct = ($subtotal > 0 && $descontoImport > 0)
+            ? ErpMoney::formatBr(($descontoImport / $subtotal) * 100)
+            : '0,00';
+        $acrescimoPct = ($subtotal > 0 && $acrescimoImport > 0)
+            ? ErpMoney::formatBr(($acrescimoImport / $subtotal) * 100)
+            : '0,00';
+
         $this->finalizarForm = [
             'cliente' => 'CONSUMIDOR FINAL',
             'dividir_por' => '1',
             'cpf_nota' => '',
             'informacoes_adicionais' => '',
-            'desconto_venda' => ErpMoney::formatBr($this->importDescontoVenda()),
-            'acrescimo_venda' => ErpMoney::formatBr($this->importAcrescimoVenda()),
+            'desconto_venda' => ErpMoney::formatBr($descontoImport),
+            'desconto_venda_pct' => $descontoPct,
+            'acrescimo_venda' => ErpMoney::formatBr($acrescimoImport),
+            'acrescimo_venda_pct' => $acrescimoPct,
         ];
         $this->finalizarAba = 'totais';
         $this->finalizarConfirmSair = false;
@@ -373,11 +417,19 @@ trait ManagesPdvVenda
 
     public function openFinalizarClienteConsulta(): void
     {
-        $this->finalizarClienteSnapshot = $this->finalizarForm['cliente'];
-        $this->finalizarClienteSearch = $this->finalizarForm['cliente'];
-        $this->finalizarClienteConsulta = true;
-        $this->refreshFinalizarClienteResults();
+        // Pesquisa flutuante (GET+DOM via erp-fin-cliente-lookup.js) — sem lista Livewire.
+        $this->finalizarClienteConsulta = false;
+        $this->finalizarClienteResults = [];
+        $this->selectedFinalizarClienteIndex = null;
         $this->dispatch('erp-pdv-focus-finalizar-cliente');
+    }
+
+    /**
+     * Seleção da sugestão flutuante no fechamento (mesmo lookup da Tela de Vendas).
+     */
+    public function selecionarClienteFinalizarPorId(int $clienteId): void
+    {
+        $this->aplicarClienteFinalizarPorId($clienteId);
     }
 
     public function refreshFinalizarClienteResults(): void
@@ -458,6 +510,7 @@ trait ManagesPdvVenda
         $this->finalizarForm['cliente'] = $nome !== '' ? $nome : 'CONSUMIDOR FINAL';
         $this->finalizarClienteId = (int) $person->id;
         $this->finalizarClienteSearch = $this->finalizarForm['cliente'];
+        $this->finalizarClienteSnapshot = $this->finalizarForm['cliente'];
         $this->finalizarClienteConsulta = false;
         $this->finalizarClienteResults = [];
         $this->selectedFinalizarClienteIndex = null;
@@ -469,6 +522,7 @@ trait ManagesPdvVenda
         ]);
         $this->sincronizarTabelaPrazoComCliente();
         $this->sincronizarLinhaCreditoCliente();
+        $this->dispatch('erp-pdv-fin-cliente-synced', value: $this->finalizarClienteSearch);
         $this->dispatch('erp-pdv-focus-finalizar-pagamento', index: 0);
     }
 
@@ -825,6 +879,20 @@ trait ManagesPdvVenda
         $this->loadPdvUltimoResumoVendaFromSession();
     }
 
+    /**
+     * Hot path (bip/código) grava o cupom só na session; o PdvPage pode ficar stale.
+     * Alinha $cupomItens antes de incluir/alterar/persistir no page (pesquisa, desconto, etc.).
+     */
+    protected function syncCupomFromHotPathSession(): void
+    {
+        if (! ($this->pdvHotPathEnabled ?? false)) {
+            return;
+        }
+
+        $stored = session('erp.pdv.cupom', []);
+        $this->cupomItens = is_array($stored) ? $stored : [];
+    }
+
     protected function loadPdvUltimoResumoVendaFromSession(): void
     {
         $stored = session('erp.pdv.ultimo_venda_resumo');
@@ -895,8 +963,10 @@ trait ManagesPdvVenda
         $this->pdvPreviewProductName = null;
         session()->forget('erp.pdv.cupom');
         $this->forgetCupomIniciadoEm();
-        $this->esquecerVendedorDaVenda();
+        $this->sincronizarVendedorDaVendaAposLimparCupom();
         $this->clearImportSession($liberarImportacao);
+        // Novo cupom sempre em VAREJO (suspender já gravou a tabela da venda no snapshot).
+        $this->resetPdvPriceTableToVarejo();
 
         if ($this->pdvHotPathEnabled ?? false) {
             $this->dispatch('erp-pdv-hot-reload-cupom')->to(PdvHotPath::class);
@@ -965,6 +1035,9 @@ trait ManagesPdvVenda
 
     public int $produtoNaoEncontradoCount = 0;
 
+    /** Match exato ambíguo (mesmo nível de prioridade) — não lança automaticamente. */
+    public bool $pdvExactLookupAmbiguous = false;
+
     protected function sinalizarProdutoNaoEncontrado(?string $codigo): void
     {
         $codigo = trim((string) $codigo);
@@ -987,6 +1060,8 @@ trait ManagesPdvVenda
     {
         $this->pdvLaunchStep = 'search';
         $this->pdvPendingLaunchProductId = null;
+        $this->pdvLaunchTabelaNivel = null;
+        $this->pdvLaunchPriceTableId = null;
 
         if ($this->pdvCaixaRapido) {
             $this->pdvLaunchQtd = '0';
@@ -1180,6 +1255,15 @@ trait ManagesPdvVenda
             $this->pdvSearchResults = [];
             $this->selectedSearchIndex = null;
             $this->syncPdvPreviewFotoFromCupomSelection();
+
+            return;
+        }
+
+        // Prefixo "=": só referência exata (lista restrita). Numérico puro não abre pesquisa ampla.
+        $referenciaExclusiva = $this->extractPdvReferenciaPrefix($term);
+
+        if ($referenciaExclusiva !== null) {
+            $this->aplicarResultadosPesquisaReferenciaExata($referenciaExclusiva);
 
             return;
         }
@@ -1479,10 +1563,46 @@ trait ManagesPdvVenda
             return;
         }
 
+        $referenciaExclusiva = $this->extractPdvReferenciaPrefix($this->pdvSearch);
+
+        if ($referenciaExclusiva !== null) {
+            $this->handlePdvReferenciaExclusivaEnter($referenciaExclusiva);
+
+            return;
+        }
+
+        // Grade de descrição já carregada: Enter usa o product_id selecionado
+        // (sem ProductExactLookup / sem passar pelo HotPath).
+        $termoEnter = trim($this->pdvSearch);
+        if (
+            $this->pdvSearchResults !== []
+            && $this->selectedSearchIndex !== null
+            && isset($this->pdvSearchResults[$this->selectedSearchIndex])
+            && ! str_contains($termoEnter, '*')
+            && preg_match('/[A-Za-zÀ-ÿ]/u', $termoEnter) === 1
+        ) {
+            $this->beginLaunchFromSearch((int) $this->selectedSearchIndex);
+
+            return;
+        }
+
         $product = $this->resolveProductForLaunch();
 
         if (! $product) {
             $termo = trim($this->pdvSearch);
+
+            if ($this->pdvExactLookupAmbiguous) {
+                $this->pdvExactLookupAmbiguous = false;
+                Notification::make()
+                    ->title('Código ambíguo.')
+                    ->body('Há mais de um produto neste código. Selecione na lista ou refine a busca.')
+                    ->warning()
+                    ->send();
+                $this->dispatch('erp-pdv-focus-search');
+
+                return;
+            }
+
             $this->clearPdvSearch();
             $this->sinalizarProdutoNaoEncontrado($termo);
 
@@ -1512,9 +1632,7 @@ trait ManagesPdvVenda
     {
         // O hot path (PdvHotPath) grava o cupom na session; ao delegar (ex.: preco_variavel/DIVERSOS),
         // o PdvPage pode estar com estado antigo e sobrescrever a sessão ao persistir.
-        if ($this->pdvHotPathEnabled ?? false) {
-            $this->loadCupomFromSession();
-        }
+        $this->syncCupomFromHotPathSession();
 
         $this->handlePdvSearchEnter($codigo);
         // Não disparar reload aqui: o cupom ainda não foi alterado (produto com preco_variavel
@@ -1864,6 +1982,19 @@ trait ManagesPdvVenda
 
         if (! $product) {
             $termo = trim($this->pdvSearch);
+
+            if ($this->pdvExactLookupAmbiguous) {
+                $this->pdvExactLookupAmbiguous = false;
+                Notification::make()
+                    ->title('Código ambíguo.')
+                    ->body('Há mais de um produto neste código. Selecione na lista ou refine a busca.')
+                    ->warning()
+                    ->send();
+                $this->dispatch('erp-pdv-focus-search');
+
+                return;
+            }
+
             $this->clearPdvSearch();
             $this->sinalizarProdutoNaoEncontrado($termo);
 
@@ -1891,19 +2022,31 @@ trait ManagesPdvVenda
             return;
         }
 
+        // Cupom pode estar só na session (bip HotPath); alinhar antes de incluir.
+        $this->syncCupomFromHotPathSession();
+
+        if ($this->mesaBloqueiaAlteracao()) {
+            $this->clearPdvSearch();
+            $this->dispatch('erp-pdv-focus-search');
+
+            return;
+        }
+
         $this->selectedSearchIndex = $index;
-        $productId = $this->pdvSearchResults[$index]['product_id'] ?? null;
-        $product = filled($productId) ? Product::query()->find($productId) : null;
+        $productId = (int) ($this->pdvSearchResults[$index]['product_id'] ?? 0);
+        $product = $productId > 0 ? Product::query()->find($productId) : null;
 
         if (! $product) {
             return;
         }
 
+        // Inclusão pela grade: product_id já conhecido — não reconsultar por código/descrição.
         $this->pdvPendingLaunchProductId = (int) $product->id;
         $this->syncLaunchFieldsFromSelection();
         $this->syncPdvPreviewFotoForProduct($product);
 
         if ($this->pdvCaixaRapido) {
+            // Mesma rotina de Caixa Rápido (estoque, tab. preço, grade, IMEI, etc.).
             $this->proceedAfterProductSelected($product);
 
             return;
@@ -1933,6 +2076,10 @@ trait ManagesPdvVenda
         ?string $tabelaNivel = null,
         bool $skipTabelaPrecoCheck = false,
     ): void {
+        // Código/barras no HotPath e pesquisa no page compartilham a session.
+        // Sem sync, incluir pela pesquisa sobrescrevia o cupom com só o item novo.
+        $this->syncCupomFromHotPathSession();
+
         if ($this->mesaBloqueiaAlteracao()) {
             $this->clearPdvSearch();
 
@@ -1983,7 +2130,12 @@ trait ManagesPdvVenda
             return;
         }
 
-        if ($msg = $validator->validaEstoque($product, $quantidade, $productGradeId)) {
+        if ($msg = $validator->validaEstoque(
+            $product,
+            $quantidade,
+            $productGradeId,
+            $this->pdvEstoqueId ? (int) $this->pdvEstoqueId : null,
+        )) {
             $this->notifyPdvError($msg);
             $this->clearPdvSearch();
 
@@ -2138,20 +2290,126 @@ trait ManagesPdvVenda
             ->all();
     }
 
+    /**
+     * Prefixo "=" = pesquisa exclusiva por referência (ex.: =53).
+     * null = não é esse modo; string (pode ser vazia) = valor após o "=".
+     */
+    protected function extractPdvReferenciaPrefix(string $raw): ?string
+    {
+        $raw = trim($raw);
+
+        if ($raw === '' || ! str_starts_with($raw, '=')) {
+            return null;
+        }
+
+        // Preserva zeros à esquerda; só trim nas pontas do valor.
+        return trim(substr($raw, 1));
+    }
+
+    /**
+     * Enter com =REFERENCIA: única → lança; várias → lista só essa referência; nenhuma → não encontrado.
+     */
+    protected function handlePdvReferenciaExclusivaEnter(string $referencia): void
+    {
+        $termoExibido = '='.$referencia;
+
+        if ($referencia === '') {
+            $this->clearPdvSearch();
+            $this->sinalizarProdutoNaoEncontrado($termoExibido);
+
+            return;
+        }
+
+        $hits = $this->queryProdutosPorReferenciaExata($referencia);
+
+        if ($hits->count() === 1) {
+            $this->proceedAfterProductSelected($hits->first());
+
+            return;
+        }
+
+        if ($hits->count() > 1) {
+            $this->pdvSearch = $termoExibido;
+            $this->preencherPdvSearchResultsFromProducts($hits);
+            Notification::make()
+                ->title('Referência ambígua.')
+                ->body('Há mais de um produto com esta referência. Selecione na lista.')
+                ->warning()
+                ->send();
+            $this->dispatch('erp-pdv-focus-search');
+
+            return;
+        }
+
+        $this->clearPdvSearch();
+        $this->sinalizarProdutoNaoEncontrado($termoExibido);
+    }
+
+    /**
+     * Digitação com "=": preenche a grade só com referência exata (sem OR em outros campos).
+     */
+    protected function aplicarResultadosPesquisaReferenciaExata(string $referencia): void
+    {
+        if ($referencia === '') {
+            $this->pdvSearchResults = [];
+            $this->selectedSearchIndex = null;
+            $this->pdvPendingLaunchProductId = null;
+            $this->syncPdvPreviewFotoFromCupomSelection();
+
+            return;
+        }
+
+        $hits = $this->queryProdutosPorReferenciaExata($referencia);
+        $this->preencherPdvSearchResultsFromProducts($hits);
+        $this->pdvLaunchStep = 'search';
+
+        if ($hits->isEmpty()) {
+            $this->pdvPendingLaunchProductId = null;
+            $this->syncPdvPreviewFotoFromCupomSelection();
+
+            return;
+        }
+
+        $this->pdvPendingLaunchProductId = (int) ($this->pdvSearchResults[0]['product_id'] ?? 0) ?: null;
+        $this->syncLaunchFieldsFromSelection();
+        $this->syncPdvPreviewFotoFromSearchSelection();
+    }
+
+    /**
+     * @return \Illuminate\Support\Collection<int, Product>
+     */
+    protected function queryProdutosPorReferenciaExata(string $referencia)
+    {
+        // Sem Schema::hasColumn no hot path / Enter: coluna + índice existem
+        // (migration products_referencia_index).
+        return Product::query()
+            ->where('ativo', true)
+            ->where('referencia', $referencia)
+            ->orderBy('id')
+            ->limit(50)
+            ->get();
+    }
+
     protected function findExactProductForPdv(string $term): ?Product
     {
-        $product = Product::query()
-            ->where('ativo', true)
-            ->where(function ($query) use ($term): void {
-                $query->where('codigo', $term)
-                    ->orWhere('codigo_barras', $term)
-                    ->orWhere('codigo_barras_caixa', $term)
-                    ->orWhere('referencia', $term);
-            })
-            ->first();
+        $this->pdvExactLookupAmbiguous = false;
 
-        if ($product) {
-            return $product;
+        // Não misturar "=" com o lookup prioritário (código/barras/…).
+        if ($this->extractPdvReferenciaPrefix($term) !== null) {
+            return null;
+        }
+
+        $lookup = app(ProductExactLookupService::class)->lookup($term);
+
+        if ($lookup->isUnique()) {
+            return $lookup->product;
+        }
+
+        if ($lookup->isAmbiguous()) {
+            $this->pdvExactLookupAmbiguous = true;
+            $this->preencherPdvSearchResultsFromProducts($lookup->candidates);
+
+            return null;
         }
 
         if (! $this->isNumericPdvTerm($term)) {
@@ -2183,12 +2441,60 @@ trait ManagesPdvVenda
             $prefixoBarra.$codeShort,
         ], fn (string $value): bool => $value !== '')));
 
-        // PLU da etiqueta = código do produto (nunca o id).
-        return Product::query()
+        // PLU da etiqueta = código do produto (nunca o id). Só lança se for único.
+        $pesados = Product::query()
             ->where('ativo', true)
             ->where('produto_pesado', true)
             ->whereIn('codigo', $candidates)
-            ->first();
+            ->limit(3)
+            ->get();
+
+        if ($pesados->count() === 1) {
+            return $pesados->first();
+        }
+
+        if ($pesados->count() > 1) {
+            $this->pdvExactLookupAmbiguous = true;
+            $this->preencherPdvSearchResultsFromProducts($pesados);
+
+            return null;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, Product>|iterable<int, Product>  $products
+     */
+    protected function preencherPdvSearchResultsFromProducts(iterable $products): void
+    {
+        $priceService = $this->pdvPriceService();
+        $rows = [];
+
+        foreach ($products as $product) {
+            if (! $product instanceof Product) {
+                continue;
+            }
+
+            $preco = $priceService->resolvePrecoVenda($product, 1);
+            $rows[] = [
+                'product_id' => $product->id,
+                'codigo' => filled($product->codigo_barras) ? $product->codigo_barras : $product->codigo,
+                'descricao' => mb_strtoupper((string) $product->descricao, 'UTF-8'),
+                'preco' => $preco,
+                'estoque' => (float) $product->estoque,
+                'unidade' => $product->unidade ?: 'UN',
+                'localizacao' => filled($product->localizacao)
+                    ? mb_strtoupper((string) $product->localizacao, 'UTF-8')
+                    : '',
+                'preco_variavel' => (bool) $product->preco_variavel,
+                'produto_pesado' => (bool) $product->produto_pesado,
+                'foto_url' => $product->fotoUrl(),
+            ];
+        }
+
+        $this->pdvSearchResults = $rows;
+        $this->selectedSearchIndex = $rows === [] ? null : 0;
     }
 
     protected function parsePdvLaunchQtd(): float
@@ -2403,15 +2709,10 @@ trait ManagesPdvVenda
             return;
         }
 
-        // Parâmetro ligado: pede o vendedor ao abrir o fechamento.
-        // Desconto, acréscimo e pagamento ficam na tela seguinte e não reabrem a escolha.
-        if (\App\Support\Erp\EmpresaParametros::solicitarVendedorCadaVenda()) {
-            $this->abrirSelecaoVendedorDaVenda();
-
-            return;
-        }
-
+        // Vendedor fica no próprio fechamento (ao lado do cliente), reusando o parâmetro
+        // "Solicitar vendedor a cada venda" para permitir troca. Operador de caixa não muda.
         $this->resetFinalizarForm();
+        $this->prepararVendedorNoFinalizar();
         $this->openPdvModal('finalizar');
         $this->dispatch('erp-pdv-focus-finalizar');
     }
@@ -2820,6 +3121,7 @@ trait ManagesPdvVenda
                 $product,
                 (float) $row['quantidade'],
                 $row['product_grade_id'],
+                $this->pdvEstoqueId ? (int) $this->pdvEstoqueId : null,
             )) {
                 $desc = trim((string) ($product->descricao ?? $product->codigo ?? 'produto'));
 
@@ -3078,7 +3380,7 @@ trait ManagesPdvVenda
                             isset($item['product_grade_id']) ? (int) $item['product_grade_id'] : null,
                             isset($item['product_serial_id']) ? (int) $item['product_serial_id'] : null,
                             $docSaida,
-                            null,
+                            $this->pdvEstoqueId ? (int) $this->pdvEstoqueId : null,
                             null,
                             new \App\Support\Erp\EstoqueMovimentacaoContext(
                                 tipo: \App\Models\EstoqueMovimentacao::TIPO_VENDA,
@@ -3127,6 +3429,29 @@ trait ManagesPdvVenda
                         $payload['cartao_maquininha'] = ($canhoto['maquininha'] ?? '') !== '' ? $canhoto['maquininha'] : null;
                         $payload['cartao_bandeira'] = ($canhoto['bandeira'] ?? '') !== '' ? $canhoto['bandeira'] : null;
                         $payload['cartao_parcela'] = $qtd > 0 ? $qtd.'x' : null;
+
+                        $taxaSnap = is_array($canhoto['taxa'] ?? null) ? $canhoto['taxa'] : null;
+                        if ($taxaSnap !== null && \Illuminate\Support\Facades\Schema::hasColumn('pdv_venda_pagamentos', 'cartao_taxa_percentual')) {
+                            $cadastrada = (bool) ($taxaSnap['cadastrada'] ?? false);
+                            $payload['cartao_taxa_origem'] = (string) ($taxaSnap['origem'] ?? \App\Support\Erp\Pdv\CartaoTaxaCalculoService::ORIGEM_NAO_CADASTRADA);
+                            if ($cadastrada) {
+                                $payload['cartao_taxa_percentual'] = (float) ($taxaSnap['taxa_percentual'] ?? 0);
+                                $payload['cartao_taxa_valor'] = (float) ($taxaSnap['valor_taxa'] ?? 0);
+                                $payload['cartao_valor_liquido'] = (float) ($taxaSnap['valor_liquido'] ?? 0);
+                            } else {
+                                $payload['cartao_taxa_percentual'] = null;
+                                $payload['cartao_taxa_valor'] = null;
+                                $payload['cartao_valor_liquido'] = null;
+                            }
+
+                            if (\Illuminate\Support\Facades\Schema::hasColumn('pdv_venda_pagamentos', 'cartao_taxa_repassada')) {
+                                $repassada = (bool) ($taxaSnap['repassada'] ?? false);
+                                $payload['cartao_taxa_repassada'] = $repassada;
+                                $payload['cartao_taxa_repasse_valor'] = $repassada
+                                    ? (float) ($taxaSnap['repasse_valor'] ?? 0)
+                                    : null;
+                            }
+                        }
                     }
                 } elseif (PdvFinalizarPagamentosHelper::precisaParcelasCarne($pagamento)) {
                     $qtd = count($this->finalizarTabelaPrazoDiasList() ?? []);

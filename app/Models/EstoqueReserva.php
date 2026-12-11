@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'orcamento_item_id',
     'pedido_id',
     'pedido_item_id',
+    'ordem_servico_id',
+    'ordem_servico_item_id',
     'vendedor_id',
     'vendedor_nome',
     'user_id',
@@ -35,6 +37,8 @@ class EstoqueReserva extends Model
     public const STATUS_LIBERADA = 'liberada';
 
     public const PLATAFORMA_MOBILE = 'mobile';
+
+    public const PLATAFORMA_OS = 'os';
 
     protected function casts(): array
     {
@@ -63,6 +67,11 @@ class EstoqueReserva extends Model
     public function pedido(): BelongsTo
     {
         return $this->belongsTo(Pedido::class);
+    }
+
+    public function ordemServico(): BelongsTo
+    {
+        return $this->belongsTo(OrdemServico::class, 'ordem_servico_id');
     }
 
     public function vendedor(): BelongsTo

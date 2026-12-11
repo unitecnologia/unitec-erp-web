@@ -4,16 +4,19 @@ namespace App\Support\Erp\Financeiro;
 
 use App\Models\CaixaLancamento;
 use App\Models\CaixaLivroMovimento;
+use App\Models\ContaReceber;
 use App\Models\ForcaVendasOrder;
 use App\Models\FormaPagamento;
 use App\Models\OrdemServico;
 use App\Models\PdvCaixaMovimento;
 use App\Models\PdvVenda;
+use App\Models\PdvVendaPagamento;
 use App\Models\Person;
 use App\Support\Erp\CaixaHistoricoExibicao;
 use App\Support\Erp\CaixaListRowFormatter;
 use App\Support\Erp\ContaReceberPedidoExibicao;
 use App\Support\Erp\ErpContext;
+use App\Support\Erp\ErpSchema;
 use App\Support\Pix\PixPdvLivroCaixaService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Schema;
@@ -52,7 +55,15 @@ final class CaixaLancamentoConsultaService
      *     os_id: int|null,
      *     pdv_venda_id: int|null,
      *     valor_lancamento: string,
-     *     total_venda: string|null
+     *     total_venda: string|null,
+     *     dados_cartao_pos: array{
+     *         maquininha: string,
+     *         bandeira: string,
+     *         nsu: string,
+     *         autorizacao: string,
+     *         qtd_parcelas: string,
+     *         parcelas: list<array{parcela: string, valor: string, vencimento: string}>
+     *     }|null
      * }
      */
     public function montar(CaixaLancamento $lancamento): array
@@ -79,6 +90,7 @@ final class CaixaLancamentoConsultaService
         }
 
         $meioPagamento = $this->resolverMeioPagamentoExibicao($lancamento, $linhas);
+        $pdvVendaId = $vinculo['pdv_venda_id'];
 
         return [
             'eh_grupo' => false,
@@ -103,9 +115,15 @@ final class CaixaLancamentoConsultaService
             'pode_ver_itens' => $vinculo['pode'],
             'venda_id' => $vinculo['venda_id'],
             'os_id' => $vinculo['os_id'],
-            'pdv_venda_id' => $vinculo['pdv_venda_id'],
+            'pdv_venda_id' => $pdvVendaId,
             'valor_lancamento' => $this->money($valorLanc),
             'total_venda' => $totalVenda !== null ? $this->money($totalVenda) : null,
+            'dados_cartao_pos' => $this->resolverDadosCartaoPos(
+                $lancamento,
+                $meioPagamento,
+                $pdvVendaId,
+                $valorLanc,
+            ),
         ];
     }
 
@@ -132,6 +150,9 @@ final class CaixaLancamentoConsultaService
         }
 
         $linhasOrigem = $origem['linhas'] ?? [];
+        $meioPagamento = $this->resolverMeioPagamentoExibicao($primeiro, $linhasOrigem);
+        $pdvVendaId = $vinculo['pdv_venda_id'];
+        $valorGrupo = $sumEntrada > 0 ? $sumEntrada : $sumSaida;
 
         return [
             'eh_grupo' => true,
@@ -141,7 +162,7 @@ final class CaixaLancamentoConsultaService
             'historico' => (string) ($grupo->getAttribute('caixa_grupo_resumo') ?? '—'),
             'plano_contas' => $planos === [] ? '—' : implode(' · ', array_keys($planos)),
             'conta' => mb_strtoupper($primeiro->conta?->nome ?? '—', 'UTF-8'),
-            'meio_pagamento' => $this->resolverMeioPagamentoExibicao($primeiro, $linhasOrigem),
+            'meio_pagamento' => $meioPagamento,
             'entrada' => number_format($sumEntrada, 2, ',', '.'),
             'saida' => number_format($sumSaida, 2, ',', '.'),
             'tem_detalhe' => $linhasOrigem !== [],
@@ -150,9 +171,15 @@ final class CaixaLancamentoConsultaService
             'pode_ver_itens' => $vinculo['pode'],
             'venda_id' => $vinculo['venda_id'],
             'os_id' => $vinculo['os_id'],
-            'pdv_venda_id' => $vinculo['pdv_venda_id'],
-            'valor_lancamento' => $this->money($sumEntrada > 0 ? $sumEntrada : $sumSaida),
+            'pdv_venda_id' => $pdvVendaId,
+            'valor_lancamento' => $this->money($valorGrupo),
             'total_venda' => isset($origem['total_venda']) ? $this->money((float) $origem['total_venda']) : null,
+            'dados_cartao_pos' => $this->resolverDadosCartaoPos(
+                $primeiro,
+                $meioPagamento,
+                $pdvVendaId,
+                $valorGrupo,
+            ),
         ];
     }
 
@@ -225,6 +252,7 @@ final class CaixaLancamentoConsultaService
             'pdv_venda_id' => null,
             'valor_lancamento' => $this->money($troco),
             'total_venda' => null,
+            'dados_cartao_pos' => null,
         ];
     }
 
@@ -693,5 +721,410 @@ final class CaixaLancamentoConsultaService
         }
 
         return $linhas;
+    }
+
+    /**
+     * Canhoto POS somente na abertura do olhinho — não roda na listagem.
+     *
+     * @return array{
+     *     maquininha: string,
+     *     bandeira: string,
+     *     nsu: string,
+     *     autorizacao: string,
+     *     qtd_parcelas: string,
+     *     parcelas: list<array{parcela: string, valor: string, vencimento: string}>
+     * }|null
+     */
+    private function resolverDadosCartaoPos(
+        CaixaLancamento $lancamento,
+        string $meioPagamento,
+        ?int $pdvVendaId,
+        float $valorLancamento,
+    ): ?array {
+        if (! $this->ehMeioPosCreditoOuDebito($meioPagamento)) {
+            return null;
+        }
+
+        $maquininha = null;
+        $bandeira = null;
+        $nsu = null;
+        $autorizacao = null;
+        $qtdParcelas = null;
+        $parcelas = [];
+
+        $pdvVendaId = $pdvVendaId !== null ? (int) $pdvVendaId : 0;
+
+        if ($pdvVendaId > 0) {
+            $pagamento = $this->pagamentoPosDaVendaPdv($pdvVendaId, $valorLancamento);
+            if ($pagamento) {
+                $maquininha = $this->textoOuNull($pagamento->cartao_maquininha);
+                $bandeira = $this->textoOuNull($pagamento->cartao_bandeira);
+                $nsu = $this->textoOuNull($pagamento->cartao_nsu);
+                $autorizacao = $this->textoOuNull($pagamento->cartao_autorizacao);
+                $qtdParcelas = $this->qtdParcelasDoRotulo($pagamento->cartao_parcela);
+            }
+
+            $titulos = $this->titulosCartaoDaVendaPdv($pdvVendaId, $nsu);
+            if ($titulos !== []) {
+                [$maquininha, $bandeira, $nsu, $autorizacao, $qtdParcelas, $parcelas] = $this->aplicarTitulosCartao(
+                    $titulos,
+                    $maquininha,
+                    $bandeira,
+                    $nsu,
+                    $autorizacao,
+                    $qtdParcelas,
+                );
+            }
+        }
+
+        if ($parcelas === [] && ($maquininha === null && $bandeira === null && $nsu === null && $autorizacao === null)) {
+            $conta = $this->contaReceberDoLancamento($lancamento);
+            if ($conta && $this->tituloTemCanhotoCartao($conta)) {
+                $titulos = $this->titulosCartaoIrmaos($conta);
+                [$maquininha, $bandeira, $nsu, $autorizacao, $qtdParcelas, $parcelas] = $this->aplicarTitulosCartao(
+                    $titulos !== [] ? $titulos : [$conta],
+                    $maquininha,
+                    $bandeira,
+                    $nsu,
+                    $autorizacao,
+                    $qtdParcelas,
+                );
+            }
+        }
+
+        return [
+            'maquininha' => $this->exibirOuNaoInformado($maquininha),
+            'bandeira' => $this->exibirOuNaoInformado($bandeira),
+            'nsu' => $this->exibirOuNaoInformado($nsu),
+            'autorizacao' => $this->exibirOuNaoInformado($autorizacao),
+            'qtd_parcelas' => $qtdParcelas !== null && $qtdParcelas > 0
+                ? (string) $qtdParcelas
+                : 'Não informado',
+            'parcelas' => $parcelas,
+        ];
+    }
+
+    private function ehMeioPosCreditoOuDebito(string $meio): bool
+    {
+        $ascii = $this->asciiUpper($meio);
+        if ($ascii === '' || $ascii === 'NAO INFORMADO' || $ascii === '—') {
+            return false;
+        }
+
+        // Remove canhoto embutido: "POS CREDITO (STONE | VISA | 3x | NSU …)"
+        $base = trim((string) (preg_replace('/\s*\(.*$/u', '', $ascii) ?? $ascii));
+        // Grupo / misto: "POS CREDITO · PIX"
+        foreach (preg_split('/\s*[·|,;\/]\s*/u', $base) ?: [] as $parte) {
+            $parte = trim((string) $parte);
+            if ($parte === 'POS CREDITO' || $parte === 'POS DEBITO') {
+                return true;
+            }
+        }
+
+        return str_starts_with($base, 'POS CREDITO') || str_starts_with($base, 'POS DEBITO');
+    }
+
+    private function pagamentoPosDaVendaPdv(int $pdvVendaId, float $valorLancamento): ?PdvVendaPagamento
+    {
+        $pagamentos = PdvVendaPagamento::query()
+            ->where('pdv_venda_id', $pdvVendaId)
+            ->orderBy('id')
+            ->get([
+                'id',
+                'forma',
+                'valor',
+                'cartao_nsu',
+                'cartao_autorizacao',
+                'cartao_maquininha',
+                'cartao_bandeira',
+                'cartao_parcela',
+            ]);
+
+        $pos = $pagamentos->filter(
+            fn (PdvVendaPagamento $pag): bool => $this->ehMeioPosCreditoOuDebito((string) $pag->forma)
+        );
+
+        if ($pos->isEmpty()) {
+            return null;
+        }
+
+        if ($pos->count() === 1) {
+            return $pos->first();
+        }
+
+        $porValor = $pos->first(
+            fn (PdvVendaPagamento $pag): bool => abs((float) $pag->valor - $valorLancamento) < 0.009
+        );
+
+        return $porValor ?? $pos->first();
+    }
+
+    /**
+     * @return list<ContaReceber>
+     */
+    private function titulosCartaoDaVendaPdv(int $pdvVendaId, ?string $nsu): array
+    {
+        if (! ErpSchema::hasColumnActual('contas_receber', 'pdv_venda_id')) {
+            return [];
+        }
+
+        $query = ContaReceber::query()
+            ->where('pdv_venda_id', $pdvVendaId)
+            ->where(function ($q): void {
+                $q->where('forma', ContaReceber::FORMA_CARTAO)
+                    ->orWhereNotNull('cartao_nsu')
+                    ->orWhereNotNull('cartao_autorizacao')
+                    ->orWhereNotNull('cartao_maquininha')
+                    ->orWhereNotNull('cartao_bandeira')
+                    ->orWhereNotNull('cartao_parcela');
+            })
+            ->orderBy('vencimento')
+            ->orderBy('id');
+
+        $empresaId = ErpContext::currentEmpresaId();
+        if ($empresaId && ErpSchema::hasColumnActual('contas_receber', 'empresa_id')) {
+            $query->where('empresa_id', $empresaId);
+        }
+
+        $titulos = $query->get([
+            'id',
+            'valor',
+            'vencimento',
+            'documento',
+            'pdv_venda_id',
+            'cartao_nsu',
+            'cartao_autorizacao',
+            'cartao_maquininha',
+            'cartao_bandeira',
+            'cartao_parcela',
+            'forma',
+        ]);
+
+        if ($nsu !== null && $nsu !== '') {
+            $porNsu = $titulos->filter(
+                fn (ContaReceber $c): bool => trim((string) ($c->cartao_nsu ?? '')) === $nsu
+            );
+            if ($porNsu->isNotEmpty()) {
+                return $porNsu->values()->all();
+            }
+        }
+
+        return $titulos->all();
+    }
+
+    private function contaReceberDoLancamento(CaixaLancamento $lancamento): ?ContaReceber
+    {
+        $historico = trim((string) ($lancamento->historico ?? ''));
+        if ($historico === '' || preg_match('/^(Estorno\s+)?[Rr]ecebimento conta a receber\s*#(\S+)/u', $historico, $m) !== 1) {
+            return null;
+        }
+
+        $ref = trim((string) $m[2]);
+        if ($ref === '') {
+            return null;
+        }
+
+        $cols = [
+            'id',
+            'numero',
+            'valor',
+            'vencimento',
+            'documento',
+            'forma',
+            'cartao_nsu',
+            'cartao_autorizacao',
+            'cartao_maquininha',
+            'cartao_bandeira',
+            'cartao_parcela',
+        ];
+        if (ErpSchema::hasColumnActual('contas_receber', 'pdv_venda_id')) {
+            $cols[] = 'pdv_venda_id';
+        }
+        if (ErpSchema::hasColumnActual('contas_receber', 'empresa_id')) {
+            $cols[] = 'empresa_id';
+        }
+
+        $query = ContaReceber::query();
+        $empresaId = ErpContext::currentEmpresaId();
+        if ($empresaId && ErpSchema::hasColumnActual('contas_receber', 'empresa_id')) {
+            $query->where('empresa_id', $empresaId);
+        }
+
+        $porNumero = (clone $query)->where('numero', $ref)->first($cols);
+        if ($porNumero) {
+            return $porNumero;
+        }
+
+        if (! ctype_digit($ref)) {
+            return null;
+        }
+
+        return (clone $query)->whereKey((int) $ref)->first($cols)
+            ?? (clone $query)->where('numero', str_pad($ref, 6, '0', STR_PAD_LEFT))->first($cols);
+    }
+
+    /**
+     * @return list<ContaReceber>
+     */
+    private function titulosCartaoIrmaos(ContaReceber $conta): array
+    {
+        $pdvVendaId = ErpSchema::hasColumnActual('contas_receber', 'pdv_venda_id')
+            ? (int) ($conta->pdv_venda_id ?? 0)
+            : 0;
+
+        if ($pdvVendaId > 0) {
+            return $this->titulosCartaoDaVendaPdv($pdvVendaId, $this->textoOuNull($conta->cartao_nsu));
+        }
+
+        $documento = trim((string) ($conta->documento ?? ''));
+        $baseDoc = $documento !== ''
+            ? (string) (preg_replace('/\/\d+$/', '', $documento) ?? $documento)
+            : '';
+
+        if ($baseDoc === '') {
+            return [$conta];
+        }
+
+        $query = ContaReceber::query()
+            ->where(function ($q) use ($baseDoc): void {
+                $q->where('documento', $baseDoc)
+                    ->orWhere('documento', 'like', $baseDoc.'/%');
+            })
+            ->where(function ($q): void {
+                $q->where('forma', ContaReceber::FORMA_CARTAO)
+                    ->orWhereNotNull('cartao_nsu')
+                    ->orWhereNotNull('cartao_autorizacao')
+                    ->orWhereNotNull('cartao_maquininha')
+                    ->orWhereNotNull('cartao_bandeira')
+                    ->orWhereNotNull('cartao_parcela');
+            })
+            ->orderBy('vencimento')
+            ->orderBy('id');
+
+        $empresaId = ErpContext::currentEmpresaId();
+        if ($empresaId && ErpSchema::hasColumnActual('contas_receber', 'empresa_id')) {
+            $query->where('empresa_id', $empresaId);
+        }
+
+        $titulos = $query->get([
+            'id',
+            'valor',
+            'vencimento',
+            'documento',
+            'cartao_nsu',
+            'cartao_autorizacao',
+            'cartao_maquininha',
+            'cartao_bandeira',
+            'cartao_parcela',
+            'forma',
+        ]);
+
+        return $titulos->isNotEmpty() ? $titulos->all() : [$conta];
+    }
+
+    /**
+     * @param  list<ContaReceber>  $titulos
+     * @return array{0: ?string, 1: ?string, 2: ?string, 3: ?string, 4: ?int, 5: list<array{parcela: string, valor: string, vencimento: string}>}
+     */
+    private function aplicarTitulosCartao(
+        array $titulos,
+        ?string $maquininha,
+        ?string $bandeira,
+        ?string $nsu,
+        ?string $autorizacao,
+        ?int $qtdParcelas,
+    ): array {
+        $parcelas = [];
+        $total = count($titulos);
+
+        foreach ($titulos as $i => $titulo) {
+            $maquininha ??= $this->textoOuNull($titulo->cartao_maquininha);
+            $bandeira ??= $this->textoOuNull($titulo->cartao_bandeira);
+            $nsu ??= $this->textoOuNull($titulo->cartao_nsu);
+            $autorizacao ??= $this->textoOuNull($titulo->cartao_autorizacao);
+
+            $rotulo = $this->textoOuNull($titulo->cartao_parcela)
+                ?? (($i + 1).'/'.$total);
+
+            $vencimento = null;
+            if ($titulo->vencimento) {
+                try {
+                    $vencimento = Carbon::parse($titulo->vencimento)->format('d/m/Y');
+                } catch (\Throwable) {
+                    $vencimento = null;
+                }
+            }
+
+            $parcelas[] = [
+                'parcela' => $rotulo,
+                'valor' => $this->exibirOuNaoInformado(
+                    isset($titulo->valor) ? $this->money((float) $titulo->valor) : null
+                ),
+                'vencimento' => $this->exibirOuNaoInformado($vencimento),
+            ];
+        }
+
+        if ($qtdParcelas === null || $qtdParcelas <= 0) {
+            $qtdParcelas = $total > 0 ? $total : null;
+        }
+
+        return [$maquininha, $bandeira, $nsu, $autorizacao, $qtdParcelas, $parcelas];
+    }
+
+    private function tituloTemCanhotoCartao(ContaReceber $conta): bool
+    {
+        return filled($conta->cartao_maquininha)
+            || filled($conta->cartao_bandeira)
+            || filled($conta->cartao_nsu)
+            || filled($conta->cartao_autorizacao)
+            || filled($conta->cartao_parcela)
+            || mb_strtolower(trim((string) ($conta->forma ?? '')), 'UTF-8') === ContaReceber::FORMA_CARTAO;
+    }
+
+    private function qtdParcelasDoRotulo(mixed $rotulo): ?int
+    {
+        $text = trim((string) $rotulo);
+        if ($text === '') {
+            return null;
+        }
+
+        if (preg_match('/(\d+)\s*x/i', $text, $m) === 1) {
+            return max(1, (int) $m[1]);
+        }
+
+        if (preg_match('/\d+\s*\/\s*(\d+)/', $text, $m) === 1) {
+            return max(1, (int) $m[1]);
+        }
+
+        if (ctype_digit($text)) {
+            return max(1, (int) $text);
+        }
+
+        return null;
+    }
+
+    private function textoOuNull(mixed $value): ?string
+    {
+        $text = trim((string) $value);
+
+        return $text !== '' ? $text : null;
+    }
+
+    private function exibirOuNaoInformado(?string $value): string
+    {
+        $text = trim((string) $value);
+
+        return $text !== '' ? $text : 'Não informado';
+    }
+
+    private function asciiUpper(string $value): string
+    {
+        $upper = mb_strtoupper(trim($value), 'UTF-8');
+
+        return str_replace(
+            ['Á', 'À', 'Ã', 'Â', 'É', 'Ê', 'Í', 'Ó', 'Ô', 'Õ', 'Ú', 'Ç'],
+            ['A', 'A', 'A', 'A', 'E', 'E', 'I', 'O', 'O', 'O', 'U', 'C'],
+            $upper,
+        );
     }
 }

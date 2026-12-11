@@ -32,6 +32,7 @@ final class PdvNfceEmissionService
         private readonly PdvNfceFiscalPayloadBuilder $payloadBuilder = new PdvNfceFiscalPayloadBuilder(),
         private readonly FiscalEngine $engine = new FiscalEngine(),
         private readonly PdvNfceConsultaService $consultaService = new PdvNfceConsultaService(),
+        private readonly NfcePrepararAssinadaService $prepararAssinada = new NfcePrepararAssinadaService(),
     ) {}
 
     /**
@@ -71,7 +72,7 @@ final class PdvNfceEmissionService
 
         FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_ASSINAR, 'nfce');
 
-        $prepared = $this->engine->prepararNfceAssinada($request);
+        $prepared = $this->prepararAssinada->preparar($request);
         $nfce = $this->gravarAntesDoEnvio($registro, $venda, $empresa, $operacao, $request, $prepared, $parametros, $dataEmissao);
 
         return $this->enviarRegistro($nfce, $empresa, $parametros, $onProgress, $permitirContingencia, $request->certificate);
@@ -178,7 +179,8 @@ final class PdvNfceEmissionService
 
         FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_ASSINAR, 'nfce');
 
-        $prepared = $this->engine->prepararNfceAssinada($request);
+        // Sanitiza ICMSSN500 antes de assinar — não reaproveita XML rejeitado por schema.
+        $prepared = $this->prepararAssinada->preparar($request);
         $nfce = $this->gravarAntesDoEnvio($nfce, $venda, $empresa, $operacao, $request, $prepared, $parametros, $dataEmissao);
 
         return $this->enviarRegistro($nfce, $empresa, $parametros, $onProgress, false, $request->certificate);
@@ -317,7 +319,7 @@ final class PdvNfceEmissionService
             serieNfce: self::serieInt($nfce),
         );
 
-        $prepared = $this->engine->prepararNfceAssinada($request);
+        $prepared = $this->prepararAssinada->preparar($request);
 
         if (filled($nfce->chave) && $prepared['chave'] !== (string) $nfce->chave) {
             throw new FiscalEngineException(
@@ -635,8 +637,10 @@ final class PdvNfceEmissionService
      * outra NFC-e do ERP, ou consta na SEFAZ e comprovadamente não é tentativa desta venda.
      * Quando a chave citada é tentativa anterior desta própria venda (histórico arquivado ou XML
      * reconstruído com o mesmo digVal), ela é restaurada como a NFC-e da venda — nunca renumera.
+     * cStat 526 / chave > 6 meses: webservice não confirma; exige_confirmacao_manual libera F5
+     * com confirmação do operador (consulta pública) antes da renumeração.
      *
-     * @return array{confirmado: bool|null, detalhe: string, nfce: PdvVendaNfce|null}
+     * @return array{confirmado: bool|null, detalhe: string, nfce: PdvVendaNfce|null, exige_confirmacao_manual: bool}
      */
     public function avaliarConflito539(
         PdvVendaNfce $nfce,
@@ -645,10 +649,16 @@ final class PdvNfceEmissionService
         VendasParametro $parametros,
         ?Certificate $certificate = null,
     ): array {
-        $resultado = fn (?bool $confirmado, string $detalhe, ?PdvVendaNfce $restaurada = null): array => [
+        $resultado = fn (
+            ?bool $confirmado,
+            string $detalhe,
+            ?PdvVendaNfce $restaurada = null,
+            bool $exigeConfirmacaoManual = false,
+        ): array => [
             'confirmado' => $confirmado,
             'detalhe' => $detalhe,
             'nfce' => $restaurada,
+            'exige_confirmacao_manual' => $exigeConfirmacaoManual,
         ];
 
         if ($chaveConflitante === null) {
@@ -673,6 +683,28 @@ final class PdvNfceEmissionService
             return $resultado(true, 'número já usado pela NFC-e da venda PDV #'.$local->pdv_venda_id.' ('.$local->status.')');
         }
 
+        $chaveAntiga = NfceXmlProtocolo::chaveForaPrazoConsultaSituacao($chaveConflitante);
+
+        // Chave > 6 meses: webservice responde 526 sem protocolo. Só então antecipamos
+        // histórico/reconstrução para não renumerar se a chave for tentativa desta venda.
+        if ($chaveAntiga) {
+            $tentativaAntiga = NfceTentativaHistorico::localizar($nfce, $chaveConflitante);
+            $reconstruidaAntiga = $this->reconstruirTentativa($nfce, $chaveConflitante, $empresa, $parametros);
+
+            if ($tentativaAntiga !== null || $reconstruidaAntiga !== null) {
+                return $resultado(
+                    null,
+                    'a chave '.$chaveConflitante.' parece ser tentativa anterior desta venda, mas está fora do prazo de consulta SEFAZ (cStat 526); obtenha o protocolo no portal público — renumeração bloqueada para preservar a autorização',
+                );
+            }
+
+            return $resultado(
+                null,
+                'a chave conflitante '.$chaveConflitante.' está fora do prazo de consulta SEFAZ (cStat 526: Ano-Mês com atraso superior a 6 meses); confirme na consulta pública e use F5',
+                exigeConfirmacaoManual: true,
+            );
+        }
+
         $consulta = $this->consultarSemFalhar($chaveConflitante, $empresa, $parametros, $certificate);
 
         if ($consulta === null) {
@@ -681,6 +713,24 @@ final class PdvNfceEmissionService
 
         if ($consulta->statusCodigo === PdvNfceConsultaService::CSTAT_NAO_CONSTA) {
             return $resultado(false, 'a chave '.$chaveConflitante.' não consta na SEFAZ (cStat 217)');
+        }
+
+        if ($consulta->statusCodigo === PdvNfceConsultaService::CSTAT_CHAVE_ANTIGA) {
+            $tentativa526 = NfceTentativaHistorico::localizar($nfce, $chaveConflitante);
+            $reconstruida526 = $this->reconstruirTentativa($nfce, $chaveConflitante, $empresa, $parametros);
+
+            if ($tentativa526 !== null || $reconstruida526 !== null) {
+                return $resultado(
+                    null,
+                    'consulta da chave '.$chaveConflitante.' retornou cStat 526 e a chave parece tentativa desta venda; obtenha o protocolo no portal público — renumeração bloqueada',
+                );
+            }
+
+            return $resultado(
+                null,
+                'consulta da chave '.$chaveConflitante.' retornou cStat 526 (chave muito antiga); confirme na consulta pública e use F5',
+                exigeConfirmacaoManual: true,
+            );
         }
 
         if (! $consulta->autorizada && ! $consulta->cancelada && ! $consulta->denegada) {
@@ -761,10 +811,12 @@ final class PdvNfceEmissionService
         return $nfce->fresh() ?? $nfce;
     }
 
+    public const MARCADOR_CONFLITO_CONFIRMADO_MANUAL = 'conflito confirmado manualmente';
+
     /**
      * Motivo da 539 com a chave conflitante e o resultado da verificação (substitui verificação anterior).
      *
-     * @param  array{confirmado: bool|null, detalhe: string}  $avaliacao
+     * @param  array{confirmado: bool|null, detalhe: string, exige_confirmacao_manual?: bool}  $avaliacao
      */
     public function motivo539(string $motivoBase, ?string $chaveConflitante, array $avaliacao): string
     {
@@ -780,8 +832,46 @@ final class PdvNfceEmissionService
         return $base.$prefixo.match ($avaliacao['confirmado']) {
             true => 'Tentativa preservada; F5 emitirá com novo número.',
             false => 'F5 reenviará com o mesmo número.',
-            default => 'Número mantido; F5 verifica novamente antes de qualquer renumeração.',
+            default => ! empty($avaliacao['exige_confirmacao_manual'])
+                ? 'Número mantido; F5 pedirá confirmação manual (consulta pública / cStat 526) antes de emitir com novo número.'
+                : 'Número mantido; F5 verifica novamente antes de qualquer renumeração.',
         };
+    }
+
+    /**
+     * Persiste a confirmação manual do conflito 539 (após cStat 526) e sobe a numeração
+     * do terminal/contador para não reutilizar o número queimado.
+     */
+    public function registrarConfirmacaoManualConflito539(
+        PdvVendaNfce $nfce,
+        Empresa $empresa,
+        VendasParametro $parametros,
+        ?string $chaveConflitante,
+        string $detalhe,
+    ): PdvVendaNfce {
+        $base = 'cStat 539: número já utilizado na SEFAZ com outra chave';
+        if ($chaveConflitante !== null && $chaveConflitante !== '') {
+            $base .= ' [chave conflitante '.$chaveConflitante.']';
+        }
+
+        $motivo = $base
+            .' — '.self::MARCADOR_CONFLITO_CONFIRMADO_MANUAL
+            .' ('.now()->format('d/m/Y H:i').'): '.$detalhe
+            .'. Tentativa preservada; F5 emitirá com novo número.';
+
+        $this->marcar($nfce, PdvVendaNfce::STATUS_DUPLICIDADE, $motivo);
+
+        if (NfceNumeracao::disponivel() && filled($nfce->numero)) {
+            $terminal = TerminalResolver::make()->current();
+            NfceTerminalSequencia::ensureNumeroPeloMenos(
+                $terminal,
+                (int) $nfce->numero + 1,
+                $parametros,
+                self::serieInt($nfce),
+            );
+        }
+
+        return $nfce->fresh() ?? $nfce;
     }
 
     /**
@@ -863,7 +953,7 @@ final class PdvNfceEmissionService
                 (int) substr($chave, 35, 8),
                 serieNfce: (int) substr($chave, 22, 3),
             );
-            $prepared = $this->engine->prepararNfceAssinada($request);
+            $prepared = $this->prepararAssinada->preparar($request);
         } catch (Throwable) {
             return null;
         }

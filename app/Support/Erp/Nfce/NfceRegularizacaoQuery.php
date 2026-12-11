@@ -514,7 +514,7 @@ final class NfceRegularizacaoQuery
                 'danger',
                 false,
             ],
-            PdvVendaNfce::STATUS_DENEGADA => ['NFC-e com uso denegado — ver aba Denegado', 'danger', false],
+            PdvVendaNfce::STATUS_DENEGADA => ['NFC-e com uso denegado — ver aba Rejeitado', 'danger', false],
             PdvVendaNfce::STATUS_DUPLICIDADE => ['NFC-e em duplicidade — resolver na aba Duplicidade', 'danger', false],
             PdvVendaNfce::STATUS_CONTINGENCIA => ['NFC-e em contingência — transmitir na tela NFC-e', 'warning', false],
             PdvVendaNfce::STATUS_PENDENTE => ['NFC-e gravada — transmitir em Gravados', 'warning', false],

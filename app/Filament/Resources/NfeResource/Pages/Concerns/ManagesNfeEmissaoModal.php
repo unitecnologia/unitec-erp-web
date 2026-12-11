@@ -483,6 +483,50 @@ trait ManagesNfeEmissaoModal
         }
     }
 
+    /**
+     * Grava a NF-e aplicando frete/seguro/outras/desconto ainda digitados no rodapé
+     * (inputs sem wire:model — só commit em Enter/blur).
+     *
+     * @param  array<string, string>  $pendingTotais
+     */
+    public function saveNfeWithPendingTotais(array $pendingTotais = []): bool
+    {
+        $this->applyPendingNfeTotaisExtras($pendingTotais);
+
+        return $this->saveNfe();
+    }
+
+    /**
+     * Transmitir com flush do rodapé de totais (mesmo motivo do save).
+     *
+     * @param  array<string, string>  $pendingTotais
+     */
+    public function transmitNfeWithPendingTotais(array $pendingTotais = []): void
+    {
+        $this->applyPendingNfeTotaisExtras($pendingTotais);
+        $this->transmitNfe();
+    }
+
+    /**
+     * @param  array<string, string>  $pendingTotais
+     */
+    protected function applyPendingNfeTotaisExtras(array $pendingTotais): void
+    {
+        if ($this->nfeModalStatus !== 'ABERTA' || $this->nfeModalRows === []) {
+            return;
+        }
+
+        foreach (['frete', 'seguro', 'outras', 'desconto'] as $key) {
+            if (! array_key_exists($key, $pendingTotais)) {
+                continue;
+            }
+
+            $parsed = max(0.0, ErpMoney::parseBr((string) $pendingTotais[$key], 2));
+            $this->nfeModalTotais[$key] = ErpMoney::formatBr($parsed);
+            $this->aplicarRateioNfeTotaisExtra($key, $parsed);
+        }
+    }
+
     public function saveNfe(bool $quiet = false): bool
     {
         $this->ensureNfeDevolucaoVinculos();
@@ -2757,6 +2801,7 @@ trait ManagesNfeEmissaoModal
 
     /**
      * Soma peso líquido/bruto a partir do cadastro do produto × quantidade dos itens.
+     * Não zera peso digitado quando o cadastro do produto não tem peso.
      */
     protected function syncNfePesosFromProdutos(): void
     {
@@ -2808,6 +2853,11 @@ trait ManagesNfeEmissaoModal
 
             $pesoL += $qtd * $liqUnit;
             $pesoB += $qtd * $bruUnit;
+        }
+
+        // Cadastro sem peso: preserva o que o usuário digitou (senão o F2 apagava e o DANFE saía em branco).
+        if ($pesoL <= 0 && $pesoB <= 0) {
+            return;
         }
 
         $this->nfeForm['peso_l'] = ErpMoney::formatBr(round($pesoL, 3), 3);
@@ -3438,7 +3488,6 @@ trait ManagesNfeEmissaoModal
 
             return;
         }
-
         $url = route('erp.reports.nfe-danfe', [
             'nfe' => $nfeId,
         ]);

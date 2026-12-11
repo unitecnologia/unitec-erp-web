@@ -6,11 +6,11 @@ use App\Models\Empresa;
 use App\Models\PdvVenda;
 use App\Support\Erp\Pdv\PdvDavCupomLayout;
 use App\Support\Erp\Printing\EscPos\EscPosCharset;
+use App\Support\Erp\Printing\EscPos\EscPosCupomStyle;
 use App\Support\Erp\Printing\EscPos\Mike42EscPosWriter;
 use App\Support\Erp\Printing\PrintDocument;
 use App\Support\Erp\Printing\PrintTarget;
 use Carbon\CarbonInterface;
-use Mike42\Escpos\Printer;
 
 /**
  * Cupom PDV não fiscal (DAV) → ESC/POS para Device Service.
@@ -66,45 +66,30 @@ final class PdvCupomPrintDocument implements PrintDocument
      */
     public function buildEscPosPayload(PrintTarget $target): array
     {
-        $layout = PdvDavCupomLayout::build($this->venda, $this->empresa, $this->printedAt);
+        $layout = PdvDavCupomLayout::build(
+            $this->venda,
+            $this->empresa,
+            $this->printedAt,
+            $target->charsPerLine,
+        );
 
         $writer = new Mike42EscPosWriter;
         $p = $writer->printer();
 
-        $p->setJustification(Printer::JUSTIFY_LEFT);
         // CP850 — acentos PT-BR (Á É Í Ó Ú Ã Õ Ç etc.)
         $p->selectCharacterTable(EscPosCharset::TABLE_PC850);
-
-        $fontAtual = Printer::FONT_A;
-        $lineSpacingAtual = null;
-        $p->setFont($fontAtual);
-        $p->setLineSpacing(30);
+        EscPosCupomStyle::reset($p);
 
         foreach ($layout['lines'] as $row) {
             $text = EscPosCharset::encode((string) ($row['text'] ?? ''));
             $bold = (bool) ($row['bold'] ?? false);
-            $font = (($row['font'] ?? 'A') === 'B') ? Printer::FONT_B : Printer::FONT_A;
-
-            if ($font !== $fontAtual) {
-                $p->setFont($font);
-                $fontAtual = $font;
-            }
-
-            // Só a área de itens usa entrelinha um pouco mais baixa.
-            $lineSpacing = $font === Printer::FONT_B ? 24 : 30;
-            if ($lineSpacingAtual !== $lineSpacing) {
-                $p->setLineSpacing($lineSpacing);
-                $lineSpacingAtual = $lineSpacing;
-            }
 
             $p->setEmphasis($bold);
             $p->textRaw($text."\n");
             $p->setEmphasis(false);
         }
 
-        $p->setEmphasis(false);
-        $p->setFont(Printer::FONT_A);
-        $p->setLineSpacing();
+        EscPosCupomStyle::reset($p);
         $p->feed(2);
         $p->cut();
 

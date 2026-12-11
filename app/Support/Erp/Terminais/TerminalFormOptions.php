@@ -74,9 +74,9 @@ final class TerminalFormOptions
     }
 
     /** Portas + impressoras Windows detectadas neste PC (RAW:Nome). */
-    public static function portasComImpressorasWindows(): array
+    public static function portasComImpressorasWindows(bool $forceRefresh = false): array
     {
-        return self::portasImpressora(WindowsPrinterEnumerator::names());
+        return self::portasImpressora(WindowsPrinterEnumerator::names($forceRefresh));
     }
 
     /** Extrai o nome Windows de um caminho RAW:POS-80C → POS-80C */

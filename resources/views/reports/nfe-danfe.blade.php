@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <title>DANFE — NF-e {{ $numeroNota }}</title>
     <style>
+        /* NF-e 55: sempre A4 retrato — não herda bobina/térmica do PDV. */
         @page {
             margin: 5mm;
             size: A4 portrait;
@@ -99,6 +100,11 @@
         }
 
         @media print {
+            @page {
+                margin: 5mm;
+                size: A4 portrait;
+            }
+
             body {
                 background: #fff;
             }

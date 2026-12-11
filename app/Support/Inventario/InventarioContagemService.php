@@ -206,23 +206,10 @@ final class InventarioContagemService
 
     public function produtoExatoId(string $termo): ?int
     {
-        $q = ErpUppercase::uppercase(trim($termo));
+        // Contagem: preserva o termo (zeros à esquerda); prioridade codigo→barras→caixa→ref.
+        $product = app(\App\Support\Erp\ProductExactLookupService::class)->findUnique(trim($termo));
 
-        if ($q === '') {
-            return null;
-        }
-
-        $ids = Product::query()
-            ->where('ativo', true)
-            ->where(function ($query) use ($q): void {
-                $query->where('codigo', $q)
-                    ->orWhere('codigo_barras', $q)
-                    ->orWhere('codigo_barras_caixa', $q);
-            })
-            ->limit(2)
-            ->pluck('id');
-
-        return $ids->count() === 1 ? (int) $ids->first() : null;
+        return $product?->id;
     }
 
     /**

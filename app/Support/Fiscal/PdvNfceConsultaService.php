@@ -21,6 +21,12 @@ final class PdvNfceConsultaService
     public const CSTAT_NAO_CONSTA = '217';
 
     /**
+     * cStat da consulta: Ano-Mês da chave com atraso > 6 meses (NT 2015.002).
+     * Não altera a situação da nota; só impede obter o protocolo via webservice.
+     */
+    public const CSTAT_CHAVE_ANTIGA = '526';
+
+    /**
      * cStat que comprovam que a chave não está autorizada — libera remontagem/reenvio (F5).
      * 217: não consta; 464: hash QR inválido; 703/704: dhEmi futuro/atrasado.
      *

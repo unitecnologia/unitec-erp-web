@@ -75,11 +75,23 @@ final class ContaReceberBaixaService
             ->orderBy('codigo')
             ->orderBy('descricao');
 
+        $colunas = [
+            'id', 'codigo', 'descricao', 'tipo', 'tipo_movimento', 'conta_destino_id',
+            'aparece_contas_receber', 'max_parcelas', 'prazo_cartao', 'intervalo_parcelas',
+            'modo_prazo', 'usa_pos', 'considerar_a_vista',
+        ];
+        if (Schema::hasColumn('formas_pagamento', 'controle_taxas_cartao')) {
+            $colunas[] = 'controle_taxas_cartao';
+        }
+        if (Schema::hasColumn('formas_pagamento', 'repasse_taxa_cartao')) {
+            $colunas[] = 'repasse_taxa_cartao';
+        }
+
         $query = (clone $base)->where('aparece_contas_receber', true);
-        $formas = $query->get(['id', 'codigo', 'descricao', 'tipo', 'tipo_movimento', 'conta_destino_id']);
+        $formas = $query->get($colunas);
 
         if ($formas->isEmpty()) {
-            $formas = $base->get(['id', 'codigo', 'descricao', 'tipo', 'tipo_movimento', 'conta_destino_id']);
+            $formas = $base->get($colunas);
         }
 
         return $formas
@@ -106,14 +118,36 @@ final class ContaReceberBaixaService
                     }
                 }
 
-                return [
+                $row = [
                     'id' => (int) $forma->id,
+                    'forma_pagamento_id' => (int) $forma->id,
                     'label' => $label,
+                    'descricao' => $descricao,
+                    'forma' => $descricao,
                     'tipo' => $forma->tipo,
+                    'tipo_movimento' => (string) ($forma->tipo_movimento ?? ''),
                     'caixa_conta_id' => $caixaId,
                     'caixa_label' => $caixaLabel,
                     'movimenta_caixa' => $movimenta,
+                    'aparece_contas_receber' => (bool) ($forma->aparece_contas_receber ?? false),
+                    'max_parcelas' => max(1, (int) ($forma->max_parcelas ?: 12)),
+                    'prazo_cartao' => max(0, (int) ($forma->prazo_cartao ?: 0)),
+                    'intervalo_parcelas' => max(0, (int) ($forma->intervalo_parcelas ?: 30)),
+                    'modo_prazo' => FormaPagamento::normalizeModoPrazo($forma->modo_prazo ?? null),
+                    'usa_pos' => (bool) ($forma->usa_pos ?? false),
+                    'considerar_a_vista' => (bool) ($forma->considerar_a_vista ?? false),
+                    'controle_taxas_cartao' => false,
+                    'repasse_taxa_cartao' => FormaPagamento::REPASSE_TAXA_NAO,
                 ];
+
+                if (Schema::hasColumn('formas_pagamento', 'controle_taxas_cartao')) {
+                    $row['controle_taxas_cartao'] = (bool) ($forma->controle_taxas_cartao ?? false);
+                }
+                if (Schema::hasColumn('formas_pagamento', 'repasse_taxa_cartao')) {
+                    $row['repasse_taxa_cartao'] = FormaPagamento::normalizeRepasseTaxaCartao($forma->repasse_taxa_cartao ?? null);
+                }
+
+                return $row;
             })
             ->values()
             ->all();
@@ -126,13 +160,15 @@ final class ContaReceberBaixaService
      *     juros?: float,
      *     perc_desconto?: float,
      *     desconto?: float,
+     *     perc_acrescimo?: float,
+     *     acrescimo?: float,
      *     valor_recebido?: float|null,
      *     recebido_em?: string|null,
      *     numero_cheque?: string|null,
      *     plano_conta_id?: int|null,
      *     caixa_conta_id?: int|null,
      *     multa?: float,
-     *     grupo?: array{juros_editado?: bool, multa_editada?: bool, desconto_editado?: bool, valor_editado?: bool}
+     *     grupo?: array{juros_editado?: bool, multa_editada?: bool, desconto_editado?: bool, acrescimo_editado?: bool, valor_editado?: bool}
      * }  $opcoes
      * @return array{ok: int, total: float, parciais: int}
      */
@@ -184,6 +220,8 @@ final class ContaReceberBaixaService
         $multaInformada = round((float) ($opcoes['multa'] ?? 0), 2);
         $percDesconto = round((float) ($opcoes['perc_desconto'] ?? 0), 4);
         $descontoInformado = round((float) ($opcoes['desconto'] ?? 0), 2);
+        $percAcrescimo = round((float) ($opcoes['perc_acrescimo'] ?? 0), 4);
+        $acrescimoInformado = round((float) ($opcoes['acrescimo'] ?? 0), 2);
         $valorInformado = array_key_exists('valor_recebido', $opcoes) && $opcoes['valor_recebido'] !== null
             ? round((float) $opcoes['valor_recebido'], 2)
             : null;
@@ -192,6 +230,10 @@ final class ContaReceberBaixaService
         $grupo = is_array($opcoes['grupo'] ?? null) ? $opcoes['grupo'] : null;
         $planoContaId = filled($opcoes['plano_conta_id'] ?? null) ? (int) $opcoes['plano_conta_id'] : null;
         $planoNome = null;
+        $canhoto = is_array($opcoes['cartao_canhoto'] ?? null) ? $opcoes['cartao_canhoto'] : null;
+        $cartaoValorCobrado = array_key_exists('cartao_valor_cobrado', $opcoes)
+            ? round((float) $opcoes['cartao_valor_cobrado'], 2)
+            : null;
 
         if ($planoContaId) {
             $plano = PlanoConta::query()
@@ -222,12 +264,16 @@ final class ContaReceberBaixaService
             $multaInformada,
             $percDesconto,
             $descontoInformado,
+            $percAcrescimo,
+            $acrescimoInformado,
             $valorInformado,
             $numeroCheque,
             $personalizada,
             $grupo,
             $planoContaId,
             $planoNome,
+            $canhoto,
+            $cartaoValorCobrado,
             &$ok,
             &$total,
             &$parciais,
@@ -244,6 +290,7 @@ final class ContaReceberBaixaService
                     $jurosInformado,
                     $multaInformada,
                     $descontoInformado,
+                    $acrescimoInformado,
                     (float) ($valorInformado ?? 0),
                     is_array($grupo) ? $grupo : [],
                 )
@@ -260,6 +307,7 @@ final class ContaReceberBaixaService
                     $informada = true;
                     $juros = $item['juros'];
                     $desconto = $item['desconto'];
+                    $acrescimo = $item['acrescimo'];
                     $percJ = $item['perc_juros'];
                     $percD = $item['perc_desconto'];
                     $multa = $item['multa'];
@@ -275,8 +323,10 @@ final class ContaReceberBaixaService
 
                     $juros = $jurosInformado;
                     $desconto = $descontoInformado;
+                    $acrescimo = $acrescimoInformado;
                     $percJ = $percJuros;
                     $percD = $percDesconto;
+                    $percA = $percAcrescimo;
                     $multa = round((float) $conta->multa, 2) > 0.009
                         ? 0.0
                         : $multaInformada;
@@ -291,8 +341,14 @@ final class ContaReceberBaixaService
                         $desconto = round($saldoComJuros * ($percD / 100), 2);
                     }
 
+                    if ($acrescimo <= 0 && $percA > 0) {
+                        $acrescimo = round($saldoComJuros * ($percA / 100), 2);
+                    }
+
                     $desconto = min($desconto, $saldoComJuros);
-                    $valorAReceber = round(max(0, $saldoComJuros - $desconto), 2);
+                    $acrescimo = max(0, $acrescimo);
+                    // Principal intacto: acréscimo só entra no valor a receber/caixa, não no valor do título.
+                    $valorAReceber = round(max(0, $saldoComJuros - $desconto + $acrescimo), 2);
                     $valorRecebido = $valorInformado ?? $valorAReceber;
 
                     if ($valorRecebido <= 0) {
@@ -318,6 +374,7 @@ final class ContaReceberBaixaService
 
                     $juros = round(max(0, (float) $conta->juros - $jurosAntes), 2);
                     $desconto = 0.0;
+                    $acrescimo = 0.0;
                     $percJ = 0.0;
                     $percD = 0.0;
                     $valorAReceber = $saldo;
@@ -344,6 +401,16 @@ final class ContaReceberBaixaService
                 $conta->desconto = round((float) $conta->desconto + ($informada ? $desconto : 0), 2);
                 $conta->valor_recebido = round((float) $conta->valor_recebido + $valorRecebido, 2);
                 $conta->recebido_em = $recebidoEm;
+
+                // Canhoto/taxa só em pagamento NOVO (título ainda não era cartão).
+                if (is_array($canhoto) && ! $this->contaJaEhCartaoExistente($conta)) {
+                    $this->aplicarCanhotoTaxaNaConta($conta, $canhoto, $cartaoValorCobrado, $valorRecebido);
+                }
+
+                if ($informada && $acrescimo > 0.009) {
+                    $this->registrarAcrescimoNoHistorico($conta, $acrescimo);
+                }
+
                 $conta->save();
 
                 if ($movimentaCaixa && $caixaContaId) {
@@ -376,12 +443,12 @@ final class ContaReceberBaixaService
     }
 
     /**
-     * Reparte juros, multa, desconto e valor do formulário entre os títulos do grupo.
+     * Reparte juros, multa, desconto, acréscimo e valor do formulário entre os títulos do grupo.
      * O que não foi editado continua com a sugestão de cada título.
      *
      * @param  \Illuminate\Support\Collection<int, ContaReceber>  $contas
-     * @param  array{juros_editado?: bool, multa_editada?: bool, desconto_editado?: bool, valor_editado?: bool}  $flags
-     * @return array<int, array{juros: float, multa: float, desconto: float, perc_juros: float, perc_desconto: float, valor_a_receber: float, valor_recebido: float}>
+     * @param  array{juros_editado?: bool, multa_editada?: bool, desconto_editado?: bool, acrescimo_editado?: bool, valor_editado?: bool}  $flags
+     * @return array<int, array{juros: float, multa: float, desconto: float, acrescimo: float, perc_juros: float, perc_desconto: float, valor_a_receber: float, valor_recebido: float}>
      */
     private function ratearGrupo(
         $contas,
@@ -389,6 +456,7 @@ final class ContaReceberBaixaService
         float $jurosTotal,
         float $multaTotal,
         float $descontoTotal,
+        float $acrescimoTotal,
         float $valorTotal,
         array $flags,
     ): array {
@@ -427,6 +495,7 @@ final class ContaReceberBaixaService
             $base = round($linha['saldo'] + $linha['juros'] + $linha['multa'], 2);
             $linhas[$i]['base'] = $base;
             $linhas[$i]['desconto'] = 0.0;
+            $linhas[$i]['acrescimo'] = 0.0;
         }
 
         if (! empty($flags['desconto_editado'])) {
@@ -436,9 +505,16 @@ final class ContaReceberBaixaService
             }
         }
 
+        if (! empty($flags['acrescimo_editado'])) {
+            $this->distribuirProporcional($linhas, 'acrescimo', $acrescimoTotal, 'base');
+            foreach ($linhas as $i => $linha) {
+                $linhas[$i]['acrescimo'] = round(max(0, (float) $linha['acrescimo']), 2);
+            }
+        }
+
         $somaDevido = 0.0;
         foreach ($linhas as $i => $linha) {
-            $devido = round(max(0, (float) $linha['base'] - (float) $linha['desconto']), 2);
+            $devido = round(max(0, (float) $linha['base'] - (float) $linha['desconto'] + (float) $linha['acrescimo']), 2);
             $linhas[$i]['devido'] = $devido;
             $somaDevido = round($somaDevido + $devido, 2);
         }
@@ -489,6 +565,7 @@ final class ContaReceberBaixaService
                 'juros' => round((float) $linha['juros'], 2),
                 'multa' => round((float) $linha['multa'], 2),
                 'desconto' => round((float) $linha['desconto'], 2),
+                'acrescimo' => round((float) $linha['acrescimo'], 2),
                 'perc_juros' => (float) $linha['saldo'] > 0 ? round(((float) $linha['juros'] / (float) $linha['saldo']) * 100, 4) : 0.0,
                 'perc_desconto' => (float) $linha['base'] > 0 ? round(((float) $linha['desconto'] / (float) $linha['base']) * 100, 4) : 0.0,
                 'valor_a_receber' => (float) $linha['devido'],
@@ -693,6 +770,102 @@ final class ContaReceberBaixaService
             $tipo === 'deposito' || str_contains($descricao, 'DEPOSIT') => 'deposito',
             default => ContaReceber::FORMA_CARTEIRA,
         };
+    }
+
+    private function contaJaEhCartaoExistente(ContaReceber $conta): bool
+    {
+        $forma = mb_strtolower(trim((string) ($conta->forma ?? '')), 'UTF-8');
+        if ($forma === ContaReceber::FORMA_CARTAO || str_contains($forma, 'cartao') || str_contains($forma, 'cartão')) {
+            return true;
+        }
+
+        return filled($conta->cartao_nsu)
+            || filled($conta->cartao_autorizacao)
+            || filled($conta->cartao_maquininha)
+            || filled($conta->cartao_bandeira)
+            || filled($conta->cartao_parcela);
+    }
+
+    /**
+     * Acréscimo (manual e/ou repasse de taxa) no histórico — principal do título intacto.
+     */
+    private function registrarAcrescimoNoHistorico(ContaReceber $conta, float $acrescimo): void
+    {
+        $acrescimo = round(max(0, $acrescimo), 2);
+        if ($acrescimo <= 0.009) {
+            return;
+        }
+
+        $fragmento = 'ACRESCIMO R$ '.number_format($acrescimo, 2, ',', '.');
+        $historico = trim((string) ($conta->historico ?? ''));
+        if ($historico !== '' && str_contains($historico, $fragmento)) {
+            return;
+        }
+
+        $conta->historico = mb_substr(
+            $historico !== '' ? $historico.' | '.$fragmento : $fragmento,
+            0,
+            500,
+        );
+    }
+
+    /**
+     * Grava canhoto/taxa no título (pagamento novo). Não altera valor/juros/desconto/parcial.
+     * Repasse fica só no histórico (separado da dívida).
+     *
+     * @param  array<string, mixed>  $canhoto
+     */
+    private function aplicarCanhotoTaxaNaConta(
+        ContaReceber $conta,
+        array $canhoto,
+        ?float $valorCobrado,
+        float $valorRecebido,
+    ): void {
+        $dias = is_array($canhoto['dias'] ?? null) ? $canhoto['dias'] : [];
+        $n = count($dias);
+        $parcelaLabel = $n > 1 ? '1/'.$n : '1/1';
+
+        $conta->cartao_nsu = filled($canhoto['nsu'] ?? null) ? (string) $canhoto['nsu'] : $conta->cartao_nsu;
+        $conta->cartao_autorizacao = filled($canhoto['autorizacao'] ?? null) ? (string) $canhoto['autorizacao'] : $conta->cartao_autorizacao;
+        $conta->cartao_maquininha = filled($canhoto['maquininha'] ?? null) ? (string) $canhoto['maquininha'] : $conta->cartao_maquininha;
+        $conta->cartao_bandeira = filled($canhoto['bandeira'] ?? null) ? (string) $canhoto['bandeira'] : $conta->cartao_bandeira;
+        $conta->cartao_parcela = $parcelaLabel;
+
+        $extra = array_filter([
+            trim((string) ($canhoto['maquininha'] ?? '')) !== '' ? 'POS '.$canhoto['maquininha'] : null,
+            trim((string) ($canhoto['bandeira'] ?? '')) !== '' ? 'BANDEIRA '.$canhoto['bandeira'] : null,
+            trim((string) ($canhoto['nsu'] ?? '')) !== '' ? 'NSU '.$canhoto['nsu'] : null,
+            trim((string) ($canhoto['autorizacao'] ?? '')) !== '' ? 'AUT '.$canhoto['autorizacao'] : null,
+        ]);
+
+        $taxaSnap = is_array($canhoto['taxa'] ?? null) ? $canhoto['taxa'] : null;
+        if (is_array($taxaSnap) && ! empty($taxaSnap['cadastrada'])) {
+            $pct = (float) ($taxaSnap['taxa_percentual'] ?? 0);
+            $valorTaxa = (float) ($taxaSnap['valor_taxa'] ?? 0);
+            $liquido = (float) ($taxaSnap['valor_liquido'] ?? 0);
+            $extra[] = 'TAXA '.number_format($pct, 2, ',', '').'%';
+            $extra[] = 'TX R$ '.number_format($valorTaxa, 2, ',', '.');
+            $extra[] = 'LIQ R$ '.number_format($liquido, 2, ',', '.');
+            if (! empty($taxaSnap['repassada'])) {
+                $repasse = (float) ($taxaSnap['repasse_valor'] ?? $valorTaxa);
+                $extra[] = 'REPASSE R$ '.number_format($repasse, 2, ',', '.');
+                if ($valorCobrado !== null && $valorCobrado > $valorRecebido + 0.009) {
+                    $extra[] = 'COBRADO R$ '.number_format($valorCobrado, 2, ',', '.');
+                }
+            }
+        }
+
+        if ($extra === []) {
+            return;
+        }
+
+        $historico = trim((string) ($conta->historico ?? ''));
+        $fragmento = 'BAIXA POS | '.implode(' ', $extra);
+        $conta->historico = mb_substr(
+            $historico !== '' ? $historico.' | '.$fragmento : $fragmento,
+            0,
+            500,
+        );
     }
 
     private function rotuloCaixa(CaixaConta $caixa): string

@@ -107,6 +107,9 @@
             el?.select?.();
         })
     "
+    x-on:erp-fv-sync-fin-apos-repasse-cartao.window="
+        $nextTick(() => window.erpFvSyncFinAposRepasseCartao?.($event.detail))
+    "
     x-on:erp-fv-scroll-cliente-sugestao.window="
         $nextTick(() => {
             document.getElementById('erp-fv-fin-cliente-sug-' + ($event.detail.index ?? 0))?.scrollIntoView({ block: 'nearest' });
@@ -162,10 +165,6 @@
                             "
                         >
                         <div id="erp-fv-fin-cliente-lookup-root" class="erp-fv-fin__cliente-lookup-root" wire:ignore></div>
-                    </label>
-                    <label class="erp-pdv-finalizar__field erp-fv-fin__field--vendedor">
-                        <span class="erp-pdv-finalizar__label">Vendedor</span>
-                        <input type="text" class="erp-pdv-finalizar__input" value="{{ $this->vendedorLabel !== '' ? $this->vendedorLabel : '—' }}" readonly tabindex="-1">
                     </label>
                 </div>
                 @if ($this->fvRateioPessoa)

@@ -4,6 +4,9 @@ namespace App\Support\Erp\Pdv;
 
 use App\Models\Product;
 use App\Support\Erp\ErpMoney;
+use App\Support\Erp\ProductExactLookupService;
+use App\Support\Erp\ProductTabelaPrecoService;
+use Illuminate\Support\Collection;
 
 /**
  * Hot path do bip (Caixa Rápido): lookup + inclusão no cupom sem o Filament Page.
@@ -56,10 +59,27 @@ final class PdvCaixaRapidoBipService
             return ['status' => 'caixa_fechado'] + $empty;
         }
 
-        $codigo = mb_strtoupper(trim($codigo), 'UTF-8');
+        // Preserva zeros à esquerda; não normaliza além do trim.
+        $codigo = trim($codigo);
 
         if ($codigo === '') {
             return ['status' => 'empty'] + $empty;
+        }
+
+        // Prefixo "=": referência exata no HotPath (mesma agilidade do bip).
+        if (str_starts_with($codigo, '=')) {
+            $resolved = $this->resolveReferenciaExclusiva($codigo);
+
+            if ($resolved['status'] === 'not_found') {
+                return ['status' => 'not_found'] + $empty;
+            }
+
+            if ($resolved['status'] === 'ambiguous') {
+                // Lista / escolha no page — não lança arbitrário.
+                return ['status' => 'delegate', 'reason' => 'referencia_ambigua'] + $empty;
+            }
+
+            return $this->tryAddResolvedProduct($resolved['product'], $cupomItens, $empty);
         }
 
         // Quantidade explícita (2*CODIGO) ou descrição → pai (mesmas regras/UI).
@@ -67,12 +87,59 @@ final class PdvCaixaRapidoBipService
             return ['status' => 'delegate', 'reason' => 'termo_complexo'] + $empty;
         }
 
-        $product = $this->findExactProduct($codigo);
+        $lookup = app(ProductExactLookupService::class)->lookup($codigo);
+
+        if ($lookup->isAmbiguous()) {
+            // Não lança arbitrário — devolve ao PDV para o operador escolher.
+            return ['status' => 'delegate', 'reason' => 'ambiguous'] + $empty;
+        }
+
+        $product = $lookup->productOrNull();
 
         if (! $product) {
             return ['status' => 'not_found'] + $empty;
         }
 
+        return $this->tryAddResolvedProduct($product, $cupomItens, $empty);
+    }
+
+    /**
+     * @return array{status: 'product'|'ambiguous'|'not_found', product: ?Product}
+     */
+    private function resolveReferenciaExclusiva(string $codigo): array
+    {
+        $referencia = trim(substr($codigo, 1));
+
+        if ($referencia === '') {
+            return ['status' => 'not_found', 'product' => null];
+        }
+
+        /** @var Collection<int, Product> $hits */
+        $hits = Product::query()
+            ->where('ativo', true)
+            ->where('referencia', $referencia)
+            ->orderBy('id')
+            ->limit(3)
+            ->get();
+
+        if ($hits->count() === 1) {
+            return ['status' => 'product', 'product' => $hits->first()];
+        }
+
+        if ($hits->count() > 1) {
+            return ['status' => 'ambiguous', 'product' => null];
+        }
+
+        return ['status' => 'not_found', 'product' => null];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $cupomItens
+     * @param  array<string, mixed>  $empty
+     * @return array<string, mixed>
+     */
+    private function tryAddResolvedProduct(Product $product, array $cupomItens, array $empty): array
+    {
         // Grade / preço variável / IMEI / Tab. Preço: modal no PDV page (não bip direto).
         if (
             $product->is_grade
@@ -105,7 +172,13 @@ final class PdvCaixaRapidoBipService
             return ['status' => 'delegate', 'reason' => 'preco'] + $empty;
         }
 
-        if ($msg = $this->validator->validaEstoque($product, $quantidade, null)) {
+        $estoqueId = (int) (session('erp.pdv.estoque_id') ?? 0);
+        if ($msg = $this->validator->validaEstoque(
+            $product,
+            $quantidade,
+            null,
+            $estoqueId > 0 ? $estoqueId : null,
+        )) {
             return ['status' => 'delegate', 'reason' => 'estoque'] + $empty;
         }
 
@@ -137,19 +210,6 @@ final class PdvCaixaRapidoBipService
         ];
     }
 
-    private function findExactProduct(string $term): ?Product
-    {
-        return Product::query()
-            ->where('ativo', true)
-            ->where(function ($query) use ($term): void {
-                $query->where('codigo', $term)
-                    ->orWhere('codigo_barras', $term)
-                    ->orWhere('codigo_barras_caixa', $term)
-                    ->orWhere('referencia', $term);
-            })
-            ->first();
-    }
-
     /**
      * @param  list<array<string, mixed>>  $cupomItens
      * @return list<array<string, mixed>>
@@ -169,6 +229,11 @@ final class PdvCaixaRapidoBipService
             }
         }
 
+        $priceTableId = $this->config->priceTableId();
+        $tabelaNivel = $priceTableId
+            ? app(ProductTabelaPrecoService::class)->nivelDaTabelaId($priceTableId)
+            : null;
+
         $cupomItens[] = [
             'product_id' => $product->id,
             'product_grade_id' => null,
@@ -180,6 +245,8 @@ final class PdvCaixaRapidoBipService
             'quantidade' => $quantidade,
             'preco' => $preco,
             'preco_base' => $preco,
+            'price_table_id' => $priceTableId,
+            'tabela_nivel' => $tabelaNivel,
             'desconto' => 0.0,
             'acrescimo' => 0.0,
             'total' => round($quantidade * $preco, 2),

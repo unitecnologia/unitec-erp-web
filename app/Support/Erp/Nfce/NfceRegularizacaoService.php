@@ -513,9 +513,9 @@ final class NfceRegularizacaoService
 
         return match ((string) $nfce->status) {
             PdvVendaNfce::STATUS_PENDENTE => $numero.' gravada com situação não confirmada na SEFAZ. Consulte (F4) ou transmita (F5) na aba Gravados; não será criada outra NFC-e.',
-            PdvVendaNfce::STATUS_REJEITADA => $numero.' rejeitada. Corrija e transmita (F5) na aba Denegado da tela NFC-e; não será criada outra NFC-e.',
+            PdvVendaNfce::STATUS_REJEITADA => $numero.' rejeitada. Corrija e transmita (F5) na aba Rejeitado da tela NFC-e; não será criada outra NFC-e.',
             PdvVendaNfce::STATUS_DUPLICIDADE => $numero.' em duplicidade (539). Resolva (F5) na aba Duplicidade da tela NFC-e; não será criada outra NFC-e.',
-            PdvVendaNfce::STATUS_DENEGADA => $numero.' com uso denegado pela SEFAZ (aba Denegado). Regularize o cadastro; não será criada outra NFC-e automaticamente.',
+            PdvVendaNfce::STATUS_DENEGADA => $numero.' com uso denegado pela SEFAZ (aba Rejeitado). Regularize o cadastro; não será criada outra NFC-e automaticamente.',
             PdvVendaNfce::STATUS_CONTINGENCIA => $numero.' em contingência. Transmita (F5) na tela NFC-e.',
             PdvVendaNfce::STATUS_CANCELADA => 'Venda PDV com NFC-e cancelada. Use NF-e ou estorne a venda no PDV.',
             'inutilizada' => 'Venda PDV com NFC-e inutilizada. Emita NF-e para esta venda.',
@@ -593,11 +593,11 @@ final class NfceRegularizacaoService
         }
 
         if (in_array(PdvVendaNfce::STATUS_DENEGADA, $nfceStatus, true)) {
-            return 'NFC-e com uso denegado pela SEFAZ (aba Denegado). Regularize o cadastro antes de emitir outro documento.';
+            return 'NFC-e com uso denegado pela SEFAZ (aba Rejeitado). Regularize o cadastro antes de emitir outro documento.';
         }
 
         if (in_array(PdvVendaNfce::STATUS_REJEITADA, $nfceStatus, true)) {
-            return 'NFC-e rejeitada. Corrija e transmita (F5) na aba Denegado da tela NFC-e; não será criada outra NFC-e.';
+            return 'NFC-e rejeitada. Corrija e transmita (F5) na aba Rejeitado da tela NFC-e; não será criada outra NFC-e.';
         }
 
         if (in_array(PdvVendaNfce::STATUS_CONTINGENCIA, $nfceStatus, true)) {

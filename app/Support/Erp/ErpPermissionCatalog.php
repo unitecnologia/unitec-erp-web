@@ -149,6 +149,16 @@ class ErpPermissionCatalog
         'group' => 'Vendas',
         'actions' => static::crudPrintActions(),
       ],
+      'lojas_virtuais' => [
+        'label' => 'Lojas Virtuais',
+        'group' => 'Vendas',
+        'actions' => [
+          'access' => 'Acessar',
+          'create' => 'Incluir',
+          'update' => 'Alterar',
+          'delete' => 'Excluir',
+        ],
+      ],
       'devolucoes_venda' => [
         'label' => 'Devolução de Venda',
         'group' => 'Vendas',
@@ -847,6 +857,16 @@ class ErpPermissionCatalog
               ['label' => 'Incluir', 'key' => 'promocoes.create'],
               ['label' => 'Alterar', 'key' => 'promocoes.update'],
               ['label' => 'Excluir', 'key' => 'promocoes.delete'],
+            ],
+          ],
+          [
+            'label' => 'Lojas Virtuais',
+            'module' => 'lojas_virtuais',
+            'access' => 'lojas_virtuais.access',
+            'actions' => [
+              ['label' => 'Incluir', 'key' => 'lojas_virtuais.create'],
+              ['label' => 'Alterar', 'key' => 'lojas_virtuais.update'],
+              ['label' => 'Excluir', 'key' => 'lojas_virtuais.delete'],
             ],
           ],
           ['label' => 'PDV', 'module' => 'pdv', 'access' => 'pdv.access'],

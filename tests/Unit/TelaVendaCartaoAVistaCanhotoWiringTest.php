@@ -21,6 +21,7 @@ class TelaVendaCartaoAVistaCanhotoWiringTest extends TestCase
         $this->assertStringContainsString('isFormaUsaPos', $page);
         $this->assertStringContainsString('syncFvCanhotoModalUi', $page);
         $this->assertStringContainsString('ensureFvCanhotoOpcoesCached', $page);
+        $this->assertStringContainsString('recalcularTaxaCartaoCanhotoPos', $page);
         $this->assertStringContainsString('$this->skipRender()', $page);
 
         // Canhoto POS na TV: abertura/resolução exige usa_pos (isFormaUsaPos).
@@ -53,6 +54,8 @@ class TelaVendaCartaoAVistaCanhotoWiringTest extends TestCase
         $this->assertStringContainsString('Qtd. Parcelas', $blade);
         $this->assertStringContainsString('fvCanhotoMaquininhas', $blade);
         $this->assertStringContainsString('fvCanhotoBandeiras', $blade);
+        $this->assertStringContainsString('fvCanhotoTaxaPctLabel', $blade);
+        $this->assertStringContainsString('abrirConsultaTaxasCartaoCanhoto', $blade);
         $this->assertStringNotContainsString('CartaoMaquininha::optionsAtivas()', $blade);
         $this->assertStringNotContainsString('CartaoBandeira::optionsAtivas()', $blade);
     }

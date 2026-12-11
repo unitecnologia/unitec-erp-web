@@ -13,6 +13,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'conta_destino_id',
     'tipo',
     'taxa_cartao',
+    'controle_taxas_cartao',
+    'repasse_taxa_cartao',
     'prazo_cartao',
     'max_parcelas',
     'intervalo_parcelas',
@@ -38,6 +40,12 @@ class FormaPagamento extends Model
 
     public const MODO_PRAZO_TABELA = 'tabela';
 
+    public const REPASSE_TAXA_NAO = 'nao';
+
+    public const REPASSE_TAXA_AUTOMATICO = 'automatico';
+
+    public const REPASSE_TAXA_ESCOLHER = 'escolher';
+
     protected $table = 'formas_pagamento';
 
     protected function casts(): array
@@ -46,6 +54,7 @@ class FormaPagamento extends Model
             'codigo' => 'integer',
             'conta_destino_id' => 'integer',
             'taxa_cartao' => 'decimal:2',
+            'controle_taxas_cartao' => 'boolean',
             'prazo_cartao' => 'integer',
             'max_parcelas' => 'integer',
             'intervalo_parcelas' => 'integer',
@@ -74,6 +83,11 @@ class FormaPagamento extends Model
         return $this->hasMany(TabelaPrazo::class)->orderBy('ordem');
     }
 
+    public function cartaoTaxas(): HasMany
+    {
+        return $this->hasMany(CartaoTaxa::class);
+    }
+
     /**
      * @return array<string, string>
      */
@@ -83,6 +97,27 @@ class FormaPagamento extends Model
             self::MODO_PRAZO_FINANCEIRO => 'Financeiro',
             self::MODO_PRAZO_TABELA => 'Tabela de Prazo',
         ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function repasseTaxaCartaoLabels(): array
+    {
+        return [
+            self::REPASSE_TAXA_NAO => 'Não repassar',
+            self::REPASSE_TAXA_AUTOMATICO => 'Repassar automaticamente',
+            self::REPASSE_TAXA_ESCOLHER => 'Permitir escolher na venda',
+        ];
+    }
+
+    public static function normalizeRepasseTaxaCartao(mixed $value): string
+    {
+        $modo = mb_strtolower(trim((string) $value), 'UTF-8');
+
+        return array_key_exists($modo, self::repasseTaxaCartaoLabels())
+            ? $modo
+            : self::REPASSE_TAXA_NAO;
     }
 
     /**
@@ -177,6 +212,7 @@ class FormaPagamento extends Model
      *
      * @return array{
      *     taxa_cartao: bool,
+     *     controle_taxas_cartao: bool,
      *     prazo_cartao: bool,
      *     max_parcelas: bool,
      *     intervalo_parcelas: bool,
@@ -207,6 +243,7 @@ class FormaPagamento extends Model
             'conta_destino' => true,
             // Campos próprios do cartão / TEF.
             'taxa_cartao' => $isCartao,
+            'controle_taxas_cartao' => $isCartao,
             'prazo_cartao' => $isCartao,
             'usa_tef' => $isCartao,
             'usa_pos' => $isCartao,

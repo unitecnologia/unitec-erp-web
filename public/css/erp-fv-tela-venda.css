@@ -260,6 +260,16 @@
     width: 100%;
 }
 
+.erp-fv-tv__combo.is-locked .erp-fv-tv__combo-btn,
+.erp-fv-tv__combo.is-locked .erp-fv-tv__combo-btn:hover,
+.erp-fv-tv__combo.is-locked .erp-fv-tv__combo-btn:focus {
+    background: #e8eef6;
+    cursor: default;
+    box-shadow: none;
+    opacity: 1;
+    border-color: #7fa0c4;
+}
+
 .erp-fv-tv__combo-btn {
     width: 100%;
     min-height: 1.75rem;

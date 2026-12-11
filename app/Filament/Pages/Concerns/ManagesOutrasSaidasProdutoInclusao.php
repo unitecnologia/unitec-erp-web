@@ -409,25 +409,7 @@ trait ManagesOutrasSaidasProdutoInclusao
 
     protected function encontrarProdutoPorCodigo(string $codigo): ?Product
     {
-        $codigo = trim($codigo);
-
-        if ($codigo === '') {
-            return null;
-        }
-
-        return Product::query()
-            ->where('ativo', true)
-            ->where(function ($query) use ($codigo): void {
-                $query->where('codigo', $codigo)
-                    ->orWhere('referencia', $codigo)
-                    ->orWhere('codigo_barras', $codigo)
-                    ->orWhere('codigo_barras_caixa', $codigo);
-
-                if (ctype_digit($codigo)) {
-                    $query->orWhereRaw('CAST(codigo AS CHAR) = ?', [$codigo]);
-                }
-            })
-            ->first();
+        return app(\App\Support\Erp\ProductExactLookupService::class)->findUnique($codigo);
     }
 
     protected function pendingProductNome(): string

@@ -146,14 +146,39 @@ foreach ($bruto in $Arquivos) {
     Write-Host ("  [{0}] {1}" -f $tag, $caminho)
 }
 
-# Sintaxe PHP antes de empacotar (Blade e validado no cliente antes de aplicar).
+# Sintaxe antes de empacotar (PHP via php -l; Blade/JSON via mesma regra do HotfixService).
 $php = Join-Path $ProjectRoot 'tools\php\php.exe'
 if (-not (Test-Path $php)) { $php = 'php' }
+$validadorSintaxe = Join-Path $ProjectRoot 'scripts\hotfix-validar-sintaxe.php'
+if (-not (Test-Path -LiteralPath $validadorSintaxe -PathType Leaf)) {
+    throw "Validador de sintaxe nao encontrado: $validadorSintaxe"
+}
 $tmpLint = Join-Path ([System.IO.Path]::GetTempPath()) ('hotfix-lint-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmpLint -Force | Out-Null
 try {
     foreach ($c in $conteudos.Keys) {
-        if (-not $c.EndsWith('.php') -or $c.EndsWith('.blade.php')) { continue }
+        if ($c.EndsWith('.blade.php') -or $c.EndsWith('.json')) {
+            $ext = if ($c.EndsWith('.json')) { '.json' } else { '.blade.php' }
+            $f = Join-Path $tmpLint ([guid]::NewGuid().ToString('N') + $ext)
+            [System.IO.File]::WriteAllBytes($f, $conteudos[$c])
+            # stderr do php vira ErrorRecord com $ErrorActionPreference=Stop; capturar sem abortar.
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $lintOut = & $php $validadorSintaxe $c $f 2>&1
+                $lintCode = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevEap
+            }
+            if ($lintCode -ne 0) {
+                $msg = (($lintOut | ForEach-Object { "$_" }) -join ' ').Trim()
+                if ([string]::IsNullOrWhiteSpace($msg)) { $msg = "Erro de sintaxe em $c" }
+                throw $msg
+            }
+            continue
+        }
+
+        if (-not $c.EndsWith('.php')) { continue }
         $f = Join-Path $tmpLint ([guid]::NewGuid().ToString('N') + '.php')
         [System.IO.File]::WriteAllBytes($f, $conteudos[$c])
         & $php -l $f 2>&1 | Out-Null

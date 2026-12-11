@@ -251,6 +251,7 @@
         const atual = window.erpOsParseMoneyBr(input?.value);
         const aPrazo = rows[index].getAttribute('data-os-a-prazo') === '1';
         const precisaParcelas = rows[index].getAttribute('data-os-precisa-parcelas') === '1';
+        const usaPos = rows[index].getAttribute('data-os-usa-pos') === '1';
         let valorAplicar = null;
 
         if (atual <= 0.009) {
@@ -285,8 +286,8 @@
         });
         window.erpOsFinPerfMark?.('atalho-ui-pronta');
 
-        // Carnê: UI já atualizou; abre parcelas no servidor sem bloquear o teclado.
-        if (precisaParcelas && window.erpOsParseMoneyBr(input?.value) > 0.009 && wire) {
+        // Canhoto POS / carnê: UI já atualizou; abre overlay no servidor sem bloquear o teclado.
+        if ((usaPos || precisaParcelas) && window.erpOsParseMoneyBr(input?.value) > 0.009 && wire) {
             const payload = window.erpOsCollectValoresPayload();
             try {
                 const comp = window.erpOsResolveFinComponent?.(wire);
@@ -324,7 +325,13 @@
         window.erpOsUpdateFinTotaisUi(root);
         window.__erpOsPayNav.index = idx;
 
-        if (valorNum > 0.009 && row?.getAttribute('data-os-precisa-parcelas') === '1') {
+        if (
+            valorNum > 0.009
+            && (
+                row?.getAttribute('data-os-usa-pos') === '1'
+                || row?.getAttribute('data-os-precisa-parcelas') === '1'
+            )
+        ) {
             const payload = window.erpOsCollectValoresPayload();
             // Nunca use wire.$wire quando wire já é o Alpine $wire (vira invocador do método "$wire").
             try {
@@ -602,6 +609,16 @@
         // Modais internos: Esc fecha só o ativo (não o F4).
         if (document.querySelector('.erp-fv-transporte-modal')) {
             return Promise.resolve(call('fecharOsTransporteModal')).catch(() => null);
+        }
+        const canhotoOverlay = root.querySelector('.erp-pdv-canhoto-overlay');
+        if (canhotoOverlay && window.getComputedStyle(canhotoOverlay).display !== 'none') {
+            const consulta = root.querySelector('.erp-pdv-canhoto-consulta-taxas');
+            const consultaVisivel = consulta && window.getComputedStyle(consulta).display !== 'none';
+            if (consultaVisivel) {
+                return Promise.resolve(call('fecharConsultaTaxasCartaoCanhoto')).catch(() => null);
+            }
+
+            return Promise.resolve(call('cancelFinalizarCartaoCanhoto')).catch(() => null);
         }
         if (root.querySelector('.erp-pdv-parcelas-overlay')) {
             if (document.querySelector('#erp-os-parcelas-tabelas')) {
@@ -965,7 +982,56 @@
     }, true);
 
     /**
-     * Setas em window.capture (paridade TV): chega antes do input/blur e do keydown em document.
+     * Após repasse no canhoto (skipRender): aplica acréscimo/total/cartão/restante no DOM.
+     */
+    window.erpOsSyncFinAposRepasseCartao = function (detail) {
+        const root = finRoot();
+        if (! root || ! detail) return;
+
+        const pctEl = root.querySelector('[data-erp-os-acrescimo-pct]');
+        const valEl = root.querySelector('[data-erp-os-acrescimo-valor]');
+        if (pctEl && detail.acrescimoPct != null) {
+            pctEl.value = String(detail.acrescimoPct);
+        }
+        if (valEl && detail.acrescimoValor != null) {
+            valEl.value = String(detail.acrescimoValor);
+            delete valEl.dataset.erpMaskSynced;
+        }
+
+        if (detail.cartaoIndex != null && detail.cartaoValor != null) {
+            const i = Number(detail.cartaoIndex);
+            const input = document.getElementById('erp-os-finalizar-valor-' + i);
+            if (input) {
+                input.value = String(detail.cartaoValor);
+                delete input.dataset.erpMaskSynced;
+            }
+            const row = document.getElementById('erp-os-finalizar-row-' + i);
+            const filled = window.erpOsParseMoneyBr(detail.cartaoValor) > 0.009;
+            row?.classList.toggle('erp-pdv-finalizar__pay-row--filled', filled);
+        }
+
+        if (detail.totalPagar != null) {
+            root.querySelectorAll('[data-erp-os-total-pagar]').forEach((el) => {
+                el.textContent = String(detail.totalPagar);
+            });
+        }
+        const restEl = root.querySelector('[data-erp-os-restante]');
+        if (restEl && detail.restante != null) {
+            restEl.textContent = String(detail.restante);
+        }
+        const trocoEl = root.querySelector('[data-erp-os-troco]');
+        if (trocoEl && detail.troco != null) {
+            trocoEl.textContent = String(detail.troco);
+        }
+
+        const canhotoTotal = document.getElementById('erp-os-canhoto-total');
+        if (canhotoTotal && detail.canhotoTotal != null) {
+            canhotoTotal.value = String(detail.canhotoTotal);
+        }
+    };
+
+    /**
+     * Setas / atalhos do canhoto POS em window.capture (paridade TV).
      * Letras/F + Concluir: Alpine x-on:keydown.window.capture no modal (mesmo padrão da TV).
      * Dividir / cliente / ajustes / CPF / infos: não intercepta.
      */
@@ -981,6 +1047,48 @@
         }
 
         const tecla = event.key || '';
+        const canhotoOverlay = root.querySelector('.erp-pdv-canhoto-overlay');
+        const canhotoAberto = !!(
+            canhotoOverlay
+            && window.getComputedStyle(canhotoOverlay).display !== 'none'
+        );
+
+        if (canhotoAberto) {
+            const wire = window.Livewire?.find?.(
+                root.closest('[wire\\:id]')?.getAttribute('wire:id')
+                || document.querySelector('.fi-page [wire\\:id]')?.getAttribute('wire:id')
+            );
+            const call = (method) => {
+                const comp = window.erpOsResolveFinComponent?.(wire) || livewireNearFin();
+                if (comp) {
+                    return Promise.resolve(comp.call(method)).catch(() => null);
+                }
+
+                return Promise.resolve();
+            };
+
+            if (tecla === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                window.erpOsFecharFaturamentoInstantaneo?.(wire);
+                return;
+            }
+            if (tecla === 'F2') {
+                event.preventDefault();
+                event.stopPropagation();
+                call('gerarParcelasCartaoCanhoto');
+                return;
+            }
+            if (tecla === 'F7') {
+                event.preventDefault();
+                event.stopPropagation();
+                call('concluirCartaoCanhoto');
+                return;
+            }
+
+            return;
+        }
+
         if (tecla !== 'ArrowDown' && tecla !== 'ArrowUp') return;
         if (root.querySelector('.erp-pdv-parcelas-overlay')) return;
         if (document.querySelector('.erp-fv-transporte-modal')) return;

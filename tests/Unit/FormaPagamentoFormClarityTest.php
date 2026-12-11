@@ -109,6 +109,7 @@ class FormaPagamentoFormClarityTest extends TestCase
 
         $this->assertTrue($ui['conta_destino']);
         $this->assertFalse($ui['taxa_cartao']);
+        $this->assertFalse($ui['controle_taxas_cartao']);
         $this->assertFalse($ui['prazo_cartao']);
         $this->assertFalse($ui['max_parcelas']);
         $this->assertFalse($ui['intervalo_parcelas']);
@@ -136,8 +137,14 @@ class FormaPagamentoFormClarityTest extends TestCase
 
     public function test_ui_campos_por_tipo_cartao_e_boleto(): void
     {
+        $this->assertSame('nao', FormaPagamento::normalizeRepasseTaxaCartao(null));
+        $this->assertSame('automatico', FormaPagamento::normalizeRepasseTaxaCartao('automatico'));
+        $this->assertSame('escolher', FormaPagamento::normalizeRepasseTaxaCartao('escolher'));
+        $this->assertArrayHasKey('nao', FormaPagamento::repasseTaxaCartaoLabels());
+
         $cartao = FormaPagamento::uiCamposPorTipo('cartao_credito');
         $this->assertTrue($cartao['taxa_cartao']);
+        $this->assertTrue($cartao['controle_taxas_cartao']);
         $this->assertTrue($cartao['prazo_cartao']);
         $this->assertTrue($cartao['tabelas_prazo']);
         $this->assertTrue($cartao['max_parcelas']);
@@ -153,9 +160,28 @@ class FormaPagamentoFormClarityTest extends TestCase
         $this->assertTrue($boleto['max_parcelas']);
         $this->assertTrue($boleto['modo_prazo']);
         $this->assertFalse($boleto['taxa_cartao']);
+        $this->assertFalse($boleto['controle_taxas_cartao']);
         $this->assertFalse($boleto['gerar_qrcode_pdv']);
         $this->assertFalse($boleto['usa_tef']);
         $this->assertFalse($boleto['usa_pos']);
+    }
+
+    public function test_parcelas_taxa_respeitam_modalidade(): void
+    {
+        $debito = \App\Models\CartaoTaxa::parcelasDisponiveisParaTipo('cartao_debito');
+        $this->assertCount(1, $debito);
+        $this->assertSame(1, $debito[0]['qtd']);
+        $this->assertSame('Débito', $debito[0]['label']);
+
+        $credito = \App\Models\CartaoTaxa::parcelasDisponiveisParaTipo('cartao_credito', null);
+        $this->assertCount(36, $credito);
+        $this->assertSame('1x (à vista)', $credito[0]['label']);
+        $this->assertSame('36x', $credito[35]['label']);
+
+        $limitado = \App\Models\CartaoTaxa::parcelasDisponiveisParaTipo('cartao_credito', 6);
+        $this->assertCount(6, $limitado);
+
+        $this->assertSame([], \App\Models\CartaoTaxa::parcelasDisponiveisParaTipo('dinheiro'));
     }
 
     public function test_normalize_modo_prazo(): void

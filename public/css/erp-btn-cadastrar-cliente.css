@@ -226,18 +226,70 @@
     min-width: 0;
 }
 
-.erp-pdv-finalizar__cliente-row .erp-btn-cadastrar-cliente {
+/* Forma de Pagamento: verde sólido, texto branco, ícone adicionar cliente */
+.erp-pdv-finalizar .erp-btn-cadastrar-cliente--fechamento.erp-fv-tv-btn,
+.erp-pdv-finalizar .erp-btn-cadastrar-cliente--fechamento {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    flex: 0 0 auto;
+    align-self: flex-end;
     height: 2.35rem;
-    border: 1px solid #4ade80;
+    min-height: 2.35rem;
+    margin: 0;
+    padding: 0 0.65rem 0 0.4rem;
+    border: 1px solid #15803d;
+    border-radius: 8px;
+    background: #16a34a;
+    box-shadow: 0 1px 2px rgba(21, 128, 61, 0.28);
+    color: #fff;
+    white-space: nowrap;
     opacity: 1;
     filter: none;
     pointer-events: auto;
     cursor: pointer;
 }
 
-.erp-pdv-finalizar__cliente-row .erp-btn-cadastrar-cliente:disabled {
+.erp-pdv-finalizar .erp-btn-cadastrar-cliente--fechamento:hover:not(:disabled) {
+    background: #15803d;
+    border-color: #166534;
+    box-shadow: 0 2px 4px rgba(21, 128, 61, 0.35);
+}
+
+.erp-pdv-finalizar .erp-btn-cadastrar-cliente--fechamento:focus-visible {
+    outline: none;
+    border-color: #14532d;
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.45);
+}
+
+.erp-pdv-finalizar .erp-btn-cadastrar-cliente--fechamento .erp-fv-tv-btn__icon {
+    width: 1.2rem;
+    height: 1.2rem;
+    margin: 0;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+}
+
+.erp-pdv-finalizar .erp-btn-cadastrar-cliente--fechamento .erp-fv-tv-btn__icon svg {
+    width: 0.82rem;
+    height: 0.82rem;
+}
+
+.erp-pdv-finalizar .erp-btn-cadastrar-cliente--fechamento .erp-nfe-actions__label {
+    margin: 0;
+    font-size: 0.7rem;
+    font-weight: 800;
+    line-height: 1;
+    color: #fff;
+}
+
+.erp-pdv-finalizar .erp-btn-cadastrar-cliente--fechamento:disabled {
     opacity: 0.55;
     cursor: not-allowed;
     filter: grayscale(0.2);
     pointer-events: none;
+    box-shadow: none;
 }

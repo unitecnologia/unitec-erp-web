@@ -1,4 +1,62 @@
-@if (in_array($this->nfceFiscalModal, ['cancelar', 'inutilizar'], true))
+@if ($this->nfceFiscalModal === 'conflito539')
+    <div
+        class="erp-lookup-modal erp-nfce-fiscal-modal"
+        wire:keydown.escape.window="closeNfceFiscalModal"
+        wire:keydown.f5.prevent="confirmarConflito539ETransmitir"
+    >
+        <div class="erp-lookup-modal__backdrop" wire:click="closeNfceFiscalModal"></div>
+
+        <div class="erp-lookup-modal__window" role="dialog" aria-modal="true" aria-labelledby="erp-nfce-conflito539-title">
+            <div class="erp-lookup-modal__titlebar">
+                <span id="erp-nfce-conflito539-title">Confirmar conflito 539 / 526</span>
+                <button type="button" class="erp-lookup-modal__close" wire:click="closeNfceFiscalModal" title="Fechar">✕</button>
+            </div>
+
+            <div class="erp-lookup-modal__body">
+                <p class="erp-nfce-fiscal-modal__hint">
+                    A SEFAZ indicou duplicidade (539), mas a chave conflitante está fora do prazo de consulta
+                    via webservice (cStat 526 — mais de 6 meses). Confirme no portal público da SEFAZ que
+                    aquela chave já está autorizada e que <strong>esta venda não possui NFC-e/NF-e autorizada</strong>.
+                </p>
+
+                @if (filled($this->nfceConfirmConflito539Chave))
+                    <p class="erp-nfce-fiscal-modal__hint">
+                        <strong>Chave conflitante</strong><br>
+                        {{ $this->nfceConfirmConflito539Chave }}
+                    </p>
+                @endif
+
+                @if (filled($this->nfceConfirmConflito539Mensagem))
+                    <p class="erp-nfce-fiscal-modal__hint">{{ $this->nfceConfirmConflito539Mensagem }}</p>
+                @endif
+
+                <p class="erp-nfce-fiscal-modal__hint">
+                    Ao confirmar, a NFC-e pendente será emitida com a <strong>próxima numeração disponível</strong>
+                    e a sequência do terminal será ajustada. A venda original e documentos já autorizados permanecem intactos.
+                </p>
+            </div>
+
+            <div class="erp-lookup-modal__actions erp-pcad-actions">
+                <button
+                    type="button"
+                    wire:click="confirmarConflito539ETransmitir"
+                    wire:loading.attr="disabled"
+                    wire:target="confirmarConflito539ETransmitir"
+                    class="erp-pcad-actions__btn"
+                    data-erp-key="F5"
+                >
+                    <span class="erp-pcad-actions__icon erp-pcad-actions__icon--save">✓</span>
+                    <span wire:loading.remove wire:target="confirmarConflito539ETransmitir" class="erp-pcad-actions__label"><kbd>F5</kbd> | Confirmar e renumerar</span>
+                    <span wire:loading wire:target="confirmarConflito539ETransmitir" class="erp-pcad-actions__label">Transmitindo…</span>
+                </button>
+                <button type="button" wire:click="closeNfceFiscalModal" class="erp-pcad-actions__btn" data-erp-key="Escape">
+                    <span class="erp-pcad-actions__icon erp-pcad-actions__icon--exit">✕</span>
+                    <span class="erp-pcad-actions__label"><kbd>ESC</kbd> | Fechar</span>
+                </button>
+            </div>
+        </div>
+    </div>
+@elseif (in_array($this->nfceFiscalModal, ['cancelar', 'inutilizar'], true))
     @php
         $minMotivo = \App\Support\Erp\Pdv\PdvEstornoMotivo::MIN_LENGTH;
         $maxMotivo = \App\Support\Erp\Pdv\PdvEstornoMotivo::MAX_LENGTH;

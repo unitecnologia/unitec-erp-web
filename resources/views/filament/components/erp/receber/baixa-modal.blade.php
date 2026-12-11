@@ -1,9 +1,51 @@
 @if ($this->baixaModalOpen)
     <div
+        wire:key="erp-receber-baixa-modal"
         class="erp-lookup-modal erp-receber-baixa-modal"
-        wire:keydown.escape.window="closeBaixaModal"
+        x-data
+        x-on:erp-receber-baixa-concluida.window="$el.remove()"
+        wire:keydown.escape.window="handleBaixaModalEscape"
+        x-on:keydown.window="
+            if (! $wire.baixaModalOpen) return;
+            if (! $wire.finalizarCartaoCanhotoAberta) return;
+            const k = $event.key || '';
+            if (k === 'F2') { $event.preventDefault(); $wire.gerarParcelasCartaoCanhoto(); return; }
+            if (k === 'F7') { $event.preventDefault(); $wire.concluirCartaoCanhoto(); return; }
+        "
+        x-on:erp-pdv-focus-finalizar-cartao-canhoto.window="
+            $nextTick(() => {
+                const root = $el;
+                const overlay = root.querySelector('.erp-receber-baixa-canhoto-overlay');
+                if (overlay && $wire.finalizarCartaoCanhotoAberta) {
+                    overlay.removeAttribute('x-cloak');
+                    if (window.getComputedStyle(overlay).display === 'none') {
+                        overlay.style.display = 'flex';
+                    }
+                }
+                const total = document.getElementById('erp-cr-canhoto-total');
+                if (total && $wire.crCanhotoTotalLabel != null) total.value = String($wire.crCanhotoTotalLabel);
+                if ($wire.finalizarCartaoConsultaTaxasAberta) {
+                    const consulta = document.getElementById('erp-cr-cartao-consulta-taxas');
+                    consulta?.querySelector?.('button.erp-pdv-modal__btn--primary')?.focus?.();
+                    return;
+                }
+                const el = document.getElementById('erp-cr-canhoto-nsu');
+                el?.focus();
+                el?.select?.();
+            })
+        "
+        x-on:erp-receber-focus-baixa-apos-canhoto.window="
+            $nextTick(() => {
+                const forma = document.getElementById('erp-receber-baixa-forma');
+                if (forma) {
+                    forma.focus({ preventScroll: true });
+                    return;
+                }
+                document.querySelector('.erp-receber-baixa-modal__btn--ok')?.focus?.({ preventScroll: true });
+            })
+        "
     >
-        <div class="erp-lookup-modal__backdrop" wire:click="closeBaixaModal"></div>
+        <div class="erp-lookup-modal__backdrop" wire:click="handleBaixaModalEscape"></div>
 
         <div
             class="erp-lookup-modal__window erp-receber-baixa-modal__window"
@@ -60,7 +102,11 @@
                     <div class="erp-receber-baixa-modal__grid">
                         <label class="erp-receber-baixa-modal__field erp-receber-baixa-modal__field--wide">
                             <span class="erp-receber-baixa-modal__label">Plano de contas</span>
-                            <select class="erp-receber-baixa-modal__select" wire:model="baixaPlanoContaId">
+                            <select
+                                id="erp-receber-baixa-plano"
+                                class="erp-receber-baixa-modal__select"
+                                wire:model.live="baixaPlanoContaId"
+                            >
                                 @foreach ($this->baixaPlanosOptions as $plano)
                                     <option value="{{ $plano['id'] }}">{{ $plano['label'] }}</option>
                                 @endforeach
@@ -68,11 +114,19 @@
                         </label>
                         <label class="erp-receber-baixa-modal__field">
                             <span class="erp-receber-baixa-modal__label">Meio de pagamento</span>
-                            <select class="erp-receber-baixa-modal__select" wire:model.live="baixaFormaPagamentoId" autofocus>
+                            <select
+                                id="erp-receber-baixa-forma"
+                                class="erp-receber-baixa-modal__select"
+                                wire:model.live="baixaFormaPagamentoId"
+                                autofocus
+                            >
                                 @foreach ($this->baixaFormasOptions as $forma)
                                     <option value="{{ $forma['id'] }}">{{ $forma['label'] }}</option>
                                 @endforeach
                             </select>
+                            @if ($this->finalizarCartaoCanhotoConfirmado)
+                                <small class="erp-receber-baixa-modal__hint">Canhoto POS confirmado — acréscimo/repasse à parte do principal.</small>
+                            @endif
                         </label>
                         <label class="erp-receber-baixa-modal__field">
                             <span class="erp-receber-baixa-modal__label">Conta de destino</span>
@@ -123,8 +177,23 @@
                             <input type="text" class="erp-receber-baixa-modal__select" wire:model.blur="baixaDesconto" inputmode="decimal">
                         </label>
                         <label class="erp-receber-baixa-modal__field">
+                            <span class="erp-receber-baixa-modal__label">Acréscimo %</span>
+                            <input type="text" class="erp-receber-baixa-modal__select" wire:model.blur="baixaPercAcrescimo" inputmode="decimal">
+                        </label>
+                        <label class="erp-receber-baixa-modal__field">
+                            <span class="erp-receber-baixa-modal__label">Acréscimo R$</span>
+                            <input type="text" class="erp-receber-baixa-modal__select" wire:model.blur="baixaAcrescimo" inputmode="decimal">
+                        </label>
+                        <label class="erp-receber-baixa-modal__field">
                             <span class="erp-receber-baixa-modal__label">Valor a receber</span>
-                            <input type="text" class="erp-receber-baixa-modal__select erp-receber-baixa-modal__select--ro erp-receber-baixa-modal__select--accent" value="{{ $this->baixaValorAReceber }}" readonly tabindex="-1">
+                            <input
+                                type="text"
+                                class="erp-receber-baixa-modal__select erp-receber-baixa-modal__select--ro erp-receber-baixa-modal__select--accent"
+                                x-bind:value="$wire.baixaValorAReceber"
+                                value="{{ $this->baixaValorAReceber }}"
+                                readonly
+                                tabindex="-1"
+                            >
                         </label>
                         <label class="erp-receber-baixa-modal__field">
                             <span class="erp-receber-baixa-modal__label">Valor recebido</span>
@@ -152,8 +221,13 @@
                     class="erp-receber-baixa-modal__btn erp-receber-baixa-modal__btn--ok"
                     wire:click="confirmarBaixaConta"
                     wire:loading.attr="disabled"
+                    wire:target="confirmarBaixaConta"
+                    @disabled($this->baixaConfirmando)
                 >OK</button>
             </div>
         </div>
+
+        {{-- Canhoto POS / consulta taxas: overlay dentro do modal de baixa (à frente da janela). --}}
+        @include('filament.components.erp.receber.baixa-canhoto')
     </div>
 @endif

@@ -4,8 +4,8 @@
         <legend class="erp-pcad__group-title">Certificado digital A1</legend>
 
         <p class="erp-config-fiscais-form__hint">
-            Selecione o arquivo <strong>.pfx</strong>, informe a senha e clique em <strong>Importar certificado</strong>.
-            O arquivo ficará no servidor para assinatura e transmissão de NF-e.
+            Selecione o arquivo <strong>.pfx</strong> e clique em <strong>Importar certificado</strong>.
+            Se a senha já estiver cadastrada, ela é reaproveitada; o arquivo fica no servidor para assinatura e transmissão de NF-e.
         </p>
 
         <div class="erp-pcad-form__row erp-config-fiscais-form__field-row erp-config-fiscais-form__senha-row">

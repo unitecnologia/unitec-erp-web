@@ -20,12 +20,23 @@ class PdvVendaPagamento extends Model
         'cartao_maquininha',
         'cartao_bandeira',
         'cartao_parcela',
+        'cartao_taxa_percentual',
+        'cartao_taxa_valor',
+        'cartao_valor_liquido',
+        'cartao_taxa_origem',
+        'cartao_taxa_repassada',
+        'cartao_taxa_repasse_valor',
     ];
 
     protected function casts(): array
     {
         return [
             'valor' => 'decimal:2',
+            'cartao_taxa_percentual' => 'decimal:4',
+            'cartao_taxa_valor' => 'decimal:2',
+            'cartao_valor_liquido' => 'decimal:2',
+            'cartao_taxa_repassada' => 'boolean',
+            'cartao_taxa_repasse_valor' => 'decimal:2',
         ];
     }
 

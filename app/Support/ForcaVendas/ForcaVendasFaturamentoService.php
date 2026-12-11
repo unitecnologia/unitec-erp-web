@@ -1335,6 +1335,20 @@ class ForcaVendasFaturamentoService
                     trim((string) ($canhoto['nsu'] ?? '')) !== '' ? 'NSU '.$canhoto['nsu'] : null,
                     trim((string) ($canhoto['autorizacao'] ?? '')) !== '' ? 'AUT '.$canhoto['autorizacao'] : null,
                 ]);
+
+                $taxaSnap = is_array($canhoto['taxa'] ?? null) ? $canhoto['taxa'] : null;
+                if (is_array($taxaSnap) && ! empty($taxaSnap['cadastrada'])) {
+                    $pct = (float) ($taxaSnap['taxa_percentual'] ?? 0);
+                    $valorTaxa = (float) ($taxaSnap['valor_taxa'] ?? 0);
+                    $liquido = (float) ($taxaSnap['valor_liquido'] ?? 0);
+                    $extra[] = 'TAXA '.number_format($pct, 2, ',', '').'%';
+                    $extra[] = 'TX R$ '.number_format($valorTaxa, 2, ',', '.');
+                    $extra[] = 'LIQ R$ '.number_format($liquido, 2, ',', '.');
+                    if (! empty($taxaSnap['repassada'])) {
+                        $extra[] = 'REPASSE R$ '.number_format((float) ($taxaSnap['repasse_valor'] ?? $valorTaxa), 2, ',', '.');
+                    }
+                }
+
                 if ($extra !== []) {
                     $historico .= ' | '.implode(' ', $extra);
                 }

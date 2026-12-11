@@ -116,22 +116,59 @@ trait ManagesPdvFinalizarTotais
         return true;
     }
 
-    public function updatedFinalizarFormDescontoVenda(): void
+    /**
+     * Recebe %/R$ digitados no DOM (sem request por tecla, igual Tela de Vendas).
+     * Só o valor em R$ entra no total, na gravação e no fiscal.
+     *
+     * @param  array<string, mixed>  $ajuste
+     */
+    public function aplicarAjusteFinalizarDoDom(array $ajuste): void
     {
-        if (! $this->pdvConfig()->habilitarDescontoVenda()) {
-            return;
+        if ($this->pdvConfig()->habilitarDescontoVenda()) {
+            if (array_key_exists('desconto_valor', $ajuste) || array_key_exists('desconto_pct', $ajuste)) {
+                $valor = ErpMoney::parseBr((string) ($ajuste['desconto_valor'] ?? '0'));
+                $pct = ErpMoney::parseBr((string) ($ajuste['desconto_pct'] ?? '0'));
+                $base = $this->finalizarSubtotalValor();
+
+                if ($valor <= 0 && $pct > 0) {
+                    $valor = round(($base * $pct) / 100, 2);
+                }
+
+                $this->finalizarForm['desconto_venda'] = ErpMoney::formatBr($valor);
+                $this->finalizarForm['desconto_venda_pct'] = $base > 0
+                    ? ErpMoney::formatBr(($valor / $base) * 100)
+                    : '0,00';
+            }
+        }
+
+        if ($this->pdvConfig()->habilitarAcrescimoVenda()) {
+            if (array_key_exists('acrescimo_valor', $ajuste) || array_key_exists('acrescimo_pct', $ajuste)) {
+                $valor = ErpMoney::parseBr((string) ($ajuste['acrescimo_valor'] ?? '0'));
+                $pct = ErpMoney::parseBr((string) ($ajuste['acrescimo_pct'] ?? '0'));
+                $base = $this->finalizarSubtotalValor();
+
+                if ($valor <= 0 && $pct > 0) {
+                    $valor = round(($base * $pct) / 100, 2);
+                }
+
+                // Repasse POS: inputs em wire:ignore podem ficar stale (0,00) e apagar o Δ no confirm.
+                $repasseDelta = (float) ($this->finalizarCartaoRepasseValorAplicado ?? 0);
+                $repasseAtivo = (bool) ($this->finalizarCartaoRepasseMarcado ?? false) && $repasseDelta > 0.004;
+                $formAtual = ErpMoney::parseBr($this->finalizarForm['acrescimo_venda'] ?? '0');
+
+                if ($repasseAtivo && $valor + 0.004 < $repasseDelta) {
+                    $valor = $formAtual > 0 ? $formAtual : $repasseDelta;
+                }
+
+                $this->finalizarForm['acrescimo_venda'] = ErpMoney::formatBr($valor);
+                $this->finalizarForm['acrescimo_venda_pct'] = $base > 0
+                    ? ErpMoney::formatBr(($valor / $base) * 100)
+                    : '0,00';
+            }
         }
 
         $this->syncFinalizarPagamentoPadrao();
-    }
-
-    public function updatedFinalizarFormAcrescimoVenda(): void
-    {
-        if (! $this->pdvConfig()->habilitarAcrescimoVenda()) {
-            return;
-        }
-
-        $this->syncFinalizarPagamentoPadrao();
+        $this->skipRender();
     }
 
     protected function syncFinalizarPagamentoPadrao(): void

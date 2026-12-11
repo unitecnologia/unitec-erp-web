@@ -1,0 +1,63 @@
+/* Lojas Virtuais — ajustes sobre o modal de promoções */
+.erp-loja-virtual-modal .erp-promo-modal__dialog {
+    width: min(1040px, 100%);
+}
+
+.erp-loja-virtual-modal__header {
+    display: grid;
+    grid-template-columns: 1.4fr 1.6fr 1fr 1fr 1fr auto;
+    gap: 0.65rem 0.75rem;
+    align-items: end;
+}
+
+.erp-loja-virtual-modal__credencial {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.5rem 0.65rem;
+    align-items: end;
+}
+
+.erp-loja-virtual-modal__cred-btn {
+    height: 2.1rem;
+    padding: 0 0.9rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #f8fafc;
+    color: #0f172a;
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.erp-loja-virtual-modal__cred-btn:hover {
+    background: #e2e8f0;
+}
+
+.erp-loja-virtual-modal__hint,
+.erp-loja-virtual-modal__uuid {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 0.72rem;
+    color: #64748b;
+}
+
+.erp-loja-virtual-modal__uuid code {
+    font-size: 0.72rem;
+    color: #334155;
+}
+
+.erp-loja-virtual-modal .erp-promo-grid tr.is-inactive td {
+    opacity: 0.55;
+}
+
+.erp-loja-virtual-modal .erp-promo-modal__produtos-head h3 small {
+    font-weight: 500;
+    color: #64748b;
+}
+
+@media (max-width: 900px) {
+    .erp-loja-virtual-modal__header {
+        grid-template-columns: 1fr 1fr;
+    }
+}

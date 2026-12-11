@@ -4,6 +4,8 @@
         $detalhes = $this->viewModalData['detalhes'] ?? [];
         $ehGrupo = (bool) ($this->viewModalData['eh_grupo'] ?? false);
         $membrosGrupo = $this->viewModalData['membros'] ?? [];
+        $dadosCartaoPos = $this->viewModalData['dados_cartao_pos'] ?? null;
+        $parcelasCartaoPos = is_array($dadosCartaoPos) ? ($dadosCartaoPos['parcelas'] ?? []) : [];
     @endphp
     <div
         class="erp-lookup-modal erp-caixa-view-modal"
@@ -86,6 +88,51 @@
                                     ])>{{ $linha['value'] ?? '—' }}</span>
                                 </div>
                             @endforeach
+                        </div>
+                    </div>
+                @endif
+
+                @if (is_array($dadosCartaoPos))
+                    <div class="erp-caixa-view-modal__origem erp-caixa-view-modal__origem--cartao">
+                        <h4 class="erp-caixa-view-modal__origem-title">Dados do cartão/POS</h4>
+                        <div class="erp-caixa-view-modal__grid erp-caixa-view-modal__grid--origem">
+                            <div class="erp-caixa-view-modal__field">
+                                <span class="erp-caixa-view-modal__label">Maquininha</span>
+                                <span class="erp-caixa-view-modal__value">{{ $dadosCartaoPos['maquininha'] ?? 'Não informado' }}</span>
+                            </div>
+                            <div class="erp-caixa-view-modal__field">
+                                <span class="erp-caixa-view-modal__label">Bandeira</span>
+                                <span class="erp-caixa-view-modal__value">{{ $dadosCartaoPos['bandeira'] ?? 'Não informado' }}</span>
+                            </div>
+                            <div class="erp-caixa-view-modal__field">
+                                <span class="erp-caixa-view-modal__label">NSU</span>
+                                <span class="erp-caixa-view-modal__value">{{ $dadosCartaoPos['nsu'] ?? 'Não informado' }}</span>
+                            </div>
+                            <div class="erp-caixa-view-modal__field">
+                                <span class="erp-caixa-view-modal__label">Autorização</span>
+                                <span class="erp-caixa-view-modal__value">{{ $dadosCartaoPos['autorizacao'] ?? 'Não informado' }}</span>
+                            </div>
+                            <div class="erp-caixa-view-modal__field">
+                                <span class="erp-caixa-view-modal__label">Quantidade de parcelas</span>
+                                <span class="erp-caixa-view-modal__value">{{ $dadosCartaoPos['qtd_parcelas'] ?? 'Não informado' }}</span>
+                            </div>
+                        </div>
+
+                        <div class="erp-caixa-view-modal__parcelas">
+                            <span class="erp-caixa-view-modal__label">Valor e vencimento das parcelas</span>
+                            @if (is_array($parcelasCartaoPos) && $parcelasCartaoPos !== [])
+                                <div class="erp-caixa-view-modal__parcelas-lista">
+                                    @foreach ($parcelasCartaoPos as $parcela)
+                                        <div class="erp-caixa-view-modal__parcela">
+                                            <span class="erp-caixa-view-modal__parcela-n">{{ $parcela['parcela'] ?? '—' }}</span>
+                                            <span class="erp-caixa-view-modal__parcela-valor">{{ $parcela['valor'] ?? 'Não informado' }}</span>
+                                            <span class="erp-caixa-view-modal__parcela-venc">{{ $parcela['vencimento'] ?? 'Não informado' }}</span>
+                                        </div>
+                                    @endforeach
+                                </div>
+                            @else
+                                <span class="erp-caixa-view-modal__value">Não informado</span>
+                            @endif
                         </div>
                     </div>
                 @endif

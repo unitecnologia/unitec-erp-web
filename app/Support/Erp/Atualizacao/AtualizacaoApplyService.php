@@ -5,6 +5,7 @@ namespace App\Support\Erp\Atualizacao;
 use App\Support\Erp\Database\PendingMigrationsGuard;
 use App\Support\Erp\ErpUpdateProcessLauncher;
 use App\Support\Erp\ErpUpdateService;
+use App\Support\Erp\License\LicencaRemotaService;
 use App\Support\Erp\Printing\DeviceServiceLauncher;
 use App\Support\Erp\WindowsSafeFilesystem;
 use Illuminate\Support\Facades\File;
@@ -232,8 +233,13 @@ final class AtualizacaoApplyService
 
                 $critical = (bool) ($step['critical'] ?? false)
                     || str_starts_with(trim($step['command']), 'package:discover');
+                $isOptimizeClear = str_starts_with(trim($step['command']), 'optimize:clear');
 
                 try {
+                    if ($isOptimizeClear) {
+                        $this->preserveLicencaAutorizacao($appPath);
+                    }
+
                     if (str_starts_with(trim($step['command']), 'package:discover')) {
                         $this->purgeForbiddenDevVendorResidues($appPath);
                         $this->rediscoverPackagesViaCli($appPath);
@@ -243,6 +249,10 @@ final class AtualizacaoApplyService
                     } else {
                         // Sempre CLI novo — nunca Artisan::call no processo do apply.
                         $this->runCliArtisan($appPath, $step['command']);
+                    }
+
+                    if ($isOptimizeClear) {
+                        $this->rehydrateLicencaAutorizacao($appPath);
                     }
                 } catch (\Throwable $e) {
                     AtualizacaoLog::line('Caches', $step['command'].' falhou: '.$e->getMessage(), $appPath);
@@ -646,6 +656,34 @@ final class AtualizacaoApplyService
     }
 
     /**
+     * Materializa cache Laravel de licença → storage/app/licenca antes do cache:clear.
+     */
+    private function preserveLicencaAutorizacao(string $appPath): void
+    {
+        try {
+            $count = app(LicencaRemotaService::class)->preserveBeforeOptimizeClear(null, $appPath);
+            AtualizacaoLog::line('Licenca', 'autorizacao preservada (arquivos≈'.$count.')', $appPath);
+        } catch (\Throwable $e) {
+            AtualizacaoLog::line('Licenca', 'preserve falhou: '.$e->getMessage(), $appPath);
+            Log::warning('erp.licenca.preserve_before_optimize_clear', ['message' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Rehidrata cache curto de licença a partir dos arquivos persistentes.
+     */
+    private function rehydrateLicencaAutorizacao(string $appPath): void
+    {
+        try {
+            $count = app(LicencaRemotaService::class)->rehydrateAfterOptimizeClear(null, $appPath);
+            AtualizacaoLog::line('Licenca', 'autorizacao rehidratada no cache ('.$count.')', $appPath);
+        } catch (\Throwable $e) {
+            AtualizacaoLog::line('Licenca', 'rehydrate falhou: '.$e->getMessage(), $appPath);
+            Log::warning('erp.licenca.rehydrate_after_optimize_clear', ['message' => $e->getMessage()]);
+        }
+    }
+
+    /**
      * Remove providers/pacotes DEV de packages.php e services.php se ainda restarem.
      */
     private function sanitizeBootstrapCacheManifests(string $appPath): void
@@ -964,11 +1002,13 @@ final class AtualizacaoApplyService
             $this->purgeForbiddenDevVendorResidues($appPath);
             $this->clearCompiledViewsSafely($appPath);
             $this->rediscoverPackagesViaCli($appPath);
+            $this->preserveLicencaAutorizacao($appPath);
             try {
                 $this->runCliArtisan($appPath, 'optimize:clear');
             } catch (\Throwable $e) {
                 AtualizacaoLog::line('Health', 'optimize:clear na recuperacao: '.$e->getMessage(), $appPath);
             }
+            $this->rehydrateLicencaAutorizacao($appPath);
             $this->purgeForbiddenDevVendorResidues($appPath);
             $this->rediscoverPackagesViaCli($appPath);
             foreach (['config:cache', 'route:cache', 'view:cache', 'unitec:filament-cache --force'] as $cmd) {

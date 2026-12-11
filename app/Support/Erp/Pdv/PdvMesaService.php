@@ -365,15 +365,28 @@ final class PdvMesaService
      * @param  list<array<string, mixed>>  $itens
      * @return bool false quando a reserva não pertence mais a este token
      */
-    public function salvarItens(int $mesaId, string $token, array $itens): bool
+    public function salvarItens(int $mesaId, string $token, array $itens, ?int $priceTableId = null): bool
     {
         $itens = array_values($itens);
         $agora = now();
         $vazia = $itens === [];
 
+        $payload = null;
+        if (! $vazia) {
+            $envelope = [
+                'cupom' => $itens,
+            ];
+
+            if ($priceTableId !== null && $priceTableId > 0) {
+                $envelope['price_table_id'] = $priceTableId;
+            }
+
+            $payload = json_encode($envelope, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        }
+
         // Mesa aguardando fechamento (pré-conta impressa) não aceita alteração de itens.
         $afetadas = $this->porToken($mesaId, $token)->where('situacao', PdvMesa::SITUACAO_ATENDIMENTO)->update([
-            'itens' => $vazia ? null : json_encode($itens, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+            'itens' => $payload,
             'qtd_itens' => count($itens),
             'total' => $this->somaItens($itens),
             'aberta_em' => $vazia ? null : DB::raw("COALESCE(aberta_em, '".$agora->format('Y-m-d H:i:s')."')"),
@@ -571,9 +584,45 @@ final class PdvMesaService
      */
     public function itens(PdvMesa $mesa): array
     {
+        return $this->extrairCupomItens(json_decode((string) $mesa->itens, true));
+    }
+
+    /** Tabela de preço gravada com a comanda (null = legado / não informada). */
+    public function priceTableIdDaMesa(PdvMesa $mesa): ?int
+    {
         $decoded = json_decode((string) $mesa->itens, true);
 
-        return is_array($decoded) ? array_values(array_filter($decoded, 'is_array')) : [];
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        // Formato novo: { cupom: [...], price_table_id?: int }
+        if (array_key_exists('cupom', $decoded)) {
+            $id = (int) ($decoded['price_table_id'] ?? 0);
+
+            return $id > 0 ? $id : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  mixed  $decoded
+     * @return list<array<string, mixed>>
+     */
+    private function extrairCupomItens(mixed $decoded): array
+    {
+        if (! is_array($decoded)) {
+            return [];
+        }
+
+        // Formato novo (com price_table_id opcional).
+        if (isset($decoded['cupom']) && is_array($decoded['cupom'])) {
+            return array_values(array_filter($decoded['cupom'], 'is_array'));
+        }
+
+        // Legado: lista pura de itens do cupom.
+        return array_values(array_filter($decoded, 'is_array'));
     }
 
     private function localizarOuCriar(int $empresaId, int $numero): PdvMesa

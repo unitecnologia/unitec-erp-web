@@ -26,21 +26,46 @@ final class NfeImpostoXmlBuilder
 
     public static function appendIpi(DOMElement $imposto, ItemImpostoDto $imp): void
     {
-        if (! $imp->hasIpi()) {
+        // IPITrib: CST 00, 49, 50 e 99, com vBC, pIPI e vIPI (podem ser zero).
+        // IPINT: CST 01–05 e 51–55 (ex.: 53), só o CST. cEnq vem antes do grupo.
+        // impostoDevol/vIPIDevol é outro grupo (devolução), montado em appendImpostoDevol.
+        $cst = self::cstIpi($imp->cstIpi);
+        $pTag = NumberFormatter::decimal(max(0, $imp->pIpi), 2);
+        $vTag = NumberFormatter::decimal(max(0, $imp->vIpi));
+        $temValor = $pTag !== '0.00' || $vTag !== '0.00';
+
+        // Sem CST configurado e sem IPI destacado: a operação não pede o grupo.
+        // Com CST, alíquota e valor zerados não justificam omitir o IPI.
+        if ($cst === '' && ! $temValor) {
             return;
         }
 
-        $ipi = $imposto->ownerDocument->createElementNS(XmlHelper::NFE_NS, 'IPI');
-        $imposto->appendChild($ipi);
+        if ($cst === '') {
+            $cst = '99';
+        }
 
-        $cst = self::normalizeCst($imp->cstIpi ?? '99') ?: '99';
-        $grupo = $ipi->ownerDocument->createElementNS(XmlHelper::NFE_NS, 'IPITrib');
-        $ipi->appendChild($grupo);
+        $cEnq = self::cEnqIpi($imp->cEnqIpi);
 
-        XmlHelper::append($grupo, 'CST', $cst);
-        XmlHelper::append($grupo, 'vBC', NumberFormatter::decimal($imp->vBcIpi));
-        XmlHelper::append($grupo, 'pIPI', NumberFormatter::decimal($imp->pIpi, 2));
-        XmlHelper::append($grupo, 'vIPI', NumberFormatter::decimal($imp->vIpi));
+        if (self::cstIpiNaoTributado($cst)) {
+            // Sem código no cadastro, 999 (outros) completa o IPINT. No CST 53 esse código é aplicável.
+            if ($cEnq === null) {
+                $cEnq = '999';
+            }
+
+            self::appendIpiGrupo($imposto, $cEnq, 'IPINT', $cst, null);
+
+            return;
+        }
+
+        if (! self::cstIpiTributado($cst)) {
+            return;
+        }
+
+        self::appendIpiGrupo($imposto, $cEnq ?? '999', 'IPITrib', $cst, [
+            'vBC' => NumberFormatter::decimal(max(0, $imp->vBcIpi)),
+            'pIPI' => $pTag,
+            'vIPI' => $vTag,
+        ]);
     }
 
     public static function appendPis(DOMElement $imposto, ItemImpostoDto $imp): void
@@ -206,6 +231,34 @@ final class NfeImpostoXmlBuilder
     }
 
     /**
+     * Grupo det/impostoDevol. Só quando há IPI devolvido; o CST continua em imposto/IPI.
+     * pDevol: TDec_0302Max100 (0.00 a 100.00, exatamente 2 casas; 100 ou 100.00).
+     */
+    public static function appendImpostoDevol(DOMElement $det, ItemImpostoDto $imp): void
+    {
+        $valor = round($imp->vIpiDevol, 2);
+        if ($valor <= 0) {
+            return;
+        }
+
+        $p = $imp->pDevol ?? 100.0;
+        if ($p <= 0) {
+            $p = 100.0;
+        }
+        $p = min(100.0, round($p, 2));
+        if ($p > 0 && $p < 0.01) {
+            $p = 0.01;
+        }
+
+        $grupo = $det->ownerDocument->createElementNS(XmlHelper::NFE_NS, 'impostoDevol');
+        $det->appendChild($grupo);
+        XmlHelper::append($grupo, 'pDevol', NumberFormatter::decimal($p, 2));
+        $ipi = $det->ownerDocument->createElementNS(XmlHelper::NFE_NS, 'IPI');
+        $grupo->appendChild($ipi);
+        XmlHelper::append($ipi, 'vIPIDevol', NumberFormatter::decimal($valor));
+    }
+
+    /**
      * @param  array<string, float>  $acc
      * @return array<string, float>
      */
@@ -232,6 +285,7 @@ final class NfeImpostoXmlBuilder
             $acc['vIcmsDesonDeduzivel'] += round($imp->vIcmsDeson, 2);
         }
         $acc['vIpi'] += $imp->vIpi;
+        $acc['vIpiDevol'] = round((float) ($acc['vIpiDevol'] ?? 0) + $imp->vIpiDevol, 2);
         $acc['vPis'] += $imp->vPis;
         $acc['vCofins'] += $imp->vCofins;
 
@@ -427,11 +481,15 @@ final class NfeImpostoXmlBuilder
 
     private static function appendIcmsStRetida(DOMElement $grupo, ItemImpostoDto $imp): void
     {
-        // Ordem XSD ICMS60/ICMSSN500: vBCSTRet → pST → vICMSSubstituto → vICMSSTRet → FCPSTRet
-        XmlHelper::append($grupo, 'vBCSTRet', NumberFormatter::decimal($imp->vBcStRet));
-        if ($imp->pStRet > 0) {
-            XmlHelper::append($grupo, 'pST', NumberFormatter::decimal($imp->pStRet, 4));
+        // PL_010f: sequência opcional (vBCSTRet → pST → vICMSSubstituto? → vICMSSTRet).
+        // Só abre o bloco com ST retida real; dentro dele pST e vICMSSTRet são obrigatórios.
+        // Emitir vBCSTRet/vICMSSTRet=0.00 sem pST gera cStat 215/225 em ICMSSN500/vICMSSTRet.
+        if (! $imp->hasStRetida()) {
+            return;
         }
+
+        XmlHelper::append($grupo, 'vBCSTRet', NumberFormatter::decimal($imp->vBcStRet));
+        XmlHelper::append($grupo, 'pST', NumberFormatter::decimal($imp->pStRet, 4));
         if ($imp->vIcmsSubstituto > 0) {
             XmlHelper::append($grupo, 'vICMSSubstituto', NumberFormatter::decimal($imp->vIcmsSubstituto));
         }
@@ -471,16 +529,13 @@ final class NfeImpostoXmlBuilder
 
     private static function appendFcpStRetida(DOMElement $grupo, ItemImpostoDto $imp): void
     {
+        // PL_010f: sequência FCP-ST retida também é opcional; filhos obrigatórios se aberta.
         if (! $imp->hasFcpStRet()) {
             return;
         }
 
-        if ($imp->vBcFcpStRet > 0) {
-            XmlHelper::append($grupo, 'vBCFCPSTRet', NumberFormatter::decimal($imp->vBcFcpStRet));
-        }
-        if ($imp->pFcpStRet > 0) {
-            XmlHelper::append($grupo, 'pFCPSTRet', NumberFormatter::decimal($imp->pFcpStRet, 4));
-        }
+        XmlHelper::append($grupo, 'vBCFCPSTRet', NumberFormatter::decimal($imp->vBcFcpStRet));
+        XmlHelper::append($grupo, 'pFCPSTRet', NumberFormatter::decimal($imp->pFcpStRet, 4));
         XmlHelper::append($grupo, 'vFCPSTRet', NumberFormatter::decimal($imp->vFcpStRet));
     }
 
@@ -517,7 +572,35 @@ final class NfeImpostoXmlBuilder
         XmlHelper::append($grupo, 'vICMS', NumberFormatter::decimal($valores['vIcms']));
     }
 
-    private static function normalizeCst(?string $value): string
+    /**
+     * @param  array<string, string>|null  $tributado
+     */
+    private static function appendIpiGrupo(
+        DOMElement $imposto,
+        string $cEnq,
+        string $tag,
+        string $cst,
+        ?array $tributado,
+    ): void {
+        $ipi = $imposto->ownerDocument->createElementNS(XmlHelper::NFE_NS, 'IPI');
+        $imposto->appendChild($ipi);
+        XmlHelper::append($ipi, 'cEnq', $cEnq);
+
+        $grupo = $ipi->ownerDocument->createElementNS(XmlHelper::NFE_NS, $tag);
+        $ipi->appendChild($grupo);
+        XmlHelper::append($grupo, 'CST', $cst);
+
+        if ($tributado === null) {
+            return;
+        }
+
+        foreach ($tributado as $nome => $valor) {
+            XmlHelper::append($grupo, $nome, $valor);
+        }
+    }
+
+    /** Últimos 2 dígitos: "053" e "53" são o CST 53, não "05". */
+    private static function cstIpi(?string $value): string
     {
         $digits = preg_replace('/\D/', '', (string) $value) ?? '';
 
@@ -525,7 +608,33 @@ final class NfeImpostoXmlBuilder
             return '';
         }
 
-        return str_pad(substr($digits, 0, 2), 2, '0', STR_PAD_LEFT);
+        return str_pad(substr($digits, -2), 2, '0', STR_PAD_LEFT);
+    }
+
+    private static function cstIpiTributado(string $cst): bool
+    {
+        return in_array($cst, ['00', '49', '50', '99'], true);
+    }
+
+    private static function cstIpiNaoTributado(string $cst): bool
+    {
+        return in_array($cst, ['01', '02', '03', '04', '05', '51', '52', '53', '54', '55'], true);
+    }
+
+    /**
+     * cEnq de 3 dígitos do produto/operação. 999 (outros) vale também no CST 53.
+     */
+    private static function cEnqIpi(?string $value): ?string
+    {
+        $digits = preg_replace('/\D/', '', (string) $value) ?? '';
+
+        if ($digits === '') {
+            return null;
+        }
+
+        $code = str_pad(substr($digits, -3), 3, '0', STR_PAD_LEFT);
+
+        return $code === '000' ? null : $code;
     }
 
     private static function filled(?string $value): bool

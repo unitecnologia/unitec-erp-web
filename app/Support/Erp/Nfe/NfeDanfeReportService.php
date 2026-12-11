@@ -79,7 +79,7 @@ class NfeDanfeReportService
             'itens' => $this->buildItens($nfe, $xmlMoney['itens'] ?? null),
             'totais' => $this->buildTotais($nfe, $subtotalProdutos, $totalNota, $descontoXml, $xmlMoney),
             'transportador' => $this->buildTransportador($nfe),
-            'volumes' => $this->buildVolumes($nfe),
+            'volumes' => $this->buildVolumes($nfe, $xmlMoney),
             'duplicatas' => $this->buildDuplicatas($nfe),
             'fatura' => $this->buildFatura($nfe, $totalNota),
             'informacoesComplementares' => $this->buildInformacoesComplementares($nfe, $empresa),
@@ -354,11 +354,13 @@ class NfeDanfeReportService
      */
     protected function buildTotais(Nfe $nfe, float $subtotalProdutos, float $totalNota, ?float $descontoXml = null, ?array $xmlMoney = null): array
     {
-        // Cabeçalho: ICMSTot/vDesc (XML) ou desconto persistido — nunca reconstruir.
+        $xmlMoney ??= [];
+
+        // Cabeçalho: ICMSTot (XML autorizado) ou valores persistidos — nunca reconstruir.
         $desconto = $descontoXml ?? (float) ($nfe->desconto ?? 0);
-        $frete = (float) ($nfe->frete ?? 0);
-        $seguro = (float) ($nfe->seguro ?? 0);
-        $outros = (float) ($nfe->outros ?? 0);
+        $frete = (float) ($xmlMoney['v_frete'] ?? $nfe->frete ?? 0);
+        $seguro = (float) ($xmlMoney['v_seg'] ?? $nfe->seguro ?? 0);
+        $outros = (float) ($xmlMoney['v_outro'] ?? $nfe->outros ?? 0);
         $baseIcms = (float) ($nfe->base_icms ?: $subtotalProdutos);
         $valorIcms = (float) ($nfe->total_icms ?? 0);
         $baseSt = (float) ($nfe->base_icms_st ?? 0);
@@ -443,10 +445,16 @@ class NfeDanfeReportService
     /**
      * Lê apenas campos monetários do XML autorizado para o DANFE.
      *
+    /**
      * @return array{
      *     v_prod: float,
      *     v_desc: float,
      *     v_nf: float,
+     *     v_frete: float,
+     *     v_seg: float,
+     *     v_outro: float,
+     *     peso_b: float,
+     *     peso_l: float,
      *     v_icms_uf_dest?: float,
      *     v_fcp_uf_dest?: float,
      *     v_icms_uf_remet?: float,
@@ -495,10 +503,26 @@ class NfeDanfeReportService
             ];
         }
 
+        $pesoB = 0.0;
+        $pesoL = 0.0;
+        foreach ($dom->getElementsByTagName('vol') as $vol) {
+            if (! $vol instanceof DOMElement) {
+                continue;
+            }
+
+            $pesoB += $this->xmlDecimal($this->xmlChildText($vol, 'pesoB'), 3);
+            $pesoL += $this->xmlDecimal($this->xmlChildText($vol, 'pesoL'), 3);
+        }
+
         return [
             'v_prod' => $this->xmlMoney($this->xmlChildText($icmsTot, 'vProd')),
             'v_desc' => $this->xmlMoney($this->xmlChildText($icmsTot, 'vDesc')),
             'v_nf' => $this->xmlMoney($this->xmlChildText($icmsTot, 'vNF')),
+            'v_frete' => $this->xmlMoney($this->xmlChildText($icmsTot, 'vFrete')),
+            'v_seg' => $this->xmlMoney($this->xmlChildText($icmsTot, 'vSeg')),
+            'v_outro' => $this->xmlMoney($this->xmlChildText($icmsTot, 'vOutro')),
+            'peso_b' => round($pesoB, 3),
+            'peso_l' => round($pesoL, 3),
             'v_icms_uf_dest' => $this->xmlMoney($this->xmlChildText($icmsTot, 'vICMSUFDest')),
             'v_fcp_uf_dest' => $this->xmlMoney($this->xmlChildText($icmsTot, 'vFCPUFDest')),
             'v_icms_uf_remet' => $this->xmlMoney($this->xmlChildText($icmsTot, 'vICMSUFRemet')),
@@ -524,14 +548,20 @@ class NfeDanfeReportService
         return round((float) str_replace(',', '.', $value !== '' ? $value : '0'), 2);
     }
 
+    protected function xmlDecimal(string $value, int $scale = 3): float
+    {
+        return round((float) str_replace(',', '.', $value !== '' ? $value : '0'), $scale);
+    }
+
     /**
      * @return array<string, string>
      */
     protected function buildTransportador(Nfe $nfe): array
     {
         $transportadora = $nfe->transportadora;
-        $modFrete = trim((string) ($nfe->tipo_frete ?? '9')) ?: '9';
-        if (! in_array($modFrete, ['0', '1', '2', '3', '4', '9'], true)) {
+        // Não usar ?: aqui — em PHP a string '0' (emitente) é falsy e virava 9 (Sem Frete) no DANFE.
+        $modFrete = trim((string) ($nfe->tipo_frete ?? ''));
+        if ($modFrete === '' || ! in_array($modFrete, ['0', '1', '2', '3', '4', '9'], true)) {
             $modFrete = '9';
         }
 
@@ -572,13 +602,24 @@ class NfeDanfeReportService
     }
 
     /**
+     * @param  array<string, mixed>|null  $xmlMoney
      * @return array<string, string>
      */
-    protected function buildVolumes(Nfe $nfe): array
+    protected function buildVolumes(Nfe $nfe, ?array $xmlMoney = null): array
     {
+        $xmlMoney ??= [];
         $qvol = (int) ($nfe->qvol ?? 0);
-        $pesoB = (float) ($nfe->peso_b ?? 0);
-        $pesoL = (float) ($nfe->peso_l ?? 0);
+        $pesoB = (float) ($xmlMoney['peso_b'] ?? 0);
+        $pesoL = (float) ($xmlMoney['peso_l'] ?? 0);
+
+        if ($pesoB <= 0) {
+            $pesoB = (float) ($nfe->peso_b ?? 0);
+        }
+
+        if ($pesoL <= 0) {
+            $pesoL = (float) ($nfe->peso_l ?? 0);
+        }
+
         $especie = mb_strtoupper(trim((string) ($nfe->especie ?? '')), 'UTF-8');
         $marca = mb_strtoupper(trim((string) ($nfe->marca ?? '')), 'UTF-8');
         $numeracao = trim((string) ($nfe->nvol ?? ''));

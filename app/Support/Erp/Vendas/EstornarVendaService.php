@@ -362,7 +362,7 @@ final class EstornarVendaService
                             (float) $item->quantidade,
                             $item->product_grade_id ? (int) $item->product_grade_id : null,
                             $item->product_serial_id ? (int) $item->product_serial_id : null,
-                            null,
+                            $this->resolverEstoqueIdBaixaPdv($pdvLocked, $product, (int) $item->id),
                             EstoqueMovimentacaoContext::make(
                                 EstoqueMovimentacao::TIPO_CANCELAMENTO_ESTORNO,
                                 empresaId: \App\Support\Erp\ErpContext::currentEmpresaId(),
@@ -698,6 +698,42 @@ final class EstornarVendaService
             plataforma: (string) ($venda?->plataforma ?? Venda::PLATAFORMA_ERP),
             somenteFiscal: true,
         );
+    }
+
+    /**
+     * Depósito da baixa original (mesmo estoque da barra do PDV).
+     * Busca a movimentação de saída; sem registro, devolve null (comportamento legado).
+     */
+    private function resolverEstoqueIdBaixaPdv(PdvVenda $pdvVenda, Product $product, int $pdvVendaItemId): ?int
+    {
+        if (! \App\Support\Erp\ErpSchema::hasTable('estoque_movimentacoes')) {
+            return null;
+        }
+
+        $base = EstoqueMovimentacao::query()
+            ->where('produto_id', (int) $product->id)
+            ->where('tipo', EstoqueMovimentacao::TIPO_VENDA)
+            ->whereNotNull('estoque_id')
+            ->where('estoque_id', '>', 0);
+
+        // Preferência: vínculo direto do item (quando a origem gravou o item).
+        $porItem = (clone $base)
+            ->where('origem_tipo', 'pdv_venda_item')
+            ->where('origem_id', $pdvVendaItemId)
+            ->orderByDesc('id')
+            ->value('estoque_id');
+
+        if ($porItem) {
+            return (int) $porItem;
+        }
+
+        $porVenda = (clone $base)
+            ->where('origem_tipo', 'pdv_venda')
+            ->where('origem_id', (int) $pdvVenda->id)
+            ->orderByDesc('id')
+            ->value('estoque_id');
+
+        return $porVenda ? (int) $porVenda : null;
     }
 
     /**

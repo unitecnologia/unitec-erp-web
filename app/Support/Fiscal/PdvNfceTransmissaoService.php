@@ -22,16 +22,21 @@ final class PdvNfceTransmissaoService
 
     /**
      * @param  (callable(int, string): void)|null  $onProgress
+     * @param  bool  $confirmacaoManualConflito539  operador confirmou conflito 539/526 via F5
      */
-    public function transmitir(PdvVendaNfce $nfce, Empresa $empresa, ?callable $onProgress = null): PdvVendaNfce
-    {
+    public function transmitir(
+        PdvVendaNfce $nfce,
+        Empresa $empresa,
+        ?callable $onProgress = null,
+        bool $confirmacaoManualConflito539 = false,
+    ): PdvVendaNfce {
         $vendaId = (int) (PdvVenda::query()->whereKey($nfce->pdv_venda_id)->value('venda_id') ?? 0);
 
         if ($vendaId <= 0) {
-            return $this->transmitirSemTrava($nfce, $empresa, $onProgress);
+            return $this->transmitirSemTrava($nfce, $empresa, $onProgress, $confirmacaoManualConflito539);
         }
 
-        return VendaFiscalLock::executar($vendaId, function () use ($nfce, $empresa, $onProgress, $vendaId): PdvVendaNfce {
+        return VendaFiscalLock::executar($vendaId, function () use ($nfce, $empresa, $onProgress, $vendaId, $confirmacaoManualConflito539): PdvVendaNfce {
             $nfce->refresh();
 
             $temNfe = Nfe::query()
@@ -43,15 +48,19 @@ final class PdvNfceTransmissaoService
                 throw new FiscalEngineException('A venda vinculada já possui NF-e transmitida. Não é possível transmitir a NFC-e.');
             }
 
-            return $this->transmitirSemTrava($nfce, $empresa, $onProgress);
+            return $this->transmitirSemTrava($nfce, $empresa, $onProgress, $confirmacaoManualConflito539);
         });
     }
 
     /**
      * @param  (callable(int, string): void)|null  $onProgress
      */
-    private function transmitirSemTrava(PdvVendaNfce $nfce, Empresa $empresa, ?callable $onProgress = null): PdvVendaNfce
-    {
+    private function transmitirSemTrava(
+        PdvVendaNfce $nfce,
+        Empresa $empresa,
+        ?callable $onProgress = null,
+        bool $confirmacaoManualConflito539 = false,
+    ): PdvVendaNfce {
         if ($nfce->simulada) {
             throw new FiscalEngineException('NFC-e simulada não pode ser transmitida à SEFAZ.');
         }
@@ -70,7 +79,13 @@ final class PdvNfceTransmissaoService
             PdvVendaNfce::STATUS_CONTINGENCIA => $this->transmitirContingencia($nfce, $empresa, $parametros, $onProgress),
             PdvVendaNfce::STATUS_PENDENTE,
             PdvVendaNfce::STATUS_REJEITADA,
-            PdvVendaNfce::STATUS_DUPLICIDADE => $this->emitirPendente($nfce, $empresa, $parametros, $onProgress),
+            PdvVendaNfce::STATUS_DUPLICIDADE => $this->emitirPendente(
+                $nfce,
+                $empresa,
+                $parametros,
+                $onProgress,
+                $confirmacaoManualConflito539,
+            ),
             PdvVendaNfce::STATUS_DENEGADA => throw new FiscalEngineException(
                 'NFC-e nº '.$nfce->numero.' com uso denegado pela SEFAZ: o número fica consumido e não pode ser retransmitido nem inutilizado. Regularize o cadastro e emita outro documento.'
             ),
@@ -178,6 +193,7 @@ final class PdvNfceTransmissaoService
         Empresa $empresa,
         VendasParametro $parametros,
         ?callable $onProgress = null,
+        bool $confirmacaoManualConflito539 = false,
     ): PdvVendaNfce {
         $nfce->loadMissing('pdvVenda');
 
@@ -187,7 +203,7 @@ final class PdvNfceTransmissaoService
 
         FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_VALIDAR, 'nfce');
 
-        $novoNumero = $this->decidirNumeracao($nfce, $empresa, $parametros);
+        $novoNumero = $this->decidirNumeracao($nfce, $empresa, $parametros, $confirmacaoManualConflito539);
 
         if ($novoNumero instanceof PdvVendaNfce) {
             return $novoNumero;
@@ -208,7 +224,10 @@ final class PdvNfceTransmissaoService
         }
 
         // SuperTEF com XML antigo (tpIntegra=1 / sem CNPJ): remonta para tpIntegra=2 antes de reenviar.
-        $forcarRemontagem = $this->payloadBuilder->vendaTemPagamentoCartaoSuperTef($nfce->pdvVenda);
+        $forcarRemontagem = $this->payloadBuilder->vendaTemPagamentoCartaoSuperTef($nfce->pdvVenda)
+            // ICMSSN500/ICMS60 com vICMSSTRet sem pST: nunca reenviar o XML rejeitado por schema.
+            || Icmssn500XmlSanitizer::xmlTemStRetidaSemPst($nfce->xml)
+            || $nfce->status === PdvVendaNfce::STATUS_REJEITADA;
 
         if (! $novoNumero
             && ! $forcarRemontagem
@@ -258,9 +277,14 @@ final class PdvNfceTransmissaoService
      * true = novo número (conflito confirmado); false = mesmo número; PdvVendaNfce = a chave citada na
      * 539 era a tentativa original desta venda e foi restaurada. Após 539, o conflito é verificado
      * de novo agora: sem confirmação, nada é reenviado e a tentativa permanece preservada.
+     * cStat 526 (chave antiga): F5 pode confirmar manualmente após checar que a venda não tem autorização.
      */
-    private function decidirNumeracao(PdvVendaNfce $nfce, Empresa $empresa, VendasParametro $parametros): bool|PdvVendaNfce
-    {
+    private function decidirNumeracao(
+        PdvVendaNfce $nfce,
+        Empresa $empresa,
+        VendasParametro $parametros,
+        bool $confirmacaoManualConflito539 = false,
+    ): bool|PdvVendaNfce {
         if (blank($nfce->numero) || $this->numeroUsadoNoErp($nfce)) {
             return true;
         }
@@ -277,6 +301,12 @@ final class PdvNfceTransmissaoService
             return false;
         }
 
+        if ($this->conflitoConfirmadoManualmente($motivo)) {
+            $this->assertVendaSemAutorizacaoFiscalParaRenumerar($nfce);
+
+            return true;
+        }
+
         $conflitante = NfceXmlProtocolo::chaveConflitante($motivo, (string) $nfce->chave);
         $avaliacao = $this->emissionService->avaliarConflito539($nfce, $conflitante, $empresa, $parametros);
 
@@ -288,14 +318,104 @@ final class PdvNfceTransmissaoService
             'motivo_rejeicao' => mb_substr($this->emissionService->motivo539($motivo, $conflitante, $avaliacao), 0, 2000, 'UTF-8'),
         ]);
 
-        if ($avaliacao['confirmado'] === null) {
-            throw new FiscalEngineException(
-                'Rejeição 539 com conflito de numeração não confirmado: '.$avaliacao['detalhe']
-                .'. A tentativa foi preservada e nada foi reenviado; transmita novamente (F5) quando a SEFAZ responder.'
+        if ($avaliacao['confirmado'] === true) {
+            $this->assertVendaSemAutorizacaoFiscalParaRenumerar($nfce);
+
+            return true;
+        }
+
+        if ($avaliacao['confirmado'] === false) {
+            return false;
+        }
+
+        if (! empty($avaliacao['exige_confirmacao_manual'])) {
+            if ($confirmacaoManualConflito539) {
+                $this->assertVendaSemAutorizacaoFiscalParaRenumerar($nfce);
+                $this->emissionService->registrarConfirmacaoManualConflito539(
+                    $nfce,
+                    $empresa,
+                    $parametros,
+                    $conflitante,
+                    $avaliacao['detalhe'],
+                );
+
+                return true;
+            }
+
+            throw new NfceConflito539ConfirmacaoPendenteException(
+                (int) $nfce->id,
+                $conflitante,
+                $avaliacao['detalhe'],
             );
         }
 
-        return $avaliacao['confirmado'];
+        throw new FiscalEngineException(
+            'Rejeição 539 com conflito de numeração não confirmado: '.$avaliacao['detalhe']
+            .'. A tentativa foi preservada e nada foi reenviado; transmita novamente (F5) quando a SEFAZ responder.'
+        );
+    }
+
+    private function conflitoConfirmadoManualmente(string $motivo): bool
+    {
+        return str_contains(
+            mb_strtolower($motivo, 'UTF-8'),
+            PdvNfceEmissionService::MARCADOR_CONFLITO_CONFIRMADO_MANUAL,
+        );
+    }
+
+    /**
+     * Antes de renumerar por 539: a venda atual não pode ter NFC-e/NF-e já autorizada
+     * (nem contingência). Preserva documentos fiscais definitivos e a venda original.
+     */
+    private function assertVendaSemAutorizacaoFiscalParaRenumerar(PdvVendaNfce $nfce): void
+    {
+        if (in_array((string) $nfce->status, [
+            PdvVendaNfce::STATUS_AUTORIZADA,
+            PdvVendaNfce::STATUS_CANCELADA,
+            PdvVendaNfce::STATUS_CONTINGENCIA,
+            PdvVendaNfce::STATUS_DENEGADA,
+        ], true)) {
+            throw new FiscalEngineException(
+                'NFC-e nº '.$nfce->numero.' está em status "'.$nfce->status.'": renumeração bloqueada para preservar o documento fiscal.'
+            );
+        }
+
+        $pdvVendaId = (int) $nfce->pdv_venda_id;
+        if ($pdvVendaId <= 0) {
+            throw new FiscalEngineException('NFC-e sem venda vinculada: renumeração bloqueada.');
+        }
+
+        $outraNfceAutorizada = PdvVendaNfce::query()
+            ->where('pdv_venda_id', $pdvVendaId)
+            ->whereKeyNot($nfce->id)
+            ->where('simulada', false)
+            ->whereIn('status', [
+                PdvVendaNfce::STATUS_AUTORIZADA,
+                PdvVendaNfce::STATUS_CONTINGENCIA,
+            ])
+            ->exists();
+
+        if ($outraNfceAutorizada) {
+            throw new FiscalEngineException(
+                'A venda já possui outra NFC-e autorizada/em contingência. Renumeração bloqueada para preservar o documento fiscal.'
+            );
+        }
+
+        $vendaId = (int) (PdvVenda::query()->whereKey($pdvVendaId)->value('venda_id') ?? 0);
+        if ($vendaId <= 0) {
+            return;
+        }
+
+        $temNfe = Nfe::query()
+            ->where('venda_id', $vendaId)
+            ->whereIn('status', [Nfe::STATUS_TRANSMITIDA, Nfe::STATUS_CONTINGENCIA])
+            ->exists();
+
+        if ($temNfe) {
+            throw new FiscalEngineException(
+                'A venda já possui NF-e transmitida/em contingência. Renumeração da NFC-e bloqueada.'
+            );
+        }
     }
 
     /** Mesmo número/série/ambiente em outra NFC-e do ERP que ocupa a numeração na SEFAZ. */

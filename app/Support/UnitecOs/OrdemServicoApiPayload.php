@@ -33,15 +33,22 @@ final class OrdemServicoApiPayload
                 }
                 $productId = $item->product_id ? (int) $item->product_id : 0;
 
+                $preco = (float) ($item->preco ?? 0);
+                $qtd = (float) ($item->qtd ?? 1);
+                $desconto = (float) ($item->desconto ?? 0);
+                $bruto = round($preco * $qtd, 2);
+                $total = round(max(0.0, $bruto - $desconto), 2);
+
                 return [
                     'produto_id' => $productId > 0 ? $productId : null,
                     'codigo' => (string) ($item->product?->codigo ?? ''),
                     'codigo_barras' => $ean,
                     'imei' => $productId > 0 ? (string) ($imeis[$productId] ?? '') : '',
                     'descricao' => $descricao,
-                    'preco' => (float) ($item->preco ?? 0),
-                    'qtd' => (float) ($item->qtd ?? 1),
-                    'desconto' => (float) ($item->desconto ?? 0),
+                    'preco' => $preco,
+                    'qtd' => $qtd,
+                    'desconto' => $desconto,
+                    'total' => $total,
                 ];
             })
             ->filter(static fn (array $row): bool => ($row['descricao'] ?? '') !== '')
@@ -52,19 +59,51 @@ final class OrdemServicoApiPayload
             ->filter(static fn ($item): bool => ($item->tipo ?? '') === 'S')
             ->map(static function ($item): array {
                 $descricao = mb_strtoupper(trim((string) ($item->discriminacao ?: $item->nome ?: '')), 'UTF-8');
+                $preco = (float) ($item->preco ?? 0);
+                $qtd = (float) ($item->qtd ?? 1);
+                $desconto = (float) ($item->desconto ?? 0);
+                $bruto = round($preco * $qtd, 2);
+                $total = round(max(0.0, $bruto - $desconto), 2);
 
                 return [
                     'produto_id' => $item->product_id ? (int) $item->product_id : null,
                     'codigo' => (string) ($item->product?->codigo ?? ''),
                     'descricao' => $descricao,
-                    'preco' => (float) ($item->preco ?? 0),
-                    'qtd' => (float) ($item->qtd ?? 1),
-                    'desconto' => (float) ($item->desconto ?? 0),
+                    'preco' => $preco,
+                    'qtd' => $qtd,
+                    'desconto' => $desconto,
+                    'total' => $total,
                 ];
             })
             ->filter(static fn (array $row): bool => ($row['descricao'] ?? '') !== '')
             ->values()
             ->all();
+
+        $equipamento = trim((string) ($os->descricao ?: ''));
+        if ($equipamento === '') {
+            $equipamento = trim((string) ($os->marca ?: $os->marca_veiculo ?: ''));
+        }
+
+        $descItensPecas = round(array_sum(array_map(
+            static fn (array $r): float => (float) ($r['desconto'] ?? 0),
+            $pecas,
+        )), 2);
+        $descItensServicos = round(array_sum(array_map(
+            static fn (array $r): float => (float) ($r['desconto'] ?? 0),
+            $servicos,
+        )), 2);
+        $subPecas = round(array_sum(array_map(
+            static fn (array $r): float => (float) ($r['preco'] ?? 0) * (float) ($r['qtd'] ?? 0),
+            $pecas,
+        )), 2);
+        $subServicos = round(array_sum(array_map(
+            static fn (array $r): float => (float) ($r['preco'] ?? 0) * (float) ($r['qtd'] ?? 0),
+            $servicos,
+        )), 2);
+        $vlDescPecas = round(max(0.0, (float) ($os->vl_desc_pecas ?? 0)), 2);
+        $vlDescServicos = round(max(0.0, (float) ($os->vl_desc_servicos ?? 0)), 2);
+        $totalPecas = round(max(0.0, $subPecas - $descItensPecas - $vlDescPecas), 2);
+        $totalServicos = round(max(0.0, $subServicos - $descItensServicos - $vlDescServicos), 2);
 
         return [
             'id' => (int) $os->id,
@@ -73,7 +112,15 @@ final class OrdemServicoApiPayload
             'cliente' => $os->clienteNome(),
             'telefone' => (string) ($os->fone1 ?: $os->fone2 ?: ''),
             'endereco' => self::endereco($os),
-            'equipamento' => (string) ($os->descricao ?: ''),
+            'equipamento' => $equipamento,
+            'modelo' => trim((string) ($os->modelo ?: $os->modelo_veiculo ?: '')),
+            'ano' => trim((string) ($os->ano ?: $os->ano_veiculo ?: '')),
+            'numero_serie' => trim((string) ($os->numero_serie ?: '')),
+            'placa' => trim((string) ($os->placa ?: $os->placa_veiculo ?: '')),
+            'km' => $os->km !== null && $os->km !== '' ? (int) $os->km : null,
+            'cor' => trim((string) ($os->cor_veiculo ?: '')),
+            'chassi' => trim((string) ($os->chassi_veiculo ?: '')),
+            'descricao2' => trim((string) ($os->descricao2 ?: '')),
             'problema' => (string) ($os->problema ?: ''),
             'status' => self::statusApp($os),
             'status_codigo' => (string) $os->situacao,
@@ -82,8 +129,18 @@ final class OrdemServicoApiPayload
             'tecnico' => (string) ($os->atendente?->nome ?? ''),
             'servico_realizado' => trim((string) ($os->laudo ?: '')),
             'observacoes' => (string) ($os->observacoes ?: ''),
+            'updated_at' => optional($os->updated_at)?->toIso8601String(),
             'pecas' => $pecas,
             'servicos' => $servicos,
+            'subtotal_pecas' => $subPecas,
+            'subtotal_servicos' => $subServicos,
+            'desconto_itens_pecas' => $descItensPecas,
+            'desconto_itens_servicos' => $descItensServicos,
+            'vl_desc_pecas' => $vlDescPecas,
+            'vl_desc_servicos' => $vlDescServicos,
+            'total_produtos' => $totalPecas,
+            'total_servicos' => $totalServicos,
+            'total_geral' => round($totalPecas + $totalServicos, 2),
         ];
     }
 
@@ -129,15 +186,25 @@ final class OrdemServicoApiPayload
         };
     }
 
+    /**
+     * Situações operacionais que o app pode gravar via PUT `status`.
+     * Finalizar/cancelar/faturar NÃO passam por aqui — usam `finalizar` ou o ERP.
+     */
     public static function situacaoFromApp(string $status): ?string
     {
-        return match ($status) {
-            'Pendente', 'Em faturamento' => OrdemServico::SITUACAO_ABERTA,
+        return match (trim($status)) {
+            'Pendente' => OrdemServico::SITUACAO_ABERTA,
             'Em andamento' => OrdemServico::SITUACAO_ANDAMENTO,
-            'Finalizada' => OrdemServico::SITUACAO_FINALIZADA,
-            'Cancelada' => OrdemServico::SITUACAO_CANCELADA,
+            // Apps antigos enviavam "Em faturamento" cedo demais; ignorar (exige finalizar=true).
+            'Em faturamento', 'Finalizada', 'Cancelada' => null,
             default => null,
         };
+    }
+
+    /** Status que o app não pode aplicar direto (bypassariam faturamento/reabertura). */
+    public static function statusProibidoSemFluxoOficial(string $status): bool
+    {
+        return in_array(trim($status), ['Finalizada', 'Cancelada'], true);
     }
 
     private static function endereco(OrdemServico $os): string

@@ -173,8 +173,15 @@ trait ManagesPdvMesas
             return;
         }
 
-        $cupom = session('erp.pdv.cupom', []);
-        $qtdItens = is_array($cupom) ? count($cupom) : 0;
+        $this->loadCupomFromSession();
+        $qtdItens = count($this->cupomItens);
+
+        // Grava itens + tabela atual antes de limpar (novo cupom volta a VAREJO).
+        if (PdvMesaSessao::sincronizarCupom(array_values($this->cupomItens)) === PdvMesaSessao::PERDIDA) {
+            $this->tratarReservaMesaPerdida();
+
+            return;
+        }
 
         $this->limparCupom();
         $this->dispatch('erp-pdv-focus-search');
@@ -838,7 +845,8 @@ trait ManagesPdvMesas
 
     protected function carregarMesaNoCupom(PdvMesa $mesa, string $token): void
     {
-        $itens = PdvMesaService::make()->itens($mesa);
+        $mesaSvc = PdvMesaService::make();
+        $itens = $mesaSvc->itens($mesa);
 
         PdvMesaSessao::definir($mesa, $token, $this->mesaReservaSegundos());
 
@@ -853,6 +861,15 @@ trait ManagesPdvMesas
         $this->clearPdvSearch();
 
         session(['erp.pdv.cupom' => $itens]);
+
+        // Restaura a tabela gravada com a comanda (mesmo padrão da venda em espera).
+        $tabelaMesaId = $mesaSvc->priceTableIdDaMesa($mesa);
+        if ($tabelaMesaId !== null && $tabelaMesaId > 0) {
+            $this->pdvPriceTableId = $tabelaMesaId;
+            session(['erp.pdv.price_table_id' => $tabelaMesaId]);
+        } else {
+            $this->resetPdvPriceTableToVarejo();
+        }
 
         if ($mesa->aberta_em !== null) {
             session(['erp.pdv.cupom_iniciado_em' => $mesa->aberta_em->toIso8601String()]);

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages\Concerns;
 
+use App\Livewire\Erp\PdvHotPath;
 use App\Models\Product;
 use App\Support\Erp\DescontoReaisItemCalculator;
 use App\Support\Erp\EmpresaParametros;
@@ -36,6 +37,9 @@ trait ManagesPdvDesconto
 
             return;
         }
+
+        // Cupom do bip fica na session (HotPath); alinhar antes de validar/aplicar.
+        $this->syncCupomFromHotPathSession();
 
         if ($this->cupomItens === []) {
             $this->notifyPdvError('Selecione um item do cupom para desconto/acréscimo.');
@@ -238,6 +242,10 @@ trait ManagesPdvDesconto
             return;
         }
 
+        $selectedIndex = $this->selectedCupomIndex;
+        $this->syncCupomFromHotPathSession();
+        $this->selectedCupomIndex = $selectedIndex;
+
         if ($this->selectedCupomIndex === null || ! isset($this->cupomItens[$this->selectedCupomIndex])) {
             $this->closePdvModal();
 
@@ -332,6 +340,11 @@ trait ManagesPdvDesconto
             : 0.0;
 
         $this->persistCupomToSession();
+
+        // HotPath guarda o cupom em memória: sem reload o próximo bip sobrescreve o desconto.
+        if ($this->pdvHotPathEnabled ?? false) {
+            $this->dispatch('erp-pdv-hot-reload-cupom')->to(PdvHotPath::class);
+        }
 
         Notification::make()
             ->title($tipo === 'acrescimo' ? 'Acréscimo aplicado.' : 'Desconto aplicado.')

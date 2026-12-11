@@ -2,17 +2,21 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Pages\Concerns\ManagesEtiquetaEditor;
 use App\Models\Compra;
 use App\Models\CompraItem;
 use App\Models\Product;
 use App\Models\ProductPriceHistory;
 use App\Support\Erp\Dashboard\ErpDashboardCertificadoAlert;
 use App\Support\Erp\ErpAccess;
+use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpScreen;
-use App\Support\Erp\Printing\Documents\GondolaEtiquetaPrintDocument;
+use App\Support\Erp\Printing\Etiqueta\EtiquetaImpressaoService;
+use App\Support\Erp\Printing\Etiqueta\EtiquetaModeloCatalogo;
+use App\Support\Erp\Printing\Etiqueta\EtiquetaProtocolo;
+use App\Support\Erp\Printing\Etiqueta\EtiquetaSelecao;
 use App\Support\Erp\Printing\EtiquetasPrintPrefs;
 use App\Support\Erp\Printing\PrintFacade;
-use App\Support\Erp\Printing\PrintTarget;
 use App\Support\Erp\Pdv\PdvConfig;
 use App\Support\Erp\Product\ProductPriceHistoryRecorder;
 use App\Support\Erp\Terminais\TerminalFormOptions;
@@ -27,6 +31,8 @@ use Illuminate\Database\Eloquent\Builder;
 
 class ImpressaoEtiquetasNovoPage extends Page
 {
+    use ManagesEtiquetaEditor;
+
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTag;
 
     protected static ?string $title = '';
@@ -103,6 +109,27 @@ class ImpressaoEtiquetasNovoPage extends Page
 
     public ?int $linhaSelecionada = null;
 
+    public bool $previaAberta = false;
+
+    /** @var list<string> */
+    public array $previaEtiquetas = [];
+
+    public int $previaTotal = 0;
+
+    public string $previaModeloRotulo = '';
+
+    public string $previaImpressora = '';
+
+    public float $previaLarguraMm = 89.0;
+
+    public float $previaAlturaMm = 30.0;
+
+    public string $previaProtocolo = 'gdi';
+
+    public string $previaProtocoloRotulo = '';
+
+    public bool $previaConfirmando = false;
+
     public function mount(): void
     {
         ErpScreen::set('Etiquetas');
@@ -115,17 +142,19 @@ class ImpressaoEtiquetasNovoPage extends Page
             if ($prefs['impressora'] !== '') {
                 $this->impressoraSelecionada = $prefs['impressora'];
                 $this->impressorasRaw = [$this->impressoraSelecionada];
-
-                return;
             }
         }
 
-        $nome = PrintFacade::targetFromTerminal()->printerName;
-        if (filled($nome)) {
-            $fromRaw = TerminalFormOptions::windowsPrinterFromPorta($nome);
-            $this->impressoraSelecionada = $fromRaw ?? (string) $nome;
-            $this->impressorasRaw = [$this->impressoraSelecionada];
+        if ($this->impressoraSelecionada === '') {
+            $nome = PrintFacade::targetFromTerminal()->printerName;
+            if (filled($nome)) {
+                $fromRaw = TerminalFormOptions::windowsPrinterFromPorta($nome);
+                $this->impressoraSelecionada = $fromRaw ?? (string) $nome;
+                $this->impressorasRaw = [$this->impressoraSelecionada];
+            }
         }
+
+        $this->carregarModelosEtiqueta();
     }
 
     public function salvarConfiguracoes(): void
@@ -171,7 +200,11 @@ class ImpressaoEtiquetasNovoPage extends Page
         $this->filtroAlteradosEm = '';
         $this->itensImpressao = [];
         $this->linhaSelecionada = null;
+        $this->fecharPrevia();
         $this->fecharDocLookup();
+        if ($this->editorAberto) {
+            $this->atualizarPreviaEditor();
+        }
     }
 
     public function updatedTermoBusca(): void
@@ -335,6 +368,7 @@ class ImpressaoEtiquetasNovoPage extends Page
             'unidade' => (string) ($product->unidade ?? ''),
             'validade' => $product->validade ? $product->validade->format('d/m/Y') : '',
             'quantidade' => max(1, $quantidade),
+            'marcado' => true,
         ];
 
         $this->linhaSelecionada = count($this->itensImpressao) - 1;
@@ -384,14 +418,34 @@ class ImpressaoEtiquetasNovoPage extends Page
 
     public function totalItensImpressao(): int
     {
-        return count($this->itensImpressao);
+        return EtiquetaSelecao::contar($this->itensImpressao);
+    }
+
+    public function produtoMarcado(int $index): bool
+    {
+        $item = $this->itensImpressao[$index] ?? null;
+
+        return is_array($item) && EtiquetaSelecao::marcado($item);
+    }
+
+    public function definirMarcacao(int $index, mixed $marcado): void
+    {
+        if (! isset($this->itensImpressao[$index])) {
+            return;
+        }
+
+        $this->itensImpressao[$index]['marcado'] = filter_var($marcado, FILTER_VALIDATE_BOOLEAN);
     }
 
     public function imprimir(): void
     {
-        if ($this->modeloEtiqueta !== 'gondola') {
+        $layout = EtiquetaModeloCatalogo::paraImpressao(
+            ErpContext::currentEmpresaId(),
+            $this->modeloEtiqueta,
+        );
+        if ($layout === null) {
             Notification::make()
-                ->title('Selecione o modelo Etiqueta de Gôndola.')
+                ->title('Selecione um modelo de etiqueta.')
                 ->warning()
                 ->send();
 
@@ -407,51 +461,40 @@ class ImpressaoEtiquetasNovoPage extends Page
             return;
         }
 
-        $target = $this->resolverTargetImpressao();
-
-        if (! $target->useDeviceService || ! $target->hasPrinter()) {
+        $impressora = $this->nomeImpressoraSelecionada();
+        if ($impressora === '') {
             Notification::make()
-                ->title('Selecione uma impressora RAW.')
-                ->body('Clique no botão 🖨 ao lado de Impressora para listar as do Device Service.')
+                ->title('Selecione uma impressora.')
+                ->body('Clique no botão ao lado de Impressora para listar as do Windows.')
                 ->warning()
                 ->send();
 
             return;
         }
 
-        $productIds = collect($this->itensImpressao)
-            ->map(fn (array $item): int => (int) ($item['product_id'] ?? 0))
-            ->filter(fn (int $id): bool => $id > 0)
-            ->unique()
-            ->values()
-            ->all();
+        $itens = $this->itensMarcadosParaImpressao();
+        if ($itens === []) {
+            Notification::make()
+                ->title('Nenhum produto marcado para impressão.')
+                ->warning()
+                ->send();
 
-        /** @var \Illuminate\Support\Collection<int, Product> $products */
-        $products = Product::query()
-            ->whereIn('id', $productIds)
-            ->get(['id', 'codigo', 'codigo_barras', 'descricao', 'preco_venda'])
-            ->keyBy('id');
-
-        $itens = [];
-
-        foreach ($this->itensImpressao as $row) {
-            $productId = (int) ($row['product_id'] ?? 0);
-            $product = $products->get($productId);
-
-            if ($product === null) {
-                continue;
-            }
-
-            $itens[] = [
-                'codigo' => (string) ($product->codigo ?? $row['codigo'] ?? ''),
-                'codigo_barras' => (string) ($product->codigo_barras ?: ($row['codigo_barras'] ?? '')),
-                'descricao' => (string) ($product->descricao ?: ($row['descricao'] ?? '')),
-                'preco' => (float) ($product->preco_venda ?? 0),
-                'quantidade' => max(1, (int) ($row['quantidade'] ?? 1)),
-            ];
+            return;
         }
 
-        if ($itens === []) {
+        try {
+            $previa = app(EtiquetaImpressaoService::class)->preparar($itens, $this->modeloEtiqueta, $impressora, $layout);
+        } catch (\Throwable $e) {
+            Notification::make()
+                ->title('Pré-visualização')
+                ->body($e->getMessage())
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        if ($previa['etiquetas'] === []) {
             Notification::make()
                 ->title('Nenhum produto válido para imprimir.')
                 ->warning()
@@ -460,40 +503,125 @@ class ImpressaoEtiquetasNovoPage extends Page
             return;
         }
 
-        $document = new GondolaEtiquetaPrintDocument($itens);
-        $payload = $document->buildEscPosPayload($target);
-        $printer = $payload['printer'] ?? null;
-        $raw = $payload['raw_base64'] ?? '';
+        $this->previaAberta = true;
+        $this->previaConfirmando = false;
+        $this->previaEtiquetas = $previa['etiquetas'];
+        $this->previaTotal = $previa['total'];
+        $this->previaModeloRotulo = $previa['modelo'];
+        $this->previaImpressora = $impressora;
+        $this->previaLarguraMm = $previa['largura_mm'];
+        $this->previaAlturaMm = $previa['altura_mm'];
+        $this->previaProtocolo = $previa['protocolo'];
+        $this->previaProtocoloRotulo = $previa['protocolo_rotulo'];
+    }
 
-        if (! filled($printer) || $raw === '') {
+    public function fecharPrevia(): void
+    {
+        $this->previaAberta = false;
+        $this->previaConfirmando = false;
+        $this->previaEtiquetas = [];
+        $this->previaTotal = 0;
+        $this->previaProtocoloRotulo = '';
+    }
+
+    public function confirmarImpressao(): void
+    {
+        if (! $this->previaAberta || $this->previaEtiquetas === [] || $this->previaConfirmando) {
+            return;
+        }
+
+        $impressora = $this->previaImpressora;
+        if ($impressora === '') {
             Notification::make()
-                ->title('Falha ao montar ESC/POS da etiqueta.')
+                ->title('Selecione uma impressora.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        try {
+            $raw = app(EtiquetaImpressaoService::class)->comandoDasEtiquetas(
+                $this->previaEtiquetas,
+                $this->previaProtocolo,
+                $this->previaLarguraMm,
+                $this->previaAlturaMm,
+            );
+        } catch (\Throwable $e) {
+            Notification::make()
+                ->title('Impressão')
+                ->body($e->getMessage())
                 ->danger()
                 ->send();
 
             return;
         }
 
-        $this->js(
-            '(async function () {'
-            .'  const printer = '.json_encode($printer).';'
-            .'  const data = '.json_encode($raw).';'
-            .'  try {'
-            .'    if (!window.ErpDeviceService) throw new Error("Device Service indisponível.");'
-            .'    const online = await window.ErpDeviceService.status();'
-            .'    if (!online) throw new Error("Device Service offline.");'
-            .'    await window.ErpDeviceService.printRaw(printer, data, 1);'
-            .'    if (window.FilamentNotification) {'
-            .'      new FilamentNotification().title("Impressão").body("Etiquetas enviadas à impressora.").success().send();'
-            .'    }'
-            .'  } catch (e) {'
-            .'    const msg = (e && e.message) ? e.message : String(e);'
-            .'    if (window.FilamentNotification) {'
-            .'      new FilamentNotification().title("Impressão").body(msg).danger().send();'
-            .'    }'
-            .'  }'
-            .'})();'
-        );
+        if ($this->previaProtocolo !== EtiquetaProtocolo::GDI && ($raw === null || $raw === '')) {
+            Notification::make()
+                ->title('Impressão')
+                ->body('Falha ao montar o comando da etiqueta.')
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        $this->previaConfirmando = true;
+
+        $job = json_encode([
+            'protocolo' => $this->previaProtocolo,
+            'impressora' => $impressora,
+            'largura_mm' => $this->previaLarguraMm,
+            'altura_mm' => $this->previaAlturaMm,
+            'imagens' => $this->previaProtocolo === EtiquetaProtocolo::GDI ? $this->previaEtiquetas : [],
+            'raw_base64' => $raw !== null ? base64_encode($raw) : '',
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+
+        $this->js(<<<JS
+            (async function () {
+                const job = {$job};
+                try {
+                    if (!window.ErpDeviceService) {
+                        throw new Error('Device Service indisponível.');
+                    }
+                    if (typeof window.ErpDeviceService.ensureLocal === 'function') {
+                        await window.ErpDeviceService.ensureLocal();
+                    }
+                    const online = await window.ErpDeviceService.status();
+                    if (!online) {
+                        throw new Error('Device Service offline.');
+                    }
+                    if (job.protocolo === 'gdi') {
+                        if (typeof window.ErpDeviceService.printImage !== 'function') {
+                            throw new Error('Device Service sem impressão gráfica. Atualize o serviço local.');
+                        }
+                        await window.ErpDeviceService.printImage(job.impressora, job.imagens, job.largura_mm, job.altura_mm);
+                    } else {
+                        await window.ErpDeviceService.printRaw(job.impressora, job.raw_base64, 1);
+                    }
+                    if (window.FilamentNotification) {
+                        new FilamentNotification().title('Impressão').body('Etiquetas enviadas à impressora.').success().send();
+                    }
+                    \$wire.finalizarEnvioImpressao(true);
+                } catch (e) {
+                    const msg = (e && e.message) ? e.message : String(e);
+                    if (window.FilamentNotification) {
+                        new FilamentNotification().title('Impressão').body(msg).danger().send();
+                    }
+                    \$wire.finalizarEnvioImpressao(false);
+                }
+            })();
+        JS);
+    }
+
+    public function finalizarEnvioImpressao(bool $ok): void
+    {
+        $this->previaConfirmando = false;
+
+        if ($ok) {
+            $this->fecharPrevia();
+        }
     }
 
     public function listarImpressorasRaw(): void
@@ -568,19 +696,18 @@ class ImpressaoEtiquetasNovoPage extends Page
         }
 
         Notification::make()
-            ->title('Impressoras RAW')
+            ->title('Impressoras')
             ->body(count($this->impressorasRaw).' impressora(s) listada(s). Selecione e imprima.')
             ->success()
             ->send();
     }
 
-    protected function resolverTargetImpressao(): PrintTarget
+    protected function nomeImpressoraSelecionada(): string
     {
-        $base = PrintFacade::targetFromTerminal(1);
         $nome = trim($this->impressoraSelecionada);
 
         if ($nome === '') {
-            $nome = (string) ($base->printerName ?? '');
+            $nome = trim((string) (PrintFacade::targetFromTerminal()->printerName ?? ''));
         }
 
         $fromRaw = TerminalFormOptions::windowsPrinterFromPorta($nome);
@@ -588,12 +715,43 @@ class ImpressaoEtiquetasNovoPage extends Page
             $nome = $fromRaw;
         }
 
-        return new PrintTarget(
-            printerName: $nome !== '' ? $nome : null,
-            copies: 1,
-            tipoImpressora: $base->tipoImpressora,
-            useDeviceService: true,
-        );
+        if (preg_match('/^RAW:(.+)$/iu', $nome, $m) === 1) {
+            $nome = trim($m[1]);
+        }
+
+        return $nome;
+    }
+
+    /**
+     * Usa os dados da grade (preço, unidade, validade e quantidade) só das linhas marcadas.
+     *
+     * @return list<array{
+     *     codigo: string,
+     *     codigo_barras: string,
+     *     descricao: string,
+     *     preco: string,
+     *     unidade: string,
+     *     validade: string,
+     *     quantidade: int
+     * }>
+     */
+    protected function itensMarcadosParaImpressao(): array
+    {
+        $itens = [];
+
+        foreach (EtiquetaSelecao::filtrar($this->itensImpressao) as $row) {
+            $itens[] = [
+                'codigo' => (string) ($row['codigo'] ?? ''),
+                'codigo_barras' => (string) ($row['codigo_barras'] ?? ''),
+                'descricao' => (string) ($row['descricao'] ?? ''),
+                'preco' => (string) ($row['preco'] ?? '0,00'),
+                'unidade' => (string) ($row['unidade'] ?? 'UN'),
+                'validade' => (string) ($row['validade'] ?? ''),
+                'quantidade' => max(1, (int) ($row['quantidade'] ?? 1)),
+            ];
+        }
+
+        return $itens;
     }
 
     public function modulePending(string $module): void
@@ -603,6 +761,18 @@ class ImpressaoEtiquetasNovoPage extends Page
 
     public function handleEscape(): void
     {
+        if ($this->editorAberto) {
+            $this->fecharEditor();
+
+            return;
+        }
+
+        if ($this->previaAberta) {
+            $this->fecharPrevia();
+
+            return;
+        }
+
         if ($this->docLookupTipo !== '') {
             $this->fecharDocLookup();
 
@@ -852,6 +1022,7 @@ class ImpressaoEtiquetasNovoPage extends Page
                 'unidade' => (string) ($product->unidade ?? ''),
                 'validade' => $product->validade ? $product->validade->format('d/m/Y') : '',
                 'quantidade' => 1,
+                'marcado' => true,
             ];
             $existentes[$productId] = true;
             $novos++;
@@ -1059,6 +1230,7 @@ class ImpressaoEtiquetasNovoPage extends Page
                 'unidade' => (string) ($product->unidade ?? ''),
                 'validade' => $product->validade ? $product->validade->format('d/m/Y') : '',
                 'quantidade' => $qtdPadrao,
+                'marcado' => true,
             ];
 
             $existentes[$productId] = true;

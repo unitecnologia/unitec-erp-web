@@ -860,6 +860,61 @@
         };
 
         /**
+         * Após repasse no canhoto (skipRender): aplica acréscimo/total/cartão/restante no DOM
+         * (campos wire:ignore + inputs de pagamento) sem remorph da TV.
+         */
+        window.erpFvSyncFinAposRepasseCartao = function (detail) {
+            const root = document.querySelector('.erp-fv-fin');
+            if (! root || ! detail) return;
+
+            const pctEl = window.erpFvAjusteEl(root, 'acrescimo-pct');
+            const valEl = window.erpFvAjusteEl(root, 'acrescimo-valor');
+            if (pctEl && detail.acrescimoPct != null) {
+                pctEl.value = String(detail.acrescimoPct);
+            }
+            if (valEl && detail.acrescimoValor != null) {
+                valEl.value = String(detail.acrescimoValor);
+            }
+
+            if (detail.cartaoIndex != null && detail.cartaoValor != null) {
+                const i = Number(detail.cartaoIndex);
+                const input = document.getElementById('erp-fv-finalizar-valor-' + i);
+                if (input) {
+                    input.value = String(detail.cartaoValor);
+                    delete input.dataset.erpMaskSynced;
+                }
+                const row = root.querySelector('[data-erp-fv-pay-index="' + i + '"]');
+                const filled = window.erpFvParseMoneyBr(detail.cartaoValor) > 0.009;
+                row?.classList.toggle('erp-pdv-finalizar__pay-row--filled', filled);
+            }
+
+            if (detail.totalPagar != null) {
+                root.querySelectorAll('[data-erp-fv-total-pagar]').forEach((el) => {
+                    el.textContent = String(detail.totalPagar);
+                });
+            }
+            if (detail.totalPagarRaw != null) {
+                const split = root.querySelector('[data-erp-dividir-conta]');
+                if (split) {
+                    split.setAttribute('data-erp-dividir-total', String(detail.totalPagarRaw));
+                }
+            }
+            const restEl = root.querySelector('[data-erp-fv-restante]');
+            if (restEl && detail.restante != null) {
+                restEl.textContent = String(detail.restante);
+            }
+            const trocoEl = root.querySelector('[data-erp-fv-troco]');
+            if (trocoEl && detail.troco != null) {
+                trocoEl.textContent = String(detail.troco);
+            }
+
+            const canhotoTotal = document.getElementById('erp-fv-canhoto-total');
+            if (canhotoTotal && detail.canhotoTotal != null) {
+                canhotoTotal.value = String(detail.canhotoTotal);
+            }
+        };
+
+        /**
          * Desconto/acréscimo do F4: % ↔ R$, total, restante e troco no DOM.
          * Sem Livewire por tecla. O par e o total só vão ao servidor no flush (F10 / Esc / carnê).
          */
@@ -1758,7 +1813,7 @@
         };
 
         /**
-         * Abre o comprovante no mesmo gesto do clique (antes de qualquer round-trip Livewire).
+         * Impressão nativa no mesmo gesto do clique (ErpPrintFila / iframe — sem nova aba).
          * URL já está em $wire.fvImprimirPosVendaUrl desde o pós-F10.
          * Não abortar por __erpFvImprimirPosVendaBusy: o Enter seta busy e depois dispara click.
          */
@@ -1772,32 +1827,73 @@
             window.__erpFvImprimirPosVendaOpening = true;
             window.__erpFvImprimirPosVendaBusy = true;
 
-            const url = String($wire.fvImprimirPosVendaUrl || '').trim();
-            if (! url) {
+            const urlRaw = String($wire.fvImprimirPosVendaUrl || '').trim();
+            if (! urlRaw) {
                 window.__erpFvImprimirPosVendaOpening = false;
                 $wire.dispensarImprimirPosVenda();
                 return;
             }
 
-            let win = null;
-            try {
-                win = window.open(url, '_blank');
-            } catch (e) {
-                win = null;
-            }
+            // ErpPrintFila chama print() no iframe: remove auto=1 para não abrir o diálogo 2x.
+            const urlSemAuto = (() => {
+                try {
+                    const u = new URL(urlRaw, window.location.origin);
+                    u.searchParams.delete('auto');
+                    return u.toString();
+                } catch (_) {
+                    return urlRaw
+                        .replace(/([?&])auto=\d+/g, '$1')
+                        .replace(/[?&]$/, '')
+                        .replace(/\?&/, '?')
+                        .replace(/&&+/g, '&');
+                }
+            })();
 
-            if (! win || win.closed) {
+            const concluirOk = () => {
+                window.__erpFvImprimirPosVendaOpened = true;
+                window.__erpFvImprimirPosVendaOpening = false;
+                $wire.finalizarAposPerguntaImprimir();
+            };
+
+            const falhouAbrir = () => {
                 window.__erpFvImprimirPosVendaOpening = false;
                 if (modo === 'manual' && ! $wire.fvAposConcluirPermanecer) {
-                    window.location.assign(url);
+                    window.location.assign(urlRaw);
                     return;
                 }
                 $wire.marcarPopupImpressaoBloqueado();
-                return;
+            };
+
+            if (window.ErpPrintFila && typeof window.ErpPrintFila.imprimir === 'function') {
+                try {
+                    window.ErpPrintFila.imprimir(urlSemAuto);
+                    concluirOk();
+                    return;
+                } catch (e) {
+                    falhouAbrir();
+                    return;
+                }
             }
 
-            window.__erpFvImprimirPosVendaOpened = true;
-            $wire.finalizarAposPerguntaImprimir();
+            // Fallback (mesmo padrão do PDV): iframe oculto + ?auto=1 dispara print no relatório.
+            try {
+                document.getElementById('erp-fv-print-frame')?.remove();
+                const iframe = document.createElement('iframe');
+                iframe.id = 'erp-fv-print-frame';
+                iframe.src = urlRaw.includes('auto=')
+                    ? urlRaw.replace(/([?&])auto=\d/, '$1auto=1')
+                    : `${urlRaw}${urlRaw.includes('?') ? '&' : '?'}auto=1`;
+                iframe.title = 'Impressão TV';
+                iframe.setAttribute('aria-hidden', 'true');
+                iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;left:-9999px;top:-9999px;';
+                iframe.addEventListener('load', () => {
+                    window.setTimeout(() => iframe.remove(), 120000);
+                }, { once: true });
+                document.body.appendChild(iframe);
+                concluirOk();
+            } catch (e) {
+                falhouAbrir();
+            }
         };
     })();
 </script>

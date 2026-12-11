@@ -76,6 +76,12 @@ final class ItemImpostoDto
         public readonly float $vFcpUfDest = 0.0,
         public readonly float $vIcmsUfDest = 0.0,
         public readonly float $vIcmsUfRemet = 0.0,
+        /** Código de enquadramento legal do IPI (cEnq, 3 dígitos). Null = não informado no produto. */
+        public readonly ?string $cEnqIpi = null,
+        /** IPI devolvido (impostoDevol/vIPIDevol). Não soma em vIPI. */
+        public readonly float $vIpiDevol = 0.0,
+        /** Percentual da mercadoria devolvida (pDevol, 0 a 100). */
+        public readonly ?float $pDevol = null,
     ) {}
 
     public function hasStCobrada(): bool

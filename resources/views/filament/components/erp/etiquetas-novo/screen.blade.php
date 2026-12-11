@@ -24,9 +24,14 @@
         <div class="erp-etiquetas-novo__params">
             <label class="erp-etiquetas-novo__field">
                 <span>Modelo de Etiquetas</span>
-                <select class="erp-etiquetas-novo__select" wire:model="modeloEtiqueta">
-                    <option value="gondola">Etiqueta de Gôndola</option>
-                </select>
+                <div class="erp-etiquetas-novo__modelo-wrap">
+                    <select class="erp-etiquetas-novo__select" wire:model="modeloEtiqueta">
+                        @foreach ($this->modelosEtiqueta as $modelo)
+                            <option value="{{ $modelo['codigo'] }}">{{ $modelo['nome'] }}</option>
+                        @endforeach
+                    </select>
+                    <button type="button" class="erp-etiquetas-novo__btn erp-etiquetas-novo__btn--small" wire:click="abrirEditor">Editar modelo</button>
+                </div>
             </label>
 
             <label class="erp-etiquetas-novo__field erp-etiquetas-novo__field--printer">
@@ -47,8 +52,8 @@
                         type="button"
                         class="erp-etiquetas-novo__lupa"
                         wire:click="listarImpressorasRaw"
-                        title="Listar impressoras RAW (Device Service)"
-                        aria-label="Listar impressoras RAW"
+                        title="Listar impressoras do Windows"
+                        aria-label="Listar impressoras do Windows"
                     >🖨</button>
                 </div>
             </label>
@@ -306,9 +311,9 @@
                                         <input
                                             type="checkbox"
                                             class="erp-etiquetas-novo__sel"
-                                            @checked($this->linhaSelecionada === $index)
-                                            wire:click="selecionarLinha({{ $index }})"
-                                            aria-label="Selecionar linha"
+                                            @checked($this->produtoMarcado($index))
+                                            @change="$wire.definirMarcacao({{ $index }}, $event.target.checked)"
+                                            aria-label="Marcar produto para impressão"
                                         >
                                     </td>
                                     <td class="is-qty" wire:click.stop>
@@ -356,4 +361,60 @@
             </div>
         </div>
     </div>
+
+    @if ($this->previaAberta)
+        <div class="erp-etiquetas-novo__preview-backdrop" wire:click.self="fecharPrevia">
+            <div
+                class="erp-etiquetas-novo__preview"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="etiq-previa-titulo"
+                wire:click.stop
+            >
+                <header class="erp-etiquetas-novo-window__titlebar">
+                    <span class="erp-etiquetas-novo-window__title" id="etiq-previa-titulo">Pré-visualização das etiquetas</span>
+                    <button
+                        type="button"
+                        class="erp-etiquetas-novo-window__close"
+                        wire:click="fecharPrevia"
+                        aria-label="Cancelar"
+                    >&times;</button>
+                </header>
+
+                <div class="erp-etiquetas-novo__preview-meta">
+                    <span>Modelo: <strong>{{ $this->previaModeloRotulo }}</strong></span>
+                    <span>Impressora: <strong>{{ $this->previaImpressora }}</strong></span>
+                    <span>Total de etiquetas: <strong>{{ $this->previaTotal }}</strong></span>
+                    <span>Envio: <strong>{{ $this->previaProtocoloRotulo }}</strong></span>
+                </div>
+
+                <div class="erp-etiquetas-novo__preview-sheet">
+                    @foreach ($this->previaEtiquetas as $imagem)
+                        <div
+                            class="erp-etiquetas-novo__preview-label"
+                            style="width: {{ $this->previaLarguraMm }}mm; height: {{ $this->previaAlturaMm }}mm;"
+                        >
+                            <img src="data:image/png;base64,{{ $imagem }}" alt="Etiqueta {{ $loop->iteration }}">
+                        </div>
+                    @endforeach
+                </div>
+
+                <footer class="erp-etiquetas-novo__preview-actions">
+                    <button type="button" class="erp-etiquetas-novo__btn" wire:click="fecharPrevia" @disabled($this->previaConfirmando)>Cancelar</button>
+                    <button
+                        type="button"
+                        class="erp-etiquetas-novo__btn erp-etiquetas-novo__btn--primary"
+                        wire:click="confirmarImpressao"
+                        wire:loading.attr="disabled"
+                        wire:target="confirmarImpressao"
+                        @disabled($this->previaConfirmando)
+                    >Confirmar impressão</button>
+                </footer>
+            </div>
+        </div>
+    @endif
+
+    @if ($this->editorAberto)
+        @include('filament.components.erp.etiquetas-novo.editor')
+    @endif
 </div>

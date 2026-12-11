@@ -25,7 +25,6 @@ use App\Support\Erp\Financeiro\CaixaTransferencia;
 use App\Support\Erp\Pdv\PdvCaixaFechamentoService;
 use App\Support\Erp\Queries\CaixaLancamentoMeiosResumo;
 use App\Support\Erp\Queries\CaixaListQueryBuilder;
-use App\Support\Erp\Queries\CaixaPdvMovimentacaoQuery;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\View;
@@ -215,10 +214,6 @@ class ListCaixa extends ListRecords
         foreach ($this->caixaContasCatalogo() as $id => $row) {
             $options[$id] = $row['nome'];
         }
-
-        // Sessões antigas sem caixa_conta_id: visão separada, fora das contas PDV.
-        $options[CaixaPdvMovimentacaoQuery::FILTRO_SESSOES_SEM_CONTA]
-            = CaixaPdvMovimentacaoQuery::LABEL_SESSOES_SEM_CONTA;
 
         return $options;
     }

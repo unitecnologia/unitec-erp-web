@@ -61,6 +61,28 @@
                 <label class="erp-pcad-form__label" for="term-nvias">Nº Vias</label>
                 <input id="term-nvias" type="text" wire:model="data.nvias" data-mask="integer" class="erp-pcad-form__input" @disabled($printerReadonly)>
             </div>
+            <div class="erp-terminais-form__field erp-terminais-form__field--bobina">
+                <label class="erp-pcad-form__label">Bobina</label>
+                <div class="erp-terminais-form__radios erp-terminais-form__radios--2x2">
+                    <label class="erp-pcad__check"><input type="radio" wire:model.live="data.largura_bobina" value="80" @disabled($printerReadonly)> 80 mm</label>
+                    <label class="erp-pcad__check"><input type="radio" wire:model.live="data.largura_bobina" value="58" @disabled($printerReadonly)> 58 mm</label>
+                </div>
+            </div>
+            <div class="erp-terminais-form__field erp-terminais-form__field--cols">
+                <label class="erp-pcad-form__label" for="term-bobina-cols" title="Opcional. Padrão: 48 (80 mm) ou 32 (58 mm). Use 42 se a térmica 80 mm for Font A estreita.">Colunas</label>
+                <input
+                    id="term-bobina-cols"
+                    type="text"
+                    inputmode="numeric"
+                    data-mask="integer"
+                    wire:model.blur="data.tamanho_fonte"
+                    class="erp-pcad-form__input"
+                    placeholder="auto"
+                    autocomplete="off"
+                    title="Vazio = automático (32/48). Exemplos: 42 em algumas 80 mm."
+                    @disabled($printerReadonly)
+                >
+            </div>
             <div class="erp-terminais-form__field erp-terminais-form__field--caminho">
                 <label class="erp-pcad-form__label" for="term-porta">Caminho</label>
                 <div class="erp-terminais-form__porta-wrap">
@@ -85,7 +107,7 @@
             </p>
         @else
             <p class="erp-terminais-form__hint">
-                🖨 lista as impressoras deste Windows como <strong>RAW:Nome</strong> (ex.: RAW:POS-80C). A impressão silenciosa usa o Device Service do PC.
+                🖨 lista todas as impressoras deste Windows via Device Service como <strong>RAW:Nome</strong> (ex.: RAW:CAIXA1). A impressão silenciosa também usa o Device Service.
             </p>
         @endif
     </fieldset>

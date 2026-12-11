@@ -5,6 +5,7 @@ namespace App\Support\Erp\Pdv;
 use App\Models\Empresa;
 use App\Models\PdvVenda;
 use App\Support\Erp\Fiscal\IbptLookupService;
+use App\Support\Erp\Printing\EscPos\EscPosBobinaLargura;
 use Carbon\CarbonInterface;
 
 /**
@@ -12,25 +13,39 @@ use Carbon\CarbonInterface;
  */
 final class PdvDavCupomLayout
 {
-    /** Largura bobina 80mm (fonte A) — cabeçalho, totais e rodapé. */
-    public const WIDTH = 48;
+    /** Largura padrão bobina 80mm (fonte A). Preferir {@see width()} com o terminal. */
+    public const WIDTH = EscPosBobinaLargura::CHARS_80;
 
-    /** Largura condensada (fonte B) — área de itens. */
-    public const WIDTH_ITEMS = 64;
+    /**
+     * @deprecated Use width()/WIDTH. Itens usam a mesma largura (Font A).
+     */
+    public const WIDTH_ITEMS = EscPosBobinaLargura::CHARS_80;
+
+    public static function width(?int $chars = null): int
+    {
+        $w = $chars ?? self::WIDTH;
+
+        return max(EscPosBobinaLargura::CHARS_58, min(64, $w));
+    }
 
     /**
      * @return array{
      *     davNumero: string,
      *     lines: list<array{text: string, bold?: bool, center?: bool, font?: string}>,
-     *     plain: list<string>
+     *     plain: list<string>,
+     *     width: int
      * }
      */
-    public static function build(PdvVenda $venda, ?Empresa $empresa, ?CarbonInterface $printedAt = null): array
-    {
+    public static function build(
+        PdvVenda $venda,
+        ?Empresa $empresa,
+        ?CarbonInterface $printedAt = null,
+        ?int $charsPerLine = null,
+    ): array {
         $venda->loadMissing(['itens.product', 'pagamentos', 'person', 'vendedor']);
         $at = $printedAt ?? ($venda->fechado_em ?? $venda->created_at ?? now());
-        $w = self::WIDTH;
-        $wItems = self::WIDTH_ITEMS;
+        $w = self::width($charsPerLine);
+        $wItems = $w;
 
         $empresaNome = self::up($empresa?->fantasia ?: $empresa?->nome ?: 'UNITEC');
         $endereco = self::formatEndereco($empresa);
@@ -93,20 +108,23 @@ final class PdvDavCupomLayout
         $lines[] = self::line(self::labelDots('Hora', $at->format('H:i:s'), $w));
         $lines[] = self::line(self::labelDots('Vendedor', $vendedor, $w));
 
-        $lines[] = self::line(self::dash($wItems), font: 'B');
-        $lines[] = self::line(self::itemHeaderLine($wItems), bold: true, font: 'B');
-        $lines[] = self::line(self::dash($wItems), font: 'B');
+        // Itens em Font A na largura da bobina (58mm/80mm). Sem Font B.
+        $lines[] = self::line(self::dash($wItems));
+        foreach (self::itemHeaderLines($wItems) as $hdr) {
+            $lines[] = self::line($hdr, bold: true);
+        }
+        $lines[] = self::line(self::dash($wItems));
 
         $itens = $venda->itens->values();
         $ultimo = $itens->count() - 1;
         foreach ($itens as $index => $item) {
-            foreach (self::formatItemLines($item, $wItems) as $linhaProduto) {
-                $lines[] = self::line($linhaProduto, font: 'B');
+            foreach (self::formatItemLines($item, $wItems, descricaoCompleta: true) as $linhaProduto) {
+                $lines[] = self::line($linhaProduto);
             }
 
             // Espaço leve entre itens (sem grudar).
             if ($index < $ultimo) {
-                $lines[] = self::line('', font: 'B');
+                $lines[] = self::line('');
             }
         }
 
@@ -174,6 +192,7 @@ final class PdvDavCupomLayout
             'davNumero' => $davNumero,
             'lines' => $lines,
             'plain' => array_map(static fn (array $row): string => $row['text'], $lines),
+            'width' => $w,
         ];
     }
 
@@ -346,12 +365,12 @@ final class PdvDavCupomLayout
         while ($resto !== '') {
             $pedaco = mb_substr($resto, 0, $largura);
             $resto = mb_substr($resto, mb_strlen($pedaco));
-            $lines[] = self::line(str_repeat(' ', 5).$pedaco, bold: $bold, font: 'B');
+            $lines[] = self::line(str_repeat(' ', 5).$pedaco, bold: $bold);
         }
     }
 
     /**
-     * SEM / ADICIONAL na bobina da mesa: fonte A + negrito (maior que condensada, sem dobrar).
+     * SEM / ADICIONAL na bobina da mesa: fonte A + negrito.
      *
      * @param  list<array{text: string, bold?: bool, center?: bool, font?: string, size?: int}>  $lines
      */
@@ -363,7 +382,7 @@ final class PdvDavCupomLayout
         }
 
         foreach (self::wrapText($texto, $w) as $pedaco) {
-            $lines[] = self::line($pedaco, bold: true, font: 'A');
+            $lines[] = self::line($pedaco, bold: true);
         }
     }
 
@@ -395,13 +414,15 @@ final class PdvDavCupomLayout
     }
 
     /**
-     * Linhas do item (fonte condensada).
-     * Com $descricaoCompleta=true, a descrição continua em linhas seguintes (sem abreviar com ".").
+     * Linhas do item (Font A).
+     * 80mm: COD+DESC e valores na mesma linha (com quebra da descrição).
+     * 58mm: descrição em linhas próprias + valores alinhados à direita (sem sobrepor).
      *
      * @return list<string>
      */
     public static function formatItemLines(object $item, int $w, bool $descricaoCompleta = false): array
     {
+        $w = self::width($w);
         $codigo = trim((string) $item->codigo);
         $codigoShow = mb_substr($codigo === '' ? '-' : $codigo, 0, 4);
         $codigoCol = str_pad($codigoShow, 4, ' ', STR_PAD_RIGHT);
@@ -414,10 +435,25 @@ final class PdvDavCupomLayout
         $vlUni = number_format((float) $item->preco_unitario, 2, ',', '');
         $ajuste = self::formatItemDescAcre($item);
         $total = number_format((float) $item->total, 2, ',', '');
-
-        $bloco = self::itemValuesBlock($qtdLabel, $und, $vlUni, $ajuste, $total);
-        $descMax = max(8, $w - mb_strlen($bloco) - 5);
         $desc = self::up((string) $item->descricao);
+
+        if (EscPosBobinaLargura::isNarrow($w)) {
+            return self::formatItemLinesNarrow(
+                $w,
+                $codigoCol,
+                $desc,
+                $qtdLabel,
+                $und,
+                $vlUni,
+                $ajuste,
+                $total,
+            );
+        }
+
+        $bloco = self::itemValuesBlock($qtdLabel, $und, $vlUni, $ajuste, $total, wide: true);
+        // Reserva 1 coluna de folga entre descrição e o bloco numérico (evita "ESPE1,50").
+        $descMax = max(8, $w - mb_strlen($bloco) - 6);
+        $leftMax = max(0, $w - mb_strlen($bloco) - 1);
 
         if (! $descricaoCompleta) {
             if (mb_strlen($desc) > $descMax) {
@@ -425,8 +461,8 @@ final class PdvDavCupomLayout
             }
 
             $left = rtrim($codigoCol.' '.$desc);
-            $left = mb_substr($left, 0, $w - mb_strlen($bloco));
-            $pad = max(0, $w - mb_strlen($left) - mb_strlen($bloco));
+            $left = mb_substr($left, 0, $leftMax);
+            $pad = max(1, $w - mb_strlen($left) - mb_strlen($bloco));
 
             return [$left.str_repeat(' ', $pad).$bloco];
         }
@@ -434,8 +470,8 @@ final class PdvDavCupomLayout
         $firstDesc = mb_substr($desc, 0, $descMax);
         $rest = mb_substr($desc, mb_strlen($firstDesc));
         $left = rtrim($codigoCol.' '.$firstDesc);
-        $left = mb_substr($left, 0, $w - mb_strlen($bloco));
-        $pad = max(0, $w - mb_strlen($left) - mb_strlen($bloco));
+        $left = mb_substr($left, 0, $leftMax);
+        $pad = max(1, $w - mb_strlen($left) - mb_strlen($bloco));
 
         $lines = [$left.str_repeat(' ', $pad).$bloco];
 
@@ -446,6 +482,33 @@ final class PdvDavCupomLayout
             $rest = mb_substr($rest, mb_strlen($chunk));
             $lines[] = str_repeat(' ', $indent).$chunk;
         }
+
+        return $lines;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function formatItemLinesNarrow(
+        int $w,
+        string $codigoCol,
+        string $desc,
+        string $qtdLabel,
+        string $und,
+        string $vlUni,
+        string $ajuste,
+        string $total,
+    ): array {
+        $titulo = rtrim($codigoCol.' '.$desc);
+        $lines = [];
+        foreach (self::wrapText($titulo, $w) as $pedaco) {
+            $lines[] = $pedaco;
+        }
+
+        $bloco = self::itemValuesBlock($qtdLabel, $und, $vlUni, $ajuste, $total, wide: false);
+        $bloco = mb_substr($bloco, 0, $w);
+        $pad = max(0, $w - mb_strlen($bloco));
+        $lines[] = str_repeat(' ', $pad).$bloco;
 
         return $lines;
     }
@@ -483,11 +546,34 @@ final class PdvDavCupomLayout
 
     public static function itemHeaderLine(int $w): string
     {
-        $right = self::itemValuesBlock('QTD', 'UN', 'VL.UNI', 'DESC/ACRE', 'TOTAL');
+        $lines = self::itemHeaderLines($w);
+
+        return $lines[0] ?? '';
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function itemHeaderLines(int $w): array
+    {
+        $w = self::width($w);
+
+        if (EscPosBobinaLargura::isNarrow($w)) {
+            $right = self::itemValuesBlock('QTD', 'UN', 'VL.UNI', 'DS/AC', 'TOTAL', wide: false);
+            $right = mb_substr($right, 0, $w);
+            $pad = max(0, $w - mb_strlen($right));
+
+            return [
+                mb_substr('COD DESCRICAO', 0, $w),
+                str_repeat(' ', $pad).$right,
+            ];
+        }
+
+        $right = self::itemValuesBlock('QTD', 'UN', 'VL.UNI', 'DESC/ACRE', 'TOTAL', wide: true);
         $left = 'COD DESCRICAO';
         $gap = max(1, $w - mb_strlen($left) - mb_strlen($right));
 
-        return $left.str_repeat(' ', $gap).$right;
+        return [$left.str_repeat(' ', $gap).$right];
     }
 
     private static function itemValuesBlock(
@@ -496,7 +582,20 @@ final class PdvDavCupomLayout
         string $vlUni,
         string $descAcre,
         string $total,
+        bool $wide = true,
     ): string {
+        if (! $wide) {
+            // 28 cols — cabe em bobina 58mm (32) com folga à esquerda.
+            return sprintf(
+                '%4s %2s %6s %6s %6s',
+                mb_substr($qtd, 0, 4),
+                mb_substr($und, 0, 2),
+                mb_substr($vlUni, 0, 6),
+                mb_substr($descAcre, 0, 6),
+                mb_substr($total, 0, 6),
+            );
+        }
+
         return sprintf(
             '%4s %3s %7s %9s %7s',
             mb_substr($qtd, 0, 4),

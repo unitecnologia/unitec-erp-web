@@ -55,14 +55,6 @@ trait ManagesPdvVendaEspera
         $this->dispatch('erp-pdv-focus-suspender-venda');
     }
 
-    public function updatedVendaEsperaIdentificador(string $value): void
-    {
-        $upper = mb_strtoupper(trim($value), 'UTF-8');
-        if ($this->vendaEsperaIdentificador !== $upper) {
-            $this->vendaEsperaIdentificador = $upper;
-        }
-    }
-
     public function cancelSuspenderVenda(): void
     {
         $this->vendaEsperaIdentificador = '';
@@ -70,7 +62,7 @@ trait ManagesPdvVendaEspera
         $this->dispatch('erp-pdv-focus-search');
     }
 
-    public function confirmarSuspenderVenda(): void
+    public function confirmarSuspenderVenda(?string $identificadorInformado = null): void
     {
         if (! $this->caixaAberto || ! $this->caixaSessaoId) {
             $this->notifyPdvError('Caixa fechado.');
@@ -94,6 +86,11 @@ trait ManagesPdvVendaEspera
             return;
         }
 
+        // Valor completo vem do input local só na confirmação (sem sync a cada tecla).
+        if (is_string($identificadorInformado)) {
+            $this->vendaEsperaIdentificador = $identificadorInformado;
+        }
+
         // Identificador opcional: vazio → lista mostra "SEM NOME"; ID/sequência identificam a espera.
         $identificador = mb_strtoupper(trim($this->vendaEsperaIdentificador), 'UTF-8');
         $identificadorSalvo = $identificador !== '' ? $identificador : null;
@@ -115,11 +112,14 @@ trait ManagesPdvVendaEspera
                 'desconto_venda' => session('erp.pdv.import_desconto_venda'),
                 'acrescimo_venda' => session('erp.pdv.import_acrescimo_venda'),
             ],
+            // Operador de caixa (sessão) — independente do vendedor da venda.
             'vendedor' => [
                 'id' => $this->vendedorId,
                 'nome' => $this->vendedor,
             ],
-            'price_table_id' => session('erp.pdv.price_table_id'),
+            'vendedor_venda' => $this->snapshotVendedorDaVendaParaEspera(),
+            'estoque_id' => $this->pdvEstoqueId ? (int) $this->pdvEstoqueId : null,
+            'price_table_id' => $this->pdvPriceTableId ?? session('erp.pdv.price_table_id'),
             'cupom_iniciado_em' => session('erp.pdv.cupom_iniciado_em'),
             'identificador' => $identificadorSalvo,
         ];
@@ -369,6 +369,7 @@ trait ManagesPdvVendaEspera
         $contexto = is_array($snapshot['contexto'] ?? null) ? $snapshot['contexto'] : [];
         $import = is_array($contexto['import'] ?? null) ? $contexto['import'] : [];
         $avisoReserva = $this->renovarReservaImportadaDaEspera($import);
+        $estoqueEsperaId = (int) ($contexto['estoque_id'] ?? 0);
         session([
             'erp.pdv.orcamento_id' => $import['orcamento_id'] ?? null,
             'erp.pdv.venda_id' => $import['venda_id'] ?? null,
@@ -376,18 +377,23 @@ trait ManagesPdvVendaEspera
             'erp.pdv.import_cliente_nome' => $import['cliente_nome'] ?? null,
             'erp.pdv.import_desconto_venda' => $import['desconto_venda'] ?? null,
             'erp.pdv.import_acrescimo_venda' => $import['acrescimo_venda'] ?? null,
-            'erp.pdv.price_table_id' => $contexto['price_table_id'] ?? null,
+            'erp.pdv.estoque_id' => $estoqueEsperaId > 0 ? $estoqueEsperaId : session('erp.pdv.estoque_id'),
             'erp.pdv.cupom_iniciado_em' => $contexto['cupom_iniciado_em']
                 ?? ($espera->created_at?->toIso8601String()),
         ]);
-        $this->loadPdvPriceTableFromSession();
 
-        $vendedor = is_array($contexto['vendedor'] ?? null) ? $contexto['vendedor'] : [];
-        if (isset($vendedor['id']) && (int) $vendedor['id'] > 0) {
-            $this->vendedorId = (int) $vendedor['id'];
-            $this->vendedor = (string) ($vendedor['nome'] ?? $this->vendedor);
-            $this->persistVendedorToSession();
+        $tabelaEsperaId = (int) ($contexto['price_table_id'] ?? 0);
+        if ($tabelaEsperaId > 0) {
+            $this->pdvPriceTableId = $tabelaEsperaId;
+            session(['erp.pdv.price_table_id' => $tabelaEsperaId]);
+        } else {
+            $this->resetPdvPriceTableToVarejo();
         }
+
+        $this->loadPdvEstoqueFromSession();
+
+        // Operador permanece o do usuário logado; não sobrescrever com snapshot antigo.
+        $this->restaurarVendedorDaVendaDaEspera($contexto['vendedor_venda'] ?? null);
 
         if ($this->pdvHotPathEnabled ?? false) {
             $this->dispatch('erp-pdv-hot-reload-cupom')->to(PdvHotPath::class);

@@ -3,6 +3,8 @@
 namespace App\Support\Erp\Pdv;
 
 use App\Models\Product;
+use App\Support\Erp\EstoqueReservaService;
+use App\Support\Erp\ProductEstoqueSaldoService;
 use App\Support\Erp\ProductLoteService;
 
 final class PdvItemValidator
@@ -12,8 +14,12 @@ final class PdvItemValidator
         private readonly PdvProductPriceService $priceService,
     ) {}
 
-    public function validaEstoque(Product $product, float $quantidade, ?int $productGradeId = null): ?string
-    {
+    public function validaEstoque(
+        Product $product,
+        float $quantidade,
+        ?int $productGradeId = null,
+        ?int $estoqueId = null,
+    ): ?string {
         if ($product->is_servico) {
             return null;
         }
@@ -25,7 +31,7 @@ final class PdvItemValidator
         }
 
         if ($product->is_composicao) {
-            return $stockService->validaEstoqueComposicao($product, $quantidade);
+            return $stockService->validaEstoqueComposicao($product, $quantidade, $estoqueId);
         }
 
         $bloquearNegativo = $this->config->bloquearEstoqueNegativo();
@@ -48,14 +54,19 @@ final class PdvItemValidator
             return null;
         }
 
-        $estoque = (float) $product->estoque;
+        // Reusa a regra de disponível da Tela de Vendas (físico − reservas), sem criar reserva no PDV.
+        $disponivel = $estoqueId !== null && $estoqueId > 0
+            ? app(EstoqueReservaService::class)->disponivel($product, null, $estoqueId)
+            : (float) app(ProductEstoqueSaldoService::class)->fisico((int) $product->id, null);
 
-        if ($estoque < 0) {
+        if ($disponivel < 0) {
             return 'Estoque negativo!';
         }
 
-        if ($estoque < $quantidade) {
-            return 'Estoque insuficiente!';
+        if ($disponivel + 0.0005 < $quantidade) {
+            return 'Estoque insuficiente!'
+                .($estoqueId ? ' (depósito selecionado)' : '')
+                .' Disponível: '.number_format(max(0, $disponivel), 3, ',', '.');
         }
 
         return null;

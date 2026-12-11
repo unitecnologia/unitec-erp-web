@@ -74,6 +74,18 @@ class NfceSituacaoSefazResumoTest extends TestCase
         );
     }
 
+    public function test_aba_rejeitado_agrupa_rejeitada_e_denegada_sem_confundir_rotulo(): void
+    {
+        $labels = PdvVendaNfce::tabLabels();
+        $this->assertSame('Rejeitado', $labels[PdvVendaNfce::TAB_DENEGADO]);
+        $this->assertSame(
+            [PdvVendaNfce::STATUS_REJEITADA, PdvVendaNfce::STATUS_DENEGADA],
+            PdvVendaNfce::statusesForTab(PdvVendaNfce::TAB_DENEGADO),
+        );
+        $this->assertNotContains('215', PdvVendaNfce::CSTAT_DENEGACAO);
+        $this->assertNotContains('225', PdvVendaNfce::CSTAT_DENEGACAO);
+    }
+
     public function test_aviso_rodape_denegado_preserva_cstat_e_motivo_completo(): void
     {
         $nfce = new PdvVendaNfce([

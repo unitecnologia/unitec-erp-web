@@ -652,6 +652,14 @@ function bindErpPdvLivewireEvents() {
         }, 50);
     });
 
+    window.Livewire.on('erp-pdv-focus-status-vendedor', () => {
+        window.setTimeout(() => focusPdvStatusSelectPanel('vendedor'), 50);
+    });
+
+    window.Livewire.on('erp-pdv-focus-status-estoque', () => {
+        window.setTimeout(() => focusPdvStatusSelectPanel('estoque'), 50);
+    });
+
     window.Livewire.on('erp-pdv-idle-reset', () => {
         resetPdvIdleTimer();
     });
@@ -1185,6 +1193,7 @@ function bindPdvClickGuard() {
         '.erp-pdv__search-input',
         '.erp-pdv__total-input',
         '.erp-pdv__total-box--active',
+        '.erp-pdv__status-action',
         '.erp-pdv-modal',
         '.erp-pdv-overlay',
         '.erp-pdv-naoencontrado',
@@ -2526,6 +2535,58 @@ function bindErpPdvKeys() {
 
         commitPdvMoneyInput(event.target);
     }, true);
+
+    // Clique nos botões F3–F6: flush do desconto/acréscimo digitado no DOM antes do wire:click.
+    document.addEventListener('click', (event) => {
+        const btn = event.target?.closest?.('.erp-pdv-finalizar__operacao-btn[data-operacao]');
+        if (! btn || ! document.querySelector('.erp-pdv-finalizar [data-erp-fv-ajuste]')) {
+            return;
+        }
+
+        if (btn.dataset.erpPdvAjusteFlushed === '1') {
+            delete btn.dataset.erpPdvAjusteFlushed;
+
+            return;
+        }
+
+        if (erpPdvFinalizarSubmitting) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            return;
+        }
+
+        const component = getErpPdvComponent();
+        if (! component) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+
+        erpPdvFinalizarSubmitting = true;
+        commitPdvFinalizarValor(document.activeElement);
+        commitPdvFinalizarInformacoes(document.activeElement);
+
+        if (btn.classList.contains('erp-pdv-finalizar__operacao-btn--fiscal')) {
+            window.setTimeout(() => {
+                const footer = document.querySelector('.erp-pdv-finalizar__footer-actions');
+                if (footer?.dataset?.pixQr === '1' || footer?.dataset?.supertef === '1') {
+                    return;
+                }
+                if (document.querySelector('.erp-pdv-pix-qr, #erp-pdv-pix-qr-title, #erp-pdv-supertef-title, .erp-pdv-finalizar-aviso')) {
+                    return;
+                }
+                startPdvFiscalTransmitProgress();
+            }, 120);
+        }
+
+        Promise.resolve(flushPdvFinAjusteBeforeConfirm(component))
+            .then(() => component.call('confirmFinalizarComOperacao', btn.dataset.operacao))
+            .catch(() => {
+                erpPdvFinalizarSubmitting = false;
+            });
+    }, true);
     document.addEventListener('focusout', (event) => {
         if (event.target?.id !== 'erp-pdv-finalizar-cliente') {
             return;
@@ -2536,9 +2597,9 @@ function bindErpPdvKeys() {
                 return;
             }
 
-            // MantÃ©m bloqueio dos atalhos enquanto a lista de clientes estiver aberta.
-            if (document.querySelector('.erp-pdv-finalizar__cliente-list')
-                || document.querySelector('.erp-pdv-finalizar[data-cliente-consulta="1"]')) {
+            // Mantém bloqueio dos atalhos enquanto a sugestão flutuante estiver aberta.
+            if (document.querySelector('#erp-pdv-finalizar-cliente-sugestoes')
+                || document.activeElement?.closest?.('#erp-pdv-finalizar-cliente-lookup-root')) {
                 return;
             }
 
@@ -3179,6 +3240,14 @@ function findFinalizarOperacaoButton(atalho) {
     return document.querySelector(`.erp-pdv-finalizar__operacao-btn[data-atalho="${atalho}"]`);
 }
 
+function flushPdvFinAjusteBeforeConfirm(component) {
+    if (typeof window.erpPdvFlushFinAjuste === 'function') {
+        return window.erpPdvFlushFinAjuste(component);
+    }
+
+    return Promise.resolve();
+}
+
 function commitAndConfirmFinalizarVenda(component) {
     if (erpPdvFinalizarSubmitting) {
         return;
@@ -3190,13 +3259,14 @@ function commitAndConfirmFinalizarVenda(component) {
 
     const footer = document.querySelector('.erp-pdv-finalizar__footer-actions');
     const unica = footer?.dataset?.operacaoUnica;
-    const call = unica
-        ? component.call('confirmFinalizarComOperacao', unica)
-        : component.call('confirmFinalizarVenda');
 
-    Promise.resolve(call).catch(() => {
-        erpPdvFinalizarSubmitting = false;
-    });
+    Promise.resolve(flushPdvFinAjusteBeforeConfirm(component))
+        .then(() => (unica
+            ? component.call('confirmFinalizarComOperacao', unica)
+            : component.call('confirmFinalizarVenda')))
+        .catch(() => {
+            erpPdvFinalizarSubmitting = false;
+        });
 }
 
 function triggerFinalizarOperacao(component, atalho) {
@@ -3230,11 +3300,11 @@ function triggerFinalizarOperacao(component, atalho) {
         }, 120);
     }
 
-    const call = component.call('confirmFinalizarComOperacao', btn.dataset.operacao);
-
-    Promise.resolve(call).catch(() => {
-        erpPdvFinalizarSubmitting = false;
-    });
+    Promise.resolve(flushPdvFinAjusteBeforeConfirm(component))
+        .then(() => component.call('confirmFinalizarComOperacao', btn.dataset.operacao))
+        .catch(() => {
+            erpPdvFinalizarSubmitting = false;
+        });
 
     return true;
 }
@@ -3278,7 +3348,7 @@ function isFinalizarClienteTyping(event) {
         return true;
     }
 
-    if (target?.closest?.('.erp-pdv-finalizar__cliente-list')) {
+    if (target?.closest?.('#erp-pdv-finalizar-cliente-lookup-root, #erp-pdv-finalizar-cliente-sugestoes')) {
         return true;
     }
 
@@ -3286,11 +3356,7 @@ function isFinalizarClienteTyping(event) {
         return true;
     }
 
-    if (document.querySelector('.erp-pdv-finalizar__cliente-list') !== null) {
-        return true;
-    }
-
-    if (document.querySelector('.erp-pdv-finalizar[data-cliente-consulta="1"]') !== null) {
+    if (document.querySelector('#erp-pdv-finalizar-cliente-sugestoes') !== null) {
         return true;
     }
 
@@ -3334,6 +3400,37 @@ function handlePdvFinalizarModalKeydown(event, component) {
     const parcelasModal = document.querySelector('.erp-pdv-parcelas-overlay') !== null;
 
     if (canhotoModal) {
+        const consultaTaxasLista = document.getElementById('erp-pdv-cartao-consulta-taxas') !== null;
+
+        if (consultaTaxasLista) {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                component.call('moveFinalizarCartaoConsultaTaxaSelection', event.key === 'ArrowDown' ? 1 : -1);
+                window.setTimeout(() => {
+                    document.querySelector('#erp-pdv-cartao-consulta-taxas .erp-pdv__grid-row--selected')
+                        ?.scrollIntoView({ block: 'nearest' });
+                }, 30);
+
+                return;
+            }
+
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                component.call('aplicarConsultaTaxaCartaoCanhoto');
+
+                return;
+            }
+
+            if (event.key === 'F4' || event.key === 'Escape') {
+                event.preventDefault();
+                component.call('cancelFinalizarCartaoCanhoto');
+
+                return;
+            }
+
+            return;
+        }
+
         if (event.key === 'F2') {
             event.preventDefault();
             component.call('gerarParcelasCartaoCanhoto');
@@ -3534,12 +3631,14 @@ function handlePdvFinalizarModalKeydown(event, component) {
         return;
     }
 
-    // Campo / lista de cliente: digitar nome livremente (ex.: "AD").
-    // NÃ£o capturar atalhos de pagamento (D=Dinheiro, P=Pixâ€¦) atÃ© confirmar com Enter.
+    // Campo / sugestão flutuante de cliente: digitar livremente (ex.: "AD").
+    // Não capturar atalhos de pagamento (D=Dinheiro, P=Pix…) até sair do campo.
     if (clienteTyping) {
         if (event.key === 'Escape') {
             event.preventDefault();
-            component.call('handlePdvEscape');
+            // Lista aberta: erp-fin-cliente-lookup.js já fecha/restaura (stopImmediate).
+            // Sem lista: restaura o committed e mantém o modal aberto.
+            window.ErpFinClienteLookup?.restore('pdv');
 
             return;
         }
@@ -3547,20 +3646,17 @@ function handlePdvFinalizarModalKeydown(event, component) {
         if (event.key === 'F2') {
             event.preventDefault();
             erpPdvFinalizarClienteTyping = true;
-            component.call('openFinalizarClienteConsulta');
+            window.ErpFinClienteLookup?.focusAndSearch('pdv');
 
             return;
         }
 
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            component.call('moveFinalizarClienteSelection', event.key === 'ArrowDown' ? 1 : -1);
-            scrollPdvFinalizarClienteIntoView();
-
+            // Navegação local na sugestão (erp-fin-cliente-lookup.js) — sem Livewire.
             return;
         }
 
-        // Letras/nÃºmeros/espaÃ§o etc. ficam no input â€” nÃ£o viram atalho de pagamento.
+        // Letras/números/espaço etc. ficam no input — não viram atalho de pagamento.
         return;
     }
 
@@ -3610,12 +3706,12 @@ function handlePdvFinalizarModalKeydown(event, component) {
     if (event.key === 'F2') {
         event.preventDefault();
         erpPdvFinalizarClienteTyping = true;
-        component.call('openFinalizarClienteConsulta');
+        window.ErpFinClienteLookup?.focusAndSearch('pdv');
 
         return;
     }
 
-    // Meios de pagamento (letra ou F livre do cadastro) â€” apÃ³s Concluir/fiscais/F8.
+    // Meios de pagamento (letra ou F livre do cadastro) — após Concluir/fiscais/F8.
     if (! event.ctrlKey && ! event.altKey && ! event.metaKey && ! cpfFocused && ! informacoesFocused) {
         const tecla = (event.key || '').toUpperCase();
 
@@ -4691,6 +4787,26 @@ function handlePdvListModalKeydown(event, component) {
         return false;
     }
 
+    const statusSelectKind = getPdvStatusSelectKindFromDom();
+
+    if (statusSelectKind) {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            confirmPdvStatusSelectFromUi(statusSelectKind);
+
+            return true;
+        }
+
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            movePdvStatusSelectLocal(statusSelectKind, event.key === 'ArrowDown' ? 1 : -1);
+
+            return true;
+        }
+
+        return true;
+    }
+
     const tabelaPrecoPanel = document.getElementById('erp-pdv-tabela-preco-panel')
         ?? document.getElementById('erp-pdv-tabela-preco-confirm');
 
@@ -4709,7 +4825,7 @@ function handlePdvListModalKeydown(event, component) {
 
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
-            // NavegaÃ§Ã£o 100% local â€” sem round-trip Livewire (evita delay das setas).
+            // Navegação 100% local — sem round-trip Livewire (evita delay das setas).
             moveTabelaPrecoSelectionLocal(event.key === 'ArrowDown' ? 1 : -1);
 
             return true;
@@ -4720,6 +4836,143 @@ function handlePdvListModalKeydown(event, component) {
 
     return false;
 }
+
+function getPdvStatusSelectKindFromDom() {
+    if (document.getElementById('erp-pdv-status-vendedor-panel')
+        || document.getElementById('erp-pdv-status-vendedor-confirm')) {
+        return 'vendedor';
+    }
+
+    if (document.getElementById('erp-pdv-status-estoque-panel')
+        || document.getElementById('erp-pdv-status-estoque-confirm')) {
+        return 'estoque';
+    }
+
+    return null;
+}
+
+function getPdvStatusSelectConfig(kind) {
+    if (kind === 'vendedor') {
+        return {
+            panelId: 'erp-pdv-status-vendedor-panel',
+            rowPrefix: 'erp-pdv-status-vendedor-row-',
+            confirmAt: 'confirmStatusVendedorAt',
+            confirm: 'confirmStatusVendedor',
+        };
+    }
+
+    if (kind === 'estoque') {
+        return {
+            panelId: 'erp-pdv-status-estoque-panel',
+            rowPrefix: 'erp-pdv-status-estoque-row-',
+            confirmAt: 'confirmStatusEstoqueAt',
+            confirm: 'confirmStatusEstoque',
+        };
+    }
+
+    return null;
+}
+
+function getPdvStatusSelectRows(kind) {
+    const cfg = getPdvStatusSelectConfig(kind);
+    const panel = cfg ? document.getElementById(cfg.panelId) : null;
+
+    if (! panel) {
+        return [];
+    }
+
+    return Array.from(panel.querySelectorAll('[id^="' + cfg.rowPrefix + '"]'));
+}
+
+function getPdvStatusSelectIndex(kind) {
+    const cfg = getPdvStatusSelectConfig(kind);
+    const panel = cfg ? document.getElementById(cfg.panelId) : null;
+
+    if (! panel) {
+        return null;
+    }
+
+    if (panel.dataset.selectedIndex !== undefined && panel.dataset.selectedIndex !== '') {
+        const parsed = Number.parseInt(panel.dataset.selectedIndex, 10);
+
+        if (Number.isFinite(parsed)) {
+            return parsed;
+        }
+    }
+
+    const rows = getPdvStatusSelectRows(kind);
+    const current = rows.findIndex((row) => row.classList.contains('erp-pdv__grid-row--selected'));
+
+    return current >= 0 ? current : (rows.length ? 0 : null);
+}
+
+function movePdvStatusSelectLocal(kind, delta) {
+    const cfg = getPdvStatusSelectConfig(kind);
+    const panel = cfg ? document.getElementById(cfg.panelId) : null;
+    const rows = getPdvStatusSelectRows(kind);
+
+    if (! panel || ! rows.length) {
+        return;
+    }
+
+    let current = getPdvStatusSelectIndex(kind);
+
+    if (current === null) {
+        current = 0;
+    }
+
+    const next = Math.max(0, Math.min(rows.length - 1, current + delta));
+    panel.dataset.selectedIndex = String(next);
+
+    rows.forEach((row, index) => {
+        const selected = index === next;
+        row.classList.toggle('erp-pdv__grid-row--selected', selected);
+        row.setAttribute('aria-selected', selected ? 'true' : 'false');
+        row.tabIndex = selected ? 0 : -1;
+    });
+
+    rows[next].focus({ preventScroll: true });
+    rows[next].scrollIntoView({ block: 'nearest' });
+}
+
+function focusPdvStatusSelectPanel(kind) {
+    const cfg = getPdvStatusSelectConfig(kind);
+    const panel = cfg ? document.getElementById(cfg.panelId) : null;
+    const rows = getPdvStatusSelectRows(kind);
+
+    if (! panel || ! rows.length) {
+        document.getElementById(cfg?.panelId?.replace('-panel', '-confirm'))?.focus();
+
+        return;
+    }
+
+    let current = rows.findIndex((row) => row.classList.contains('erp-pdv__grid-row--selected'));
+
+    if (current < 0) {
+        current = 0;
+    }
+
+    panel.dataset.selectedIndex = String(current);
+    (rows[current] ?? document.getElementById(cfg.panelId.replace('-panel', '-confirm')))?.focus();
+}
+
+window.confirmPdvStatusSelectFromUi = function confirmPdvStatusSelectFromUi(kind) {
+    const cfg = getPdvStatusSelectConfig(kind);
+    const page = document.querySelector('.erp-pdv-page') ?? document.querySelector('.erp-pdv');
+    const component = page ? getErpPdvComponent(page) : null;
+
+    if (! cfg || ! component) {
+        return;
+    }
+
+    const index = getPdvStatusSelectIndex(kind);
+
+    if (index !== null) {
+        component.call(cfg.confirmAt, index);
+    } else {
+        component.call(cfg.confirm);
+    }
+};
 
 function getTabelaPrecoRows() {
     const panel = document.getElementById('erp-pdv-tabela-preco-panel');
@@ -5274,6 +5527,7 @@ function focusPdvFinalizarCliente() {
 
         input?.focus();
         input?.select?.();
+        erpPdvFinalizarClienteTyping = true;
     }, 50);
 }
 

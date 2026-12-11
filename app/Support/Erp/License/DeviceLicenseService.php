@@ -620,7 +620,11 @@ final class DeviceLicenseService
             return null;
         }
 
-        $snapshot = $this->licencas->checkCnpj($cnpj);
+        $snapshot = $this->licencas->peekLocalSnapshot($cnpj);
+
+        if ($snapshot === null) {
+            return null;
+        }
 
         return $category === self::CATEGORY_TELEFONE
             ? $snapshot->quantidadeTelefones

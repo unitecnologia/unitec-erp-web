@@ -18,6 +18,7 @@ final class PrintFacade
             copies: max(1, min(3, $copies)),
             tipoImpressora: $config->tipoImpressora(),
             useDeviceService: $config->usarDeviceService(),
+            charsPerLine: $config->larguraBobinaChars(),
         );
     }
 

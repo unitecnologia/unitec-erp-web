@@ -81,10 +81,16 @@ app.MapPost("/api/print/raw", async (PrintRawRequest body, PrintService print, C
     return result.Ok ? Results.Json(result) : Results.BadRequest(result);
 });
 
+app.MapPost("/api/print/image", async (PrintImageRequest body, PrintService print, CancellationToken ct) =>
+{
+    var result = await print.PrintImageAsync(body, ct);
+    return result.Ok ? Results.Json(result) : Results.BadRequest(result);
+});
+
 app.MapPost("/api/print/pdf", (PrintPdfRequest body, PrintService print) =>
 {
     var result = print.PrintPdf(body);
-    return Results.Json(result, statusCode: StatusCodes.Status501NotImplemented);
+    return result.Ok ? Results.Json(result) : Results.BadRequest(result);
 });
 
 app.MapPost("/api/open-drawer", async (OpenDrawerRequest body, PrintService print, CancellationToken ct) =>

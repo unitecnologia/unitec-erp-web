@@ -94,7 +94,14 @@ final class PdvMesaSessao
             return self::BLOQUEADA;
         }
 
-        if (! PdvMesaService::make($mesa['seg'])->salvarItens($mesa['id'], $mesa['token'], $itens)) {
+        $priceTableId = (int) (session('erp.pdv.price_table_id') ?? 0);
+
+        if (! PdvMesaService::make($mesa['seg'])->salvarItens(
+            $mesa['id'],
+            $mesa['token'],
+            $itens,
+            $priceTableId > 0 ? $priceTableId : null,
+        )) {
             return self::PERDIDA;
         }
 

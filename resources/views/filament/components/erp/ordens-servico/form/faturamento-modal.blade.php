@@ -22,6 +22,7 @@
             if (window.__erpOsFinClosing) return;
             if ($el.style.display === 'none' || $el.getAttribute('aria-hidden') === 'true' || $el.getAttribute('data-erp-os-fin-closing') === '1') return;
             if (! $wire.osFaturamentoOpen) return;
+            if ($wire.finalizarCartaoCanhotoAberta) return;
             if ($wire.osTabelaPrazoConsulta) return;
             if ($wire.osTransporteModalOpen) return;
             const t = $event.target;
@@ -77,6 +78,25 @@
                     valor: d.valor ?? null,
                 });
             })
+        "
+        x-on:erp-pdv-focus-finalizar-cartao-canhoto.window="
+            $nextTick(() => {
+                const overlay = document.querySelector('.erp-os-fin .erp-pdv-canhoto-overlay');
+                if (overlay && $wire.finalizarCartaoCanhotoAberta) {
+                    overlay.removeAttribute('x-cloak');
+                    if (window.getComputedStyle(overlay).display === 'none') {
+                        overlay.style.display = 'flex';
+                    }
+                }
+                const total = document.getElementById('erp-os-canhoto-total');
+                if (total && $wire.osCanhotoTotalLabel != null) total.value = String($wire.osCanhotoTotalLabel);
+                const el = document.getElementById('erp-os-canhoto-nsu');
+                el?.focus();
+                el?.select?.();
+            })
+        "
+        x-on:erp-os-sync-fin-apos-repasse-cartao.window="
+            $nextTick(() => window.erpOsSyncFinAposRepasseCartao?.($event.detail))
         "
         x-on:erp-os-focus-finalizar-ok.window="
             $nextTick(() => {
@@ -137,10 +157,6 @@
                                 "
                             >
                             <div id="erp-os-fin-cliente-lookup-root" class="erp-fv-fin__cliente-lookup-root" wire:ignore></div>
-                        </label>
-                        <label class="erp-pdv-finalizar__field erp-fv-fin__field--vendedor">
-                            <span class="erp-pdv-finalizar__label">Vendedor</span>
-                            <input type="text" class="erp-pdv-finalizar__input" value="{{ $this->osVendedorLabel() }}" readonly tabindex="-1">
                         </label>
                     </div>
                     @if ($this->osRateioPessoa)
@@ -211,6 +227,7 @@
                 </div>
 
                 @include('filament.components.erp.ordens-servico.form.faturamento-parcelas')
+                @include('filament.components.erp.ordens-servico.form.faturamento-canhoto')
 
                 <div class="erp-pdv-finalizar__body">
                     <div class="erp-pdv-finalizar__grid-wrap">
@@ -250,6 +267,7 @@
                                         ];
                                         $osAPrazo = \App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper::isFormaAPrazoPagamento($pdvFlags);
                                         $osPrecisaParcelas = \App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper::precisaParcelasCarne($pdvFlags);
+                                        $osUsaPos = \App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper::isFormaUsaPos($meio);
                                     @endphp
                                     <tr
                                         wire:key="os-meio-{{ $meio['id'] }}"
@@ -259,6 +277,7 @@
                                         data-icone="{{ $icone }}"
                                         data-os-a-prazo="{{ $osAPrazo ? '1' : '0' }}"
                                         data-os-precisa-parcelas="{{ $osPrecisaParcelas ? '1' : '0' }}"
+                                        data-os-usa-pos="{{ $osUsaPos ? '1' : '0' }}"
                                         @class([
                                             'erp-pdv__grid-row',
                                             'erp-pdv-finalizar__pay-row',
@@ -334,6 +353,7 @@
                                             type="text"
                                             wire:model.live.debounce.300ms="osAcrescimoPct"
                                             class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--acr"
+                                            data-erp-os-acrescimo-pct
                                             inputmode="decimal"
                                             autocomplete="off"
                                             aria-label="Acréscimo percentual"
@@ -347,6 +367,7 @@
                                             type="text"
                                             wire:model.live.debounce.300ms="osAcrescimoValor"
                                             class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--acr"
+                                            data-erp-os-acrescimo-valor
                                             data-mask="money-br"
                                             inputmode="decimal"
                                             autocomplete="off"

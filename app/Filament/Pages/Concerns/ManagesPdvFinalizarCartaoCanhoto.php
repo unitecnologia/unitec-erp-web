@@ -4,6 +4,7 @@ namespace App\Filament\Pages\Concerns;
 
 use App\Models\FormaPagamento;
 use App\Support\Erp\ErpMoney;
+use App\Support\Erp\Pdv\CartaoTaxaCalculoService;
 use App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper;
 use Carbon\Carbon;
 
@@ -46,6 +47,62 @@ trait ManagesPdvFinalizarCartaoCanhoto
     public ?int $selectedFinalizarCartaoTabelaIndex = null;
 
     public ?int $finalizarCartaoTabelaId = null;
+
+    /**
+     * Preview da taxa no canhoto POS (somente quando controle habilitado).
+     *
+     * @var array{
+     *     habilitado: bool,
+     *     cadastrada: bool,
+     *     taxa_percentual: float|null,
+     *     valor_taxa: float|null,
+     *     valor_liquido: float|null,
+     *     origem: string,
+     *     especifica: bool,
+     *     qtd_parcelas: int,
+     *     forma_pagamento_id: int
+     * }|null
+     */
+    public ?array $finalizarCartaoTaxaPreview = null;
+
+    /** Exibe o botão Consultar taxas (combo com ao menos uma taxa cadastrada). */
+    public bool $finalizarCartaoConsultarTaxasDisponivel = false;
+
+    public bool $finalizarCartaoConsultaTaxasAberta = false;
+
+    /**
+     * @var list<array{
+     *     qtd: int,
+     *     label: string,
+     *     taxa_percentual: float,
+     *     taxa_label: string,
+     *     valor_taxa: float,
+     *     valor_liquido: float
+     * }>
+     */
+    public array $finalizarCartaoConsultaTaxasRows = [];
+
+    public ?int $selectedFinalizarCartaoConsultaTaxaIndex = null;
+
+    /** Checkbox / auto: repasse da taxa ao consumidor no canhoto POS. */
+    public bool $finalizarCartaoRepasseMarcado = false;
+
+    /** Exibe a opção de repasse (modo permite + taxa específica > 0 + sem impedimento estrutural). */
+    public bool $finalizarCartaoRepasseDisponivel = false;
+
+    public string $finalizarCartaoRepasseModo = FormaPagamento::REPASSE_TAXA_NAO;
+
+    /** Aviso de impedimento (acréscimo off, teto, multi-cartão, etc.). Não bloqueia venda sem repasse. */
+    public string $finalizarCartaoRepasseAviso = '';
+
+    /** Δ de acréscimo atualmente aplicado pelo repasse (para desfazer sem tocar no manual). */
+    public float $finalizarCartaoRepasseValorAplicado = 0.0;
+
+    /** Valor do cartão antes do repasse (L). */
+    public float $finalizarCartaoRepasseBaseValor = 0.0;
+
+    /** Evita loop recalcular → aplicar → gerar → recalcular. */
+    public bool $finalizarCartaoRepasseEmSync = false;
 
     public function getFinalizarCartaoParcelasTotalLabelProperty(): string
     {
@@ -105,6 +162,55 @@ trait ManagesPdvFinalizarCartaoCanhoto
         $this->finalizarCartaoTabelasPredefinidas = [];
         $this->selectedFinalizarCartaoTabelaIndex = null;
         $this->finalizarCartaoTabelaId = null;
+        $this->finalizarCartaoTaxaPreview = null;
+        $this->resetConsultaTaxasCartaoCanhoto();
+        $this->resetRepasseCartaoCanhotoEstado(desfazerAcrescimo: false);
+    }
+
+    public function updatedFinalizarCartaoMaquininha(mixed $value): void
+    {
+        if ($this->finalizarCartaoModoSuperTef) {
+            return;
+        }
+        $this->fecharConsultaTaxasCartaoCanhoto();
+        $this->recalcularTaxaCartaoCanhotoPos();
+    }
+
+    public function updatedFinalizarCartaoBandeira(mixed $value): void
+    {
+        if ($this->finalizarCartaoModoSuperTef) {
+            return;
+        }
+        $this->fecharConsultaTaxasCartaoCanhoto();
+        $this->recalcularTaxaCartaoCanhotoPos();
+    }
+
+    public function updatedFinalizarCartaoParcelasQtd(mixed $value): void
+    {
+        if ($this->finalizarCartaoModoSuperTef) {
+            return;
+        }
+        // Preview usa a qtd digitada mesmo antes de Gerar (F2).
+        $this->recalcularTaxaCartaoCanhotoPos();
+    }
+
+    public function updatedFinalizarCartaoRepasseMarcado(mixed $value): void
+    {
+        if ($this->finalizarCartaoModoSuperTef || $this->finalizarCartaoRepasseEmSync) {
+            return;
+        }
+
+        if (filter_var($value, FILTER_VALIDATE_BOOLEAN)) {
+            $ok = $this->aplicarRepasseCartaoCanhoto();
+            if (! $ok) {
+                $this->finalizarCartaoRepasseMarcado = false;
+            }
+
+            return;
+        }
+
+        $this->desfazerRepasseCartaoCanhoto();
+        $this->finalizarCartaoRepasseMarcado = false;
     }
 
     protected function finalizarTemCartaoContasReceberComValor(): bool
@@ -150,7 +256,11 @@ trait ManagesPdvFinalizarCartaoCanhoto
         }
 
         if ($this->finalizarCartaoCanhotoConfirmado && $this->finalizarCartaoParcelasRows !== [] && ! $this->finalizarCartaoModoSuperTef) {
-            return true;
+            if ($this->canhotoPosControleTaxasAtivo() && ! $this->canhotoPosMaquininhaBandeiraInformados()) {
+                $this->finalizarCartaoCanhotoConfirmado = false;
+            } else {
+                return true;
+            }
         }
 
         if (! $abrirSeNecessario) {
@@ -199,10 +309,19 @@ trait ManagesPdvFinalizarCartaoCanhoto
         $this->finalizarCartaoTabelasPredefinidas = [];
         $this->selectedFinalizarCartaoTabelaIndex = null;
         $this->finalizarCartaoTabelaId = null;
+        $this->finalizarCartaoConsultaTaxasAberta = false;
+        $this->finalizarCartaoConsultaTaxasRows = [];
+        $this->selectedFinalizarCartaoConsultaTaxaIndex = null;
+        // Não desfaz repasse já aplicado nesta finalização (evita duplicar ao reabrir).
+        $this->finalizarCartaoRepasseAviso = '';
         $this->prepararCartaoCanhotoForm();
         $this->finalizarCartaoCanhotoAberta = true;
         $this->finalizarCartaoCanhotoConfirmado = false;
         $this->selectedFinalizarCartaoParcelaIndex = $this->finalizarCartaoParcelasRows !== [] ? 0 : null;
+        if ($this->finalizarCartaoRepasseValorAplicado <= 0) {
+            $this->finalizarCartaoRepasseBaseValor = round(max(0, (float) $this->finalizarCartaoTotalValor), 2);
+        }
+        $this->recalcularTaxaCartaoCanhotoPos();
         $this->dispatch("erp-pdv-focus-finalizar-cartao-canhoto");
 
         return false;
@@ -346,6 +465,7 @@ trait ManagesPdvFinalizarCartaoCanhoto
 
         if ($total <= 0 || $dias === []) {
             $this->finalizarCartaoParcelasRows = [];
+            $this->recalcularTaxaCartaoCanhotoPos();
 
             return;
         }
@@ -373,6 +493,7 @@ trait ManagesPdvFinalizarCartaoCanhoto
 
         $this->finalizarCartaoParcelasRows = $rows;
         $this->finalizarCartaoParcelasQtd = (string) $n;
+        $this->recalcularTaxaCartaoCanhotoPos();
     }
 
     public function abrirTabelasCartaoPredefinidas(): void
@@ -495,9 +616,133 @@ trait ManagesPdvFinalizarCartaoCanhoto
             return;
         }
 
+        if ($this->finalizarCartaoConsultaTaxasAberta) {
+            $this->fecharConsultaTaxasCartaoCanhoto();
+
+            return;
+        }
+
+        $this->desfazerRepasseCartaoCanhoto();
         $this->finalizarCartaoCanhotoAberta = false;
         $this->finalizarCartaoTabelasListaAberta = false;
+        $this->resetConsultaTaxasCartaoCanhoto();
+        $this->resetRepasseCartaoCanhotoEstado(desfazerAcrescimo: false);
         $this->dispatch("erp-pdv-focus-finalizar-pagamento", index: $this->selectedPagamentoIndex ?? 0);
+    }
+
+    public function abrirConsultaTaxasCartaoCanhoto(): void
+    {
+        if ($this->finalizarCartaoModoSuperTef || ! $this->finalizarCartaoConsultarTaxasDisponivel) {
+            return;
+        }
+
+        $pagamento = $this->resolvePagamentoCartaoContasReceber();
+        if ($pagamento === null) {
+            return;
+        }
+
+        $service = app(CartaoTaxaCalculoService::class);
+        $maxParcelas = (int) ($pagamento["max_parcelas"] ?? 0);
+        $rows = $service->listarTaxasCadastradasParaPos(
+            (int) ($pagamento["forma_pagamento_id"] ?? 0) ?: null,
+            $this->finalizarCartaoMaquininha,
+            $this->finalizarCartaoBandeira,
+            (float) $this->finalizarCartaoTotalValor,
+            $maxParcelas > 0 ? $maxParcelas : null,
+        );
+
+        if ($rows === []) {
+            $this->finalizarCartaoConsultarTaxasDisponivel = false;
+            $this->notifyPdvError(
+                "Nenhuma taxa cadastrada para esta combinação.",
+                "Cadastre taxas em Formas de Pagamento para a maquininha e bandeira selecionadas.",
+            );
+
+            return;
+        }
+
+        $this->finalizarCartaoConsultaTaxasRows = $rows;
+        $this->selectedFinalizarCartaoConsultaTaxaIndex = 0;
+        $this->finalizarCartaoConsultaTaxasAberta = true;
+    }
+
+    public function fecharConsultaTaxasCartaoCanhoto(): void
+    {
+        $this->finalizarCartaoConsultaTaxasAberta = false;
+        $this->selectedFinalizarCartaoConsultaTaxaIndex = null;
+    }
+
+    public function selectFinalizarCartaoConsultaTaxaRow(int $index): void
+    {
+        if (isset($this->finalizarCartaoConsultaTaxasRows[$index])) {
+            $this->selectedFinalizarCartaoConsultaTaxaIndex = $index;
+        }
+    }
+
+    public function moveFinalizarCartaoConsultaTaxaSelection(int $delta): void
+    {
+        if (! $this->finalizarCartaoConsultaTaxasAberta || $this->finalizarCartaoConsultaTaxasRows === []) {
+            return;
+        }
+
+        $count = count($this->finalizarCartaoConsultaTaxasRows);
+        $atual = $this->selectedFinalizarCartaoConsultaTaxaIndex ?? 0;
+        $novo = max(0, min($count - 1, $atual + $delta));
+        $this->selectedFinalizarCartaoConsultaTaxaIndex = $novo;
+    }
+
+    public function aplicarConsultaTaxaCartaoCanhoto(): void
+    {
+        $index = $this->selectedFinalizarCartaoConsultaTaxaIndex;
+        if ($index === null || ! isset($this->finalizarCartaoConsultaTaxasRows[$index])) {
+            $this->notifyPdvError("Selecione uma parcela com taxa cadastrada.");
+
+            return;
+        }
+
+        $row = $this->finalizarCartaoConsultaTaxasRows[$index];
+        $this->finalizarCartaoParcelasQtd = (string) max(1, (int) ($row["qtd"] ?? 1));
+        $this->fecharConsultaTaxasCartaoCanhoto();
+        $this->gerarParcelasCartaoCanhoto();
+    }
+
+    protected function resetConsultaTaxasCartaoCanhoto(): void
+    {
+        $this->finalizarCartaoConsultarTaxasDisponivel = false;
+        $this->finalizarCartaoConsultaTaxasAberta = false;
+        $this->finalizarCartaoConsultaTaxasRows = [];
+        $this->selectedFinalizarCartaoConsultaTaxaIndex = null;
+    }
+
+    protected function atualizarConsultarTaxasDisponivel(): void
+    {
+        $this->finalizarCartaoConsultarTaxasDisponivel = false;
+
+        if ($this->finalizarCartaoModoSuperTef) {
+            return;
+        }
+
+        $pagamento = $this->resolvePagamentoCartaoContasReceber();
+        if ($pagamento === null) {
+            return;
+        }
+
+        $service = app(CartaoTaxaCalculoService::class);
+        if (! $service->formaTemControleAtivo($pagamento)) {
+            return;
+        }
+
+        if (! $this->canhotoPosMaquininhaBandeiraInformados()) {
+            return;
+        }
+
+        $maxParcelas = (int) ($pagamento["max_parcelas"] ?? 0);
+        $this->finalizarCartaoConsultarTaxasDisponivel = $service->comboPossuiTaxasCadastradas(
+            (int) ($pagamento["forma_pagamento_id"] ?? 0) ?: null,
+            $this->finalizarCartaoMaquininha,
+            $this->finalizarCartaoBandeira,
+            $maxParcelas > 0 ? $maxParcelas : null,
+        );
     }
 
     public function concluirCartaoCanhoto(): void
@@ -529,6 +774,21 @@ trait ManagesPdvFinalizarCartaoCanhoto
         $this->finalizarCartaoAutorizacao = mb_strtoupper(trim($this->finalizarCartaoAutorizacao), "UTF-8");
         $this->finalizarCartaoMaquininha = mb_strtoupper(trim($this->finalizarCartaoMaquininha), "UTF-8");
         $this->finalizarCartaoBandeira = mb_strtoupper(trim($this->finalizarCartaoBandeira), "UTF-8");
+
+        if ($this->canhotoPosControleTaxasAtivo() && ! $this->canhotoPosMaquininhaBandeiraInformados()) {
+            $this->notifyPdvError(
+                "Selecione maquininha e bandeira.",
+                "Com o controle de taxas habilitado, esses campos são obrigatórios no canhoto POS.",
+            );
+            $this->dispatch("erp-pdv-focus-finalizar-cartao-canhoto");
+
+            return;
+        }
+
+        $this->recalcularTaxaCartaoCanhotoPos();
+        if ($this->finalizarCartaoRepasseMarcado) {
+            $this->aplicarRepasseCartaoCanhoto();
+        }
 
         $this->finalizarCartaoCanhotoConfirmado = true;
         $this->finalizarCartaoCanhotoAberta = false;
@@ -604,7 +864,20 @@ trait ManagesPdvFinalizarCartaoCanhoto
     }
 
     /**
-     * @return array{nsu: string, autorizacao: string, maquininha: string, bandeira: string, dias: list<int>}|null
+     * @return array{
+     *     nsu: string,
+     *     autorizacao: string,
+     *     maquininha: string,
+     *     bandeira: string,
+     *     dias: list<int>,
+     *     taxa?: array{
+     *         cadastrada: bool,
+     *         taxa_percentual: float|null,
+     *         valor_taxa: float|null,
+     *         valor_liquido: float|null,
+     *         origem: string
+     *     }
+     * }|null
      */
     protected function finalizarCartaoCanhotoPayload(): ?array
     {
@@ -614,13 +887,461 @@ trait ManagesPdvFinalizarCartaoCanhoto
             return null;
         }
 
-        return [
+        $this->recalcularTaxaCartaoCanhotoPos();
+
+        $payload = [
             "nsu" => trim($this->finalizarCartaoNsu),
             "autorizacao" => trim($this->finalizarCartaoAutorizacao),
             "maquininha" => trim($this->finalizarCartaoMaquininha),
             "bandeira" => trim($this->finalizarCartaoBandeira),
             "dias" => $dias,
         ];
+
+        if (is_array($this->finalizarCartaoTaxaPreview) && ($this->finalizarCartaoTaxaPreview["habilitado"] ?? false)) {
+            $cadastrada = (bool) ($this->finalizarCartaoTaxaPreview["cadastrada"] ?? false);
+            $repassada = $cadastrada
+                && $this->finalizarCartaoRepasseMarcado
+                && $this->finalizarCartaoRepasseValorAplicado > 0;
+            $payload["taxa"] = [
+                "cadastrada" => $cadastrada,
+                "taxa_percentual" => $cadastrada ? (float) ($this->finalizarCartaoTaxaPreview["taxa_percentual"] ?? 0) : null,
+                "valor_taxa" => $cadastrada ? (float) ($this->finalizarCartaoTaxaPreview["valor_taxa"] ?? 0) : null,
+                "valor_liquido" => $cadastrada ? (float) ($this->finalizarCartaoTaxaPreview["valor_liquido"] ?? 0) : null,
+                "origem" => (string) ($this->finalizarCartaoTaxaPreview["origem"] ?? CartaoTaxaCalculoService::ORIGEM_NAO_CADASTRADA),
+                "repassada" => $repassada,
+                "repasse_valor" => $repassada ? round($this->finalizarCartaoRepasseValorAplicado, 2) : null,
+            ];
+        }
+
+        return $payload;
+    }
+
+    /**
+     * Recalcula preview no canhoto POS. SuperTEF não entra nesta etapa.
+     */
+    protected function recalcularTaxaCartaoCanhotoPos(): void
+    {
+        if ($this->finalizarCartaoModoSuperTef) {
+            $this->finalizarCartaoTaxaPreview = null;
+            $this->finalizarCartaoConsultarTaxasDisponivel = false;
+            $this->finalizarCartaoRepasseDisponivel = false;
+            $this->finalizarCartaoRepasseAviso = '';
+
+            return;
+        }
+
+        $pagamento = $this->resolvePagamentoCartaoContasReceber();
+        if ($pagamento === null) {
+            $this->finalizarCartaoTaxaPreview = null;
+            $this->finalizarCartaoConsultarTaxasDisponivel = false;
+            $this->finalizarCartaoRepasseDisponivel = false;
+            $this->finalizarCartaoRepasseAviso = '';
+
+            return;
+        }
+
+        $service = app(CartaoTaxaCalculoService::class);
+        if (! $service->formaTemControleAtivo($pagamento)) {
+            $this->finalizarCartaoTaxaPreview = null;
+            $this->finalizarCartaoConsultarTaxasDisponivel = false;
+            $this->finalizarCartaoRepasseDisponivel = false;
+            $this->finalizarCartaoRepasseAviso = '';
+
+            return;
+        }
+
+        $qtd = count($this->finalizarCartaoParcelasRows);
+        if ($qtd <= 0) {
+            $qtd = max(1, (int) preg_replace("/\D/", "", $this->finalizarCartaoParcelasQtd) ?: 1);
+        }
+
+        $valorBasePreview = $this->finalizarCartaoRepasseValorAplicado > 0
+            ? $this->finalizarCartaoRepasseBaseValor
+            : (float) $this->finalizarCartaoTotalValor;
+
+        $this->finalizarCartaoTaxaPreview = $service->calcularParaPos(
+            (int) ($pagamento["forma_pagamento_id"] ?? 0) ?: null,
+            $this->finalizarCartaoMaquininha,
+            $this->finalizarCartaoBandeira,
+            $qtd,
+            $valorBasePreview,
+        );
+
+        if (
+            $this->finalizarCartaoRepasseValorAplicado > 0
+            && is_array($this->finalizarCartaoTaxaPreview)
+            && (bool) ($this->finalizarCartaoTaxaPreview['cadastrada'] ?? false)
+        ) {
+            $pct = (float) ($this->finalizarCartaoTaxaPreview['taxa_percentual'] ?? 0);
+            $repasse = $service->calcularRepasseIntegral($this->finalizarCartaoRepasseBaseValor, $pct);
+            if ($repasse !== null) {
+                $this->finalizarCartaoTaxaPreview['valor_taxa'] = $repasse['valor_taxa'];
+                $this->finalizarCartaoTaxaPreview['valor_liquido'] = $repasse['valor_liquido'];
+            }
+        }
+
+        $this->atualizarConsultarTaxasDisponivel();
+        if (! $this->finalizarCartaoRepasseEmSync) {
+            $this->sincronizarRepasseCartaoCanhotoPos();
+        }
+    }
+
+    protected function sincronizarRepasseCartaoCanhotoPos(): void
+    {
+        $this->finalizarCartaoRepasseEmSync = true;
+
+        try {
+            $pagamento = $this->resolvePagamentoCartaoContasReceber();
+            $service = app(CartaoTaxaCalculoService::class);
+            $modo = $pagamento !== null
+                ? $service->formaModoRepasse($pagamento)
+                : FormaPagamento::REPASSE_TAXA_NAO;
+            $this->finalizarCartaoRepasseModo = $modo;
+
+            $this->finalizarCartaoRepasseAviso = '';
+            $this->finalizarCartaoRepasseDisponivel = false;
+
+            if ($modo === FormaPagamento::REPASSE_TAXA_NAO || $pagamento === null) {
+                if ($this->finalizarCartaoRepasseMarcado || $this->finalizarCartaoRepasseValorAplicado > 0) {
+                    $this->desfazerRepasseCartaoCanhoto();
+                    $this->finalizarCartaoRepasseMarcado = false;
+                }
+
+                return;
+            }
+
+            if ($this->contarCartoesPosComValor() > 1) {
+                $this->finalizarCartaoRepasseAviso = 'Repasse indisponível com mais de um cartão nesta venda. A venda pode seguir sem repasse.';
+                if ($this->finalizarCartaoRepasseMarcado || $this->finalizarCartaoRepasseValorAplicado > 0) {
+                    $this->desfazerRepasseCartaoCanhoto();
+                    $this->finalizarCartaoRepasseMarcado = false;
+                }
+
+                return;
+            }
+
+            $pct = 0.0;
+            $taxaOk = is_array($this->finalizarCartaoTaxaPreview)
+                && (bool) ($this->finalizarCartaoTaxaPreview['cadastrada'] ?? false)
+                && (bool) ($this->finalizarCartaoTaxaPreview['especifica'] ?? false);
+            if ($taxaOk) {
+                $pct = (float) ($this->finalizarCartaoTaxaPreview['taxa_percentual'] ?? 0);
+            }
+
+            if (! $taxaOk || $pct <= 0) {
+                if ($this->finalizarCartaoRepasseMarcado || $this->finalizarCartaoRepasseValorAplicado > 0) {
+                    $this->desfazerRepasseCartaoCanhoto();
+                    $this->finalizarCartaoRepasseMarcado = false;
+                }
+
+                return;
+            }
+
+            $impedimento = $this->motivoImpedimentoRepasseCartao($pct);
+            if ($impedimento !== null) {
+                $this->finalizarCartaoRepasseAviso = $impedimento;
+                if ($this->finalizarCartaoRepasseMarcado || $this->finalizarCartaoRepasseValorAplicado > 0) {
+                    $this->desfazerRepasseCartaoCanhoto();
+                    $this->finalizarCartaoRepasseMarcado = false;
+                }
+
+                return;
+            }
+
+            $this->finalizarCartaoRepasseDisponivel = true;
+
+            if ($modo === FormaPagamento::REPASSE_TAXA_AUTOMATICO && ! $this->finalizarCartaoRepasseMarcado) {
+                $this->finalizarCartaoRepasseMarcado = true;
+                $this->aplicarRepasseCartaoCanhoto();
+
+                return;
+            }
+
+            if ($this->finalizarCartaoRepasseMarcado) {
+                $this->aplicarRepasseCartaoCanhoto();
+            }
+        } finally {
+            $this->finalizarCartaoRepasseEmSync = false;
+        }
+    }
+
+    protected function motivoImpedimentoRepasseCartao(float $pct): ?string
+    {
+        if (! method_exists($this, 'pdvConfig') || ! $this->pdvConfig()->habilitarAcrescimoVenda()) {
+            return 'Acréscimo de venda desabilitado nos parâmetros. Informe antes da cobrança na maquininha; a venda pode seguir sem repasse.';
+        }
+
+        $base = $this->resolverBaseOriginalRepasseCartao();
+        $calc = app(CartaoTaxaCalculoService::class)->calcularRepasseIntegral($base, $pct);
+        if ($calc === null) {
+            return 'Taxa inválida para repasse integral (deve ser maior que 0% e menor que 100%).';
+        }
+
+        $delta = (float) $calc['valor_taxa'];
+        $atual = ErpMoney::parseBr($this->finalizarForm['acrescimo_venda'] ?? '0');
+        $semTaxa = round($atual - $this->finalizarCartaoRepasseValorAplicado, 2);
+        $projetado = round($semTaxa + $delta, 2);
+
+        $maxPct = (float) $this->pdvConfig()->acrescimoMaximo();
+        if ($maxPct > 0) {
+            $subtotal = method_exists($this, 'finalizarSubtotalValor') ? (float) $this->finalizarSubtotalValor() : 0.0;
+            $maxValor = round($subtotal * $maxPct / 100, 2);
+            $import = method_exists($this, 'importAcrescimoVenda') ? (float) $this->importAcrescimoVenda() : 0.0;
+            if ($projetado > $import + 0.004 && $projetado > $maxValor + 0.004) {
+                return 'Repasse ultrapassa o limite de acréscimo ('.ErpMoney::formatBr($maxPct).'%). A venda pode seguir sem repasse.';
+            }
+        }
+
+        return null;
+    }
+
+    protected function aplicarRepasseCartaoCanhoto(): bool
+    {
+        if ($this->finalizarCartaoModoSuperTef) {
+            return false;
+        }
+
+        $pagamento = $this->resolvePagamentoCartaoContasReceber();
+        if ($pagamento === null) {
+            return false;
+        }
+
+        if ($this->contarCartoesPosComValor() > 1) {
+            $this->finalizarCartaoRepasseAviso = 'Repasse indisponível com mais de um cartão nesta venda. A venda pode seguir sem repasse.';
+
+            return false;
+        }
+
+        if (! is_array($this->finalizarCartaoTaxaPreview) || ! (bool) ($this->finalizarCartaoTaxaPreview['cadastrada'] ?? false)) {
+            return false;
+        }
+
+        $pct = (float) ($this->finalizarCartaoTaxaPreview['taxa_percentual'] ?? 0);
+        if ($pct <= 0) {
+            return false;
+        }
+
+        $impedimento = $this->motivoImpedimentoRepasseCartao($pct);
+        if ($impedimento !== null) {
+            $this->finalizarCartaoRepasseAviso = $impedimento;
+
+            return false;
+        }
+
+        $base = $this->resolverBaseOriginalRepasseCartao();
+        $calc = app(CartaoTaxaCalculoService::class)->calcularRepasseIntegral($base, $pct);
+        if ($calc === null) {
+            return false;
+        }
+
+        $delta = (float) $calc['valor_taxa'];
+        $cobrado = (float) $calc['valor_cobrado'];
+
+        // Idempotente: remove Δ anterior e aplica o novo a partir da base original.
+        $this->gravarAcrescimoFormSemDeltaRepasse(round(
+            ErpMoney::parseBr($this->finalizarForm['acrescimo_venda'] ?? '0') - $this->finalizarCartaoRepasseValorAplicado + $delta,
+            2,
+        ));
+
+        $this->finalizarCartaoRepasseBaseValor = $base;
+        $this->finalizarCartaoRepasseValorAplicado = $delta;
+        $this->atualizarValorPagamentoCartaoCanhoto($cobrado);
+        $this->aplicarPreviewRepasseNoTaxa($base, $delta, $pct);
+        $this->regenerarParcelasAposRepasseCartao();
+
+        $this->finalizarCartaoRepasseAviso = '';
+        $this->finalizarCartaoRepasseDisponivel = true;
+        $this->finalizarCartaoRepasseMarcado = true;
+
+        return true;
+    }
+
+    protected function desfazerRepasseCartaoCanhoto(): void
+    {
+        $base = $this->resolverBaseOriginalRepasseCartao();
+        $tinhaRepasse = $this->finalizarCartaoRepasseValorAplicado > 0
+            || abs((float) $this->finalizarCartaoTotalValor - $base) > 0.004;
+
+        if (! $tinhaRepasse && $this->finalizarCartaoRepasseValorAplicado <= 0) {
+            $this->finalizarCartaoRepasseValorAplicado = 0.0;
+
+            return;
+        }
+
+        $deltaRemover = $this->finalizarCartaoRepasseValorAplicado;
+        $this->gravarAcrescimoFormSemDeltaRepasse(round(
+            ErpMoney::parseBr($this->finalizarForm['acrescimo_venda'] ?? '0') - $deltaRemover,
+            2,
+        ));
+
+        // Mantém base original enquanto o canhoto estiver aberto (permite remarcar sem acumular).
+        $this->finalizarCartaoRepasseBaseValor = $base;
+        $this->atualizarValorPagamentoCartaoCanhoto($base);
+        $this->finalizarCartaoRepasseValorAplicado = 0.0;
+        $this->regenerarParcelasAposRepasseCartao();
+
+        $wasSyncing = $this->finalizarCartaoRepasseEmSync;
+        $this->finalizarCartaoRepasseEmSync = true;
+        try {
+            $this->recalcularTaxaCartaoCanhotoPos();
+        } finally {
+            $this->finalizarCartaoRepasseEmSync = $wasSyncing;
+        }
+    }
+
+    /**
+     * Valor original do cartão (L), nunca o valor já com repasse.
+     */
+    protected function resolverBaseOriginalRepasseCartao(): float
+    {
+        if ($this->finalizarCartaoRepasseBaseValor > 0) {
+            return round($this->finalizarCartaoRepasseBaseValor, 2);
+        }
+
+        $atual = round(max(0, (float) $this->finalizarCartaoTotalValor), 2);
+        if ($this->finalizarCartaoRepasseValorAplicado > 0) {
+            return round(max(0, $atual - $this->finalizarCartaoRepasseValorAplicado), 2);
+        }
+
+        return $atual;
+    }
+
+    protected function gravarAcrescimoFormSemDeltaRepasse(float $acrescimo): void
+    {
+        if (! method_exists($this, 'pdvConfig') || ! $this->pdvConfig()->habilitarAcrescimoVenda()) {
+            return;
+        }
+
+        $base = method_exists($this, 'finalizarSubtotalValor')
+            ? (float) $this->finalizarSubtotalValor()
+            : 0.0;
+        $valor = max(0, round($acrescimo, 2));
+        $pct = $base > 0 ? round(($valor / $base) * 100, 2) : 0.0;
+
+        $form = $this->finalizarForm;
+        $form['acrescimo_venda'] = ErpMoney::formatBr($valor);
+        $form['acrescimo_venda_pct'] = ErpMoney::formatBr($pct);
+        $this->finalizarForm = $form;
+
+        // wire:ignore nos inputs: sincroniza DOM para o flush do confirm não zerar o repasse.
+        $valorJs = json_encode(ErpMoney::formatBr($valor), JSON_UNESCAPED_UNICODE);
+        $pctJs = json_encode(ErpMoney::formatBr($pct), JSON_UNESCAPED_UNICODE);
+        $this->js(
+            'window.erpPdvSyncFinAcrescimo && window.erpPdvSyncFinAcrescimo('.$valorJs.', '.$pctJs.');'
+        );
+    }
+
+    protected function aplicarPreviewRepasseNoTaxa(float $base, float $delta, float $pct): void
+    {
+        if (! is_array($this->finalizarCartaoTaxaPreview)) {
+            return;
+        }
+
+        $preview = $this->finalizarCartaoTaxaPreview;
+        $preview['valor_taxa'] = $delta;
+        $preview['valor_liquido'] = $base;
+        $preview['taxa_percentual'] = $pct;
+        $this->finalizarCartaoTaxaPreview = $preview;
+    }
+
+    protected function regenerarParcelasAposRepasseCartao(): void
+    {
+        $wasSyncing = $this->finalizarCartaoRepasseEmSync;
+        $this->finalizarCartaoRepasseEmSync = true;
+        try {
+            $this->gerarParcelasCartaoCanhoto();
+        } finally {
+            $this->finalizarCartaoRepasseEmSync = $wasSyncing;
+        }
+    }
+
+    protected function resetRepasseCartaoCanhotoEstado(bool $desfazerAcrescimo): void
+    {
+        if ($desfazerAcrescimo) {
+            $this->desfazerRepasseCartaoCanhoto();
+        }
+
+        $this->finalizarCartaoRepasseMarcado = false;
+        $this->finalizarCartaoRepasseDisponivel = false;
+        $this->finalizarCartaoRepasseModo = FormaPagamento::REPASSE_TAXA_NAO;
+        $this->finalizarCartaoRepasseAviso = '';
+        $this->finalizarCartaoRepasseValorAplicado = 0.0;
+        $this->finalizarCartaoRepasseBaseValor = 0.0;
+        $this->finalizarCartaoRepasseEmSync = false;
+    }
+
+    protected function atualizarValorPagamentoCartaoCanhoto(float $valor): void
+    {
+        $valorBr = ErpMoney::formatBr(round(max(0, $valor), 2));
+        $pagamentos = $this->finalizarPagamentos;
+        $atualizado = false;
+
+        foreach ($pagamentos as $i => $pagamento) {
+            if (! PdvFinalizarPagamentosHelper::precisaCanhotoPosManual($pagamento)) {
+                continue;
+            }
+            if (ErpMoney::parseBr($pagamento['valor'] ?? '0') <= 0 && $this->finalizarCartaoRepasseValorAplicado <= 0) {
+                // Ainda permite atualizar o cartão ativo após desfazer (valor pode já ter sido zerado em edge-case).
+                if ($this->finalizarCartaoRepasseBaseValor <= 0) {
+                    continue;
+                }
+            }
+
+            $pagamentos[$i]['valor'] = $valorBr;
+            $atualizado = true;
+            break;
+        }
+
+        if ($atualizado) {
+            $this->finalizarPagamentos = $pagamentos;
+        }
+    }
+
+    protected function contarCartoesPosComValor(): int
+    {
+        $n = 0;
+        foreach ($this->finalizarPagamentos as $pagamento) {
+            if (! PdvFinalizarPagamentosHelper::precisaCanhotoPosManual($pagamento)) {
+                continue;
+            }
+            if (ErpMoney::parseBr($pagamento['valor'] ?? '0') > 0) {
+                $n++;
+            }
+        }
+
+        return $n;
+    }
+
+    public function getFinalizarCartaoTaxaCadastradaProperty(): bool
+    {
+        return is_array($this->finalizarCartaoTaxaPreview)
+            && (bool) ($this->finalizarCartaoTaxaPreview["cadastrada"] ?? false);
+    }
+
+    public function getFinalizarCartaoTaxaPercentualLabelProperty(): string
+    {
+        if (! $this->finalizarCartaoTaxaCadastrada) {
+            return "";
+        }
+
+        $pct = (float) ($this->finalizarCartaoTaxaPreview["taxa_percentual"] ?? 0);
+        $texto = number_format($pct, 4, ",", "");
+        [$i, $d] = array_pad(explode(",", $texto, 2), 2, "00");
+        $d = rtrim($d, "0");
+        if (strlen($d) < 2) {
+            $d = str_pad($d, 2, "0");
+        }
+
+        return $i.",".$d."%";
+    }
+
+    public function getFinalizarCartaoTaxaOrigemLabelProperty(): string
+    {
+        if (! is_array($this->finalizarCartaoTaxaPreview)) {
+            return "";
+        }
+
+        return (string) ($this->finalizarCartaoTaxaPreview["origem"] ?? CartaoTaxaCalculoService::ORIGEM_NAO_CADASTRADA);
     }
 
     protected function validaCartaoCanhotoFinalizar(): ?string
@@ -637,6 +1358,26 @@ trait ManagesPdvFinalizarCartaoCanhoto
             return "Informe o canhoto da POS (parcelas do cartão) para Contas à Receber.";
         }
 
+        if ($this->canhotoPosControleTaxasAtivo() && ! $this->canhotoPosMaquininhaBandeiraInformados()) {
+            return "Selecione maquininha e bandeira no canhoto POS (controle de taxas habilitado).";
+        }
+
         return null;
+    }
+
+    protected function canhotoPosControleTaxasAtivo(): bool
+    {
+        $pagamento = $this->resolvePagamentoCartaoContasReceber();
+        if ($pagamento === null) {
+            return false;
+        }
+
+        return app(CartaoTaxaCalculoService::class)->formaTemControleAtivo($pagamento);
+    }
+
+    protected function canhotoPosMaquininhaBandeiraInformados(): bool
+    {
+        return trim($this->finalizarCartaoMaquininha) !== ''
+            && trim($this->finalizarCartaoBandeira) !== '';
     }
 }

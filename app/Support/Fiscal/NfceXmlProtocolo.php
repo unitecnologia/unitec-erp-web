@@ -140,6 +140,33 @@ final class NfceXmlProtocolo
         return null;
     }
 
+    /**
+     * NT 2015.002 / cStat 526: webservice de consulta situação rejeita chave com
+     * Ano-Mês atrasado mais de 6 meses em relação ao mês atual.
+     */
+    public static function chaveForaPrazoConsultaSituacao(string $chave, ?\DateTimeInterface $referencia = null): bool
+    {
+        if (preg_match('/^\d{44}$/', $chave) !== 1) {
+            return false;
+        }
+
+        $ano = 2000 + (int) substr($chave, 2, 2);
+        $mes = (int) substr($chave, 4, 2);
+
+        if ($mes < 1 || $mes > 12) {
+            return false;
+        }
+
+        $emissaoMes = new \DateTimeImmutable(sprintf('%04d-%02d-01', $ano, $mes));
+        $refMes = ($referencia !== null
+            ? \DateTimeImmutable::createFromInterface($referencia)
+            : new \DateTimeImmutable('now'))
+            ->modify('first day of this month')
+            ->setTime(0, 0);
+
+        return $emissaoMes < $refMes->modify('-6 months');
+    }
+
     private static function tag(string $xml, string $tag): string
     {
         return preg_match('/<(?:\w+:)?'.$tag.'\b[^>]*>([^<]*)<\/(?:\w+:)?'.$tag.'>/', $xml, $m) === 1

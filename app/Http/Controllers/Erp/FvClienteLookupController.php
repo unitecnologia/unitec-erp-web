@@ -19,8 +19,9 @@ class FvClienteLookupController extends Controller
         if (
             ! ErpAccess::can($user, 'vendas.access')
             && ! ErpAccess::can($user, 'forca_vendas.access')
+            && ! ErpAccess::can($user, 'pdv.access')
         ) {
-            throw new AuthorizationException('Sem permissão para a Tela de Venda.');
+            throw new AuthorizationException('Sem permissão para pesquisar clientes.');
         }
 
         $term = trim((string) $request->query('q', ''));

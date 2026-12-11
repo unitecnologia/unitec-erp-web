@@ -18,17 +18,21 @@
 
         <div class="erp-pdv-suspender-venda">
             <label class="erp-pdv-modal__label" for="erp-pdv-suspender-venda-identificador">Identificador <span class="erp-pdv-suspender-venda__opcional">(opcional)</span></label>
-            <input
-                id="erp-pdv-suspender-venda-identificador"
-                type="text"
-                wire:model.live.debounce.100ms="vendaEsperaIdentificador"
-                wire:keydown.enter.prevent="confirmarSuspenderVenda"
-                class="erp-pdv-modal__input"
-                data-erp-uppercase
-                autocomplete="off"
-                maxlength="60"
-                placeholder="Ex.: JOÃO, MARIA, BALCÃO 01"
-            >
+            {{-- wire:ignore: digitação local; evita morph Livewire apagar o texto a cada tecla. --}}
+            <div wire:ignore>
+                <input
+                    id="erp-pdv-suspender-venda-identificador"
+                    type="text"
+                    value="{{ $this->vendaEsperaIdentificador }}"
+                    x-data
+                    x-on:keydown.enter.prevent="$wire.confirmarSuspenderVenda($event.target.value)"
+                    class="erp-pdv-modal__input"
+                    data-erp-uppercase
+                    autocomplete="off"
+                    maxlength="60"
+                    placeholder="Ex.: JOÃO, MARIA, BALCÃO 01"
+                >
+            </div>
             <p class="erp-pdv-suspender-venda__hint">
                 Sem nome, aparece como SEM NOME. Cada espera tem número próprio.
             </p>
@@ -40,7 +44,8 @@
             </button>
             <button
                 type="button"
-                wire:click="confirmarSuspenderVenda"
+                x-data
+                x-on:click="$wire.confirmarSuspenderVenda(document.getElementById('erp-pdv-suspender-venda-identificador')?.value ?? '')"
                 wire:loading.attr="disabled"
                 wire:target="confirmarSuspenderVenda"
                 class="erp-pdv-caixa-modal__btn erp-pdv-caixa-modal__btn--primary"

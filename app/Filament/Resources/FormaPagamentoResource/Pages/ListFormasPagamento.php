@@ -8,6 +8,7 @@ use App\Filament\Concerns\NormalizesErpUppercaseFormData;
 use App\Filament\Resources\FormaPagamentoResource;
 use App\Filament\Resources\FormaPagamentoResource\Pages\Concerns\ManagesFormaPagamentoBandeiras;
 use App\Filament\Resources\FormaPagamentoResource\Pages\Concerns\ManagesFormaPagamentoMaquininhas;
+use App\Filament\Resources\FormaPagamentoResource\Pages\Concerns\ManagesFormaPagamentoTaxas;
 use App\Models\CaixaConta;
 use App\Models\FormaPagamento;
 use App\Models\TabelaPrazo;
@@ -29,6 +30,7 @@ class ListFormasPagamento extends ListRecords
     use InteractsWithErpSimpleListPage;
     use ManagesFormaPagamentoBandeiras;
     use ManagesFormaPagamentoMaquininhas;
+    use ManagesFormaPagamentoTaxas;
     use NormalizesErpUppercaseFormData;
 
     protected static string $resource = FormaPagamentoResource::class;
@@ -176,6 +178,7 @@ class ListFormasPagamento extends ListRecords
         }
 
         $this->resetForm();
+        $this->resetTaxasEditor();
         $this->form['codigo'] = (int) (FormaPagamento::max('codigo') ?? 0) + 1;
         $this->tipoMovimentoManual = false;
         $this->showForm = true;
@@ -206,7 +209,9 @@ class ListFormasPagamento extends ListRecords
             'descricao' => $record->descricao,
             'conta_destino_id' => $record->conta_destino_id,
             'tipo' => $record->tipo,
-            'taxa_cartao' => (float) $record->taxa_cartao,
+            'taxa_cartao' => $this->formatTaxaInput((float) $record->taxa_cartao),
+            'controle_taxas_cartao' => (bool) ($record->controle_taxas_cartao ?? false),
+            'repasse_taxa_cartao' => FormaPagamento::normalizeRepasseTaxaCartao($record->repasse_taxa_cartao ?? null),
             'prazo_cartao' => $record->prazo_cartao,
             'max_parcelas' => $record->max_parcelas,
             'intervalo_parcelas' => $record->intervalo_parcelas,
@@ -230,6 +235,7 @@ class ListFormasPagamento extends ListRecords
             'gerar_qrcode_pdv' => (bool) ($record->gerar_qrcode_pdv ?? false),
             'parcelas' => $this->normalizeParcelas($record->parcelas ?? []),
         ];
+        $this->hydrateTaxasFromForma((int) $record->id);
         $this->showForm = true;
     }
 
@@ -255,9 +261,9 @@ class ListFormasPagamento extends ListRecords
                 Rule::exists(CaixaConta::class, 'id'),
             ],
             'form.tipo' => ['nullable', Rule::in(array_keys(FormaPagamento::tipoLabels()))],
-            'form.taxa_cartao' => ['nullable', 'numeric', 'min:0'],
+            'form.taxa_cartao' => ['nullable', 'string', 'max:12', 'regex:/^\d{1,3}([.,]\d{1,4})?$/'],
             'form.prazo_cartao' => ['nullable', 'integer', 'min:0'],
-            'form.max_parcelas' => ['nullable', 'integer', 'min:0'],
+            'form.max_parcelas' => ['nullable', 'integer', 'min:0', 'max:'.\App\Models\CartaoTaxa::QTD_PARCELAS_MAX],
             'form.intervalo_parcelas' => ['nullable', 'integer', 'min:0'],
             'form.modo_prazo' => ['nullable', Rule::in(array_keys(FormaPagamento::modoPrazoLabels()))],
             'form.atalho' => ['nullable', 'string', 'max:5'],
@@ -265,6 +271,7 @@ class ListFormasPagamento extends ListRecords
         ], [
             'form.max_parcelas.min' => 'O nº máximo de parcelas deve ser zero ou maior.',
             'form.modo_prazo.in' => 'Selecione Financeiro ou Tabela de Prazo.',
+            'form.taxa_cartao.regex' => 'Informe a taxa no formato 2,99 ou 11,96.',
         ], [
             'form.codigo' => 'código',
             'form.descricao' => 'nome',
@@ -273,6 +280,7 @@ class ListFormasPagamento extends ListRecords
             'form.modo_prazo' => 'forma de definir o prazo',
             'form.conta_destino_id' => 'conta de destino',
             'form.atalho' => 'atalho',
+            'form.taxa_cartao' => 'taxa cartão',
         ])['form'];
 
         $atalhoNormalizado = FormaPagamentoAtalho::normalizar($data['atalho'] ?? null);
@@ -296,7 +304,9 @@ class ListFormasPagamento extends ListRecords
             'descricao' => mb_strtoupper(trim($data['descricao']), 'UTF-8'),
             'conta_destino_id' => $data['conta_destino_id'] ?: null,
             'tipo' => $data['tipo'] ?: null,
-            'taxa_cartao' => (float) ($data['taxa_cartao'] ?? 0),
+            'taxa_cartao' => $this->parseTaxaPercentual($data['taxa_cartao'] ?? 0),
+            'controle_taxas_cartao' => (bool) ($this->form['controle_taxas_cartao'] ?? false),
+            'repasse_taxa_cartao' => FormaPagamento::normalizeRepasseTaxaCartao($this->form['repasse_taxa_cartao'] ?? null),
             'prazo_cartao' => (int) ($data['prazo_cartao'] ?? 0),
             'max_parcelas' => (int) ($data['max_parcelas'] ?? 0),
             'intervalo_parcelas' => (int) ($data['intervalo_parcelas'] ?? 0),
@@ -317,6 +327,18 @@ class ListFormasPagamento extends ListRecords
             'gerar_qrcode_pdv' => (bool) ($this->form['gerar_qrcode_pdv'] ?? false),
             'parcelas' => $this->normalizeParcelas($this->form['parcelas'] ?? []),
         ];
+
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('formas_pagamento', 'controle_taxas_cartao')) {
+            unset($payload['controle_taxas_cartao']);
+        }
+
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('formas_pagamento', 'repasse_taxa_cartao')) {
+            unset($payload['repasse_taxa_cartao']);
+        }
+
+        if (! (bool) ($payload['controle_taxas_cartao'] ?? false) && array_key_exists('repasse_taxa_cartao', $payload)) {
+            $payload['repasse_taxa_cartao'] = FormaPagamento::REPASSE_TAXA_NAO;
+        }
 
         if (! \Illuminate\Support\Facades\Schema::hasColumn('formas_pagamento', 'considerar_a_vista')) {
             unset($payload['considerar_a_vista']);
@@ -368,6 +390,7 @@ class ListFormasPagamento extends ListRecords
         }
 
         $this->syncTabelasPrazo($formaId, $payload['parcelas']);
+        $this->syncCartaoTaxas((int) $formaId);
 
         $this->closeForm();
         $this->clearListSelection();
@@ -377,27 +400,6 @@ class ListFormasPagamento extends ListRecords
             ->title('Forma de pagamento gravada.')
             ->success()
             ->send();
-    }
-
-    public function updatedFormTipo(mixed $value): void
-    {
-        // Só sugere na criação; edição e escolha manual não são sobrescritas.
-        if ($this->formId !== null) {
-            return;
-        }
-
-        $tipo = is_string($value) ? mb_strtolower(trim($value), 'UTF-8') : '';
-
-        if (! $this->tipoMovimentoManual) {
-            $this->form['tipo_movimento'] = $tipo !== ''
-                ? FormaPagamento::defaultTipoMovimento($tipo)
-                : 'nenhum';
-        }
-
-        // Novos cadastros: TROCA sugere "Não pagar comissão" (pode desmarcar).
-        if ($tipo === 'troca') {
-            $this->form['nao_pagar_comissao'] = true;
-        }
     }
 
     public function updatedFormTipoMovimento(mixed $value): void
@@ -479,8 +481,45 @@ class ListFormasPagamento extends ListRecords
     {
         $this->closeBandeiraForm();
         $this->closeMaquininhaForm();
+        $this->resetTaxasEditor();
         $this->showForm = false;
         $this->resetForm();
+    }
+
+    public function updatedFormControleTaxasCartao(mixed $value): void
+    {
+        if (filter_var($value, FILTER_VALIDATE_BOOLEAN)) {
+            $this->carregarEditorDoMapa();
+        }
+    }
+
+    public function updatedFormTipo(mixed $value): void
+    {
+        // Só sugere na criação; edição e escolha manual não são sobrescritas.
+        if ($this->formId === null) {
+            $tipo = is_string($value) ? mb_strtolower(trim($value), 'UTF-8') : '';
+
+            if (! $this->tipoMovimentoManual) {
+                $this->form['tipo_movimento'] = $tipo !== ''
+                    ? FormaPagamento::defaultTipoMovimento($tipo)
+                    : 'nenhum';
+            }
+
+            // Novos cadastros: TROCA sugere "Não pagar comissão" (pode desmarcar).
+            if ($tipo === 'troca') {
+                $this->form['nao_pagar_comissao'] = true;
+            }
+        }
+
+        $this->persistEditorNoMapa();
+        $this->carregarEditorDoMapa();
+    }
+
+    public function updatedFormMaxParcelas(mixed $value): void
+    {
+        $this->persistEditorNoMapa();
+        $this->garantirTaxasEditorAbaValida();
+        $this->carregarEditorDoMapa();
     }
 
     public function deleteFormaPagamento(): void
@@ -503,7 +542,9 @@ class ListFormasPagamento extends ListRecords
             'descricao' => '',
             'conta_destino_id' => null,
             'tipo' => null,
-            'taxa_cartao' => 0,
+            'taxa_cartao' => '0,00',
+            'controle_taxas_cartao' => false,
+            'repasse_taxa_cartao' => FormaPagamento::REPASSE_TAXA_NAO,
             'prazo_cartao' => 0,
             'max_parcelas' => 1,
             'intervalo_parcelas' => 30,

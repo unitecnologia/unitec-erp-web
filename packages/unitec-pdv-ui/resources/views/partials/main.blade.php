@@ -216,11 +216,24 @@
                     looksLikeDescription(value) {
                         return /[A-Za-zÀ-ÿ]/.test(String(value ?? ''));
                     },
+                    isReferenciaPrefix(value) {
+                        return /^\s*=/.test(String(value ?? ''));
+                    },
+                    shouldLiveSyncSearch(value) {
+                        const v = String(value ?? '');
+                        if (v === '') {
+                            return true;
+                        }
+                        // =ref (também alfanumérica) e numérico puro: só Enter/HotPath.
+                        if (this.isReferenciaPrefix(v) || ! this.looksLikeDescription(v)) {
+                            return false;
+                        }
+                        return true;
+                    },
                     syncDescriptionSearch() {
                         const value = String(this.$refs.codigo ? this.$refs.codigo.value : (this.q ?? ''));
                         this.q = value;
-                        // Empty clears Livewire filter; skip live sync only for pure numeric (barcode).
-                        if (value !== '' && ! this.looksLikeDescription(value)) {
+                        if (! this.shouldLiveSyncSearch(value)) {
                             return;
                         }
                         if (this.$wire && typeof this.$wire.set === 'function') {
@@ -239,6 +252,27 @@
                             window.enqueuePdvScan?.('', { allowEmpty: true });
                             return;
                         }
+                        // Lista de descrição aberta: lança o selecionado por product_id
+                        // (sem HotPath/lookup exato). Código/barras/= seguem o bip.
+                        const consulta = document.querySelector('#erp-pdv-grid-wrap .erp-pdv__grid--consulta');
+                        if (
+                            consulta
+                            && this.looksLikeDescription(codigo)
+                            && ! this.isReferenciaPrefix(codigo)
+                            && ! codigo.includes('*')
+                            && this.$wire
+                            && typeof this.$wire.beginLaunchFromSearch === 'function'
+                        ) {
+                            const selected = consulta.querySelector('.erp-pdv__grid-row--selected');
+                            let index = selected
+                                ? Number.parseInt(String(selected.dataset.index ?? '0'), 10)
+                                : 0;
+                            if (! Number.isFinite(index) || index < 0) {
+                                index = 0;
+                            }
+                            this.$wire.beginLaunchFromSearch(index);
+                            return;
+                        }
                         window.enqueuePdvScan?.(codigo);
                     },
                     init() {
@@ -250,8 +284,8 @@
                         if (this.$wire && typeof this.$wire.$watch === 'function') {
                             this.$wire.$watch('pdvSearch', (value) => {
                                 const next = String(value ?? '');
-                                // Allow empty so PHP clears (Esc / after launch) keep the input aligned.
-                                if (next !== '' && ! this.looksLikeDescription(next)) {
+                                // Espelha limpeza/descrição. Não sobrescreve =ref nem numérico local.
+                                if (next !== '' && ! this.shouldLiveSyncSearch(next)) {
                                     return;
                                 }
                                 if (this.q === next) {
@@ -455,11 +489,51 @@
     <span class="erp-pdv__status-empresa" title="{{ $this->pdvStatusBar['empresa'] ?? '—' }}">
         Empresa: {{ $this->pdvStatusBar['empresa'] ?? '—' }}
     </span>
-    <span>Conta: {{ $this->pdvStatusBar['conta'] }}</span>
     <span>Usuário: {{ $this->pdvStatusBar['usuario'] }}</span>
-    <span>Vendedor: {{ $this->pdvStatusBar['vendedor'] }}</span>
-    @if ($this->pdvHabilitarTabelaPreco)
-        <span>Tab.Preço: {{ $this->pdvStatusBar['tabela_preco'] }}</span>
+    <span title="Use F2 ou Opções para abrir/fechar o caixa">
+        Caixa: {{ $this->pdvStatusBar['caixa'] ?? ($this->pdvStatusBar['conta'] ?? '—') }}
+    </span>
+    @if (! empty($this->pdvStatusBar['vendedor_editavel']))
+        <span
+            class="erp-pdv__status-action"
+            role="button"
+            tabindex="0"
+            wire:click="openStatusVendedorModal"
+            wire:keydown.enter.prevent="openStatusVendedorModal"
+            title="Alterar vendedor da venda"
+        >Vendedor: {{ $this->pdvStatusBar['vendedor'] ?? '—' }}</span>
+    @else
+        <span title="Abra o caixa para alterar o vendedor">
+            Vendedor: {{ $this->pdvStatusBar['vendedor'] ?? '—' }}
+        </span>
+    @endif
+    @if (! empty($this->pdvStatusBar['estoque_editavel']))
+        <span
+            class="erp-pdv__status-action"
+            role="button"
+            tabindex="0"
+            wire:click="openStatusEstoqueModal"
+            wire:keydown.enter.prevent="openStatusEstoqueModal"
+            title="Alterar estoque da venda"
+        >Estoque: {{ $this->pdvStatusBar['estoque'] ?? '—' }}</span>
+    @else
+        <span title="{{ $this->caixaAberto ? 'Estoque bloqueado com itens no cupom' : 'Abra o caixa para alterar o estoque' }}">
+            Estoque: {{ $this->pdvStatusBar['estoque'] ?? '—' }}
+        </span>
+    @endif
+    @if (! empty($this->pdvStatusBar['tabela_editavel']))
+        <span
+            class="erp-pdv__status-action"
+            role="button"
+            tabindex="0"
+            wire:click="openTabelaPrecoModal"
+            wire:keydown.enter.prevent="openTabelaPrecoModal"
+            title="Alterar tabela de preço"
+        >Tabela: {{ $this->pdvStatusBar['tabela_preco'] ?? '—' }}</span>
+    @else
+        <span title="{{ $this->pdvHabilitarTabelaPreco ? 'Abra o caixa para alterar a tabela' : 'Tabela de preço desabilitada nos parâmetros' }}">
+            Tabela: {{ $this->pdvStatusBar['tabela_preco'] ?? '—' }}
+        </span>
     @endif
     <span id="erp-pdv-status-clock">Data/Hora: {{ $this->pdvStatusBar['data_hora'] }}</span>
     <span class="erp-pdv__status-keys" aria-label="Indicadores do teclado">

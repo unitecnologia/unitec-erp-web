@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Erp;
 
 use App\Models\Empresa;
 use App\Models\PdvVenda;
+use App\Support\Erp\Pdv\PdvConfig;
 use App\Support\Erp\Pdv\PdvDavCupomLayout;
 use App\Support\Erp\Pdv\PdvPedidoReportData;
 use Illuminate\Http\Request;
@@ -51,6 +52,8 @@ class PdvCupomReportController
         }
 
         $printedAt = now();
+        $pdvConfig = PdvConfig::make(terminal: $terminal);
+        $chars = $pdvConfig->larguraBobinaChars();
 
         return view('reports.pdv-cupom', [
             'venda' => $venda,
@@ -59,7 +62,8 @@ class PdvCupomReportController
             'autoPrint' => $autoPrint,
             'copias' => $copias,
             'printedAt' => $printedAt,
-            'layout' => PdvDavCupomLayout::build($venda, $empresa, $printedAt),
+            'bobinaMm' => $pdvConfig->larguraBobinaMm(),
+            'layout' => PdvDavCupomLayout::build($venda, $empresa, $printedAt, $chars),
         ]);
     }
 }

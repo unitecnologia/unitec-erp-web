@@ -111,6 +111,10 @@ final class NfeImpostosXmlBuilderTest extends TestCase
         $this->assertStringContainsString('<vICMS>14.40</vICMS>', $xml);
         $this->assertStringContainsString('<IPITrib>', $xml);
         $this->assertStringContainsString('<vIPI>14.40</vIPI>', $xml);
+        $this->assertMatchesRegularExpression(
+            '/<IPI><cEnq>999<\/cEnq><IPITrib><CST>99<\/CST><vBC>120\.00<\/vBC><pIPI>12\.00<\/pIPI><vIPI>14\.40<\/vIPI><\/IPITrib><\/IPI>/',
+            $xml,
+        );
         $this->assertStringContainsString('<PISAliq>', $xml);
         $this->assertStringContainsString('<vPIS>1.98</vPIS>', $xml);
         $this->assertStringContainsString('<COFINSAliq>', $xml);
@@ -129,15 +133,19 @@ final class NfeImpostosXmlBuilderTest extends TestCase
             vIcms: 0,
             pIcms: 12,
             crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
         ));
 
         $built = $builder->build($request);
         $xml = $built['dom']->saveXML() ?: '';
 
-        $this->assertStringContainsString('<ICMSSN900>', $xml);
+        $this->assertMatchesRegularExpression(
+            '/<ICMSSN900><orig>0<\/orig><CSOSN>900<\/CSOSN><\/ICMSSN900>/',
+            $xml,
+        );
         $this->assertStringNotContainsString('<modBC>', $xml);
         $this->assertStringNotContainsString('<pICMS>', $xml);
-        $this->assertStringNotContainsString('<vICMS>', $xml);
     }
 
     public function test_icmssn102_com_base_sem_icms_nao_soma_vbc_no_total(): void
@@ -150,6 +158,8 @@ final class NfeImpostosXmlBuilderTest extends TestCase
             vIcms: 0,
             pIcms: 0,
             crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
         ));
 
         $built = $builder->build($request);
@@ -177,6 +187,8 @@ final class NfeImpostosXmlBuilderTest extends TestCase
             crt: 3,
             pRedBc: 29.412,
             modBc: '3',
+            cstPis: '07',
+            cstCofins: '07',
         ));
 
         $built = $builder->build($request);
@@ -185,6 +197,79 @@ final class NfeImpostosXmlBuilderTest extends TestCase
         $this->assertStringContainsString('<ICMS20>', $xml);
         $this->assertMatchesRegularExpression(
             '/<ICMS20>.*?<modBC>3<\/modBC><pRedBC>29\.4120<\/pRedBC><vBC>70\.59<\/vBC><pICMS>17\.0000<\/pICMS><vICMS>12\.00<\/vICMS>.*?<\/ICMS20>/s',
+            $xml,
+        );
+    }
+
+    public function test_icmssn500_sem_st_retida_omite_sequencia_vicmsstret(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '500',
+            crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertMatchesRegularExpression(
+            '/<ICMSSN500><orig>0<\/orig><CSOSN>500<\/CSOSN><\/ICMSSN500>/',
+            $xml,
+        );
+        $this->assertStringNotContainsString('<vBCSTRet>', $xml);
+        $this->assertStringNotContainsString('<pST>', $xml);
+        $this->assertStringNotContainsString('<vICMSSTRet>', $xml);
+    }
+
+    public function test_icmssn500_com_st_retida_emite_pst_antes_de_vicmsstret(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '500',
+            crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
+            vBcStRet: 1400.00,
+            pStRet: 20.0,
+            vIcmsSubstituto: 120.00,
+            vIcmsStRet: 132.00,
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertMatchesRegularExpression(
+            '/<ICMSSN500><orig>0<\/orig><CSOSN>500<\/CSOSN>'
+            .'<vBCSTRet>1400\.00<\/vBCSTRet><pST>20\.0000<\/pST>'
+            .'<vICMSSubstituto>120\.00<\/vICMSSubstituto><vICMSSTRet>132\.00<\/vICMSSTRet>'
+            .'<\/ICMSSN500>/',
+            $xml,
+        );
+    }
+
+    public function test_icms60_com_st_retida_sem_pst_ainda_emite_pst_obrigatorio(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '102',
+            cstIcms: '60',
+            crt: 3,
+            cstPis: '07',
+            cstCofins: '07',
+            vBcStRet: 100.00,
+            pStRet: 0.0,
+            vIcmsStRet: 18.00,
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertMatchesRegularExpression(
+            '/<ICMS60><orig>0<\/orig><CST>60<\/CST>'
+            .'<vBCSTRet>100\.00<\/vBCSTRet><pST>0\.0000<\/pST><vICMSSTRet>18\.00<\/vICMSSTRet>'
+            .'<\/ICMS60>/',
             $xml,
         );
     }
@@ -201,6 +286,8 @@ final class NfeImpostosXmlBuilderTest extends TestCase
             crt: 4,
             pRedBc: 29.412,
             modBc: '3',
+            cstPis: '07',
+            cstCofins: '07',
         ));
 
         $built = $builder->build($request);
@@ -213,14 +300,271 @@ final class NfeImpostosXmlBuilderTest extends TestCase
         );
     }
 
+    public function test_csosn900_ipi_zerado_cst_53_nao_gera_ipitrib(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '900',
+            crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
+            cstIpi: '53',
+            vBcIpi: 120,
+            pIpi: 0,
+            vIpi: 0,
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertStringContainsString('<ICMSSN900>', $xml);
+        $this->assertStringNotContainsString('<IPITrib>', $xml);
+        $this->assertStringNotContainsString('<impostoDevol>', $xml);
+        $this->assertMatchesRegularExpression(
+            '/<IPI><cEnq>999<\/cEnq><IPINT><CST>53<\/CST><\/IPINT><\/IPI>/',
+            $xml,
+        );
+        $this->assertMatchesRegularExpression('/<vIPI>0\.00<\/vIPI>/', $xml);
+        $this->assertMatchesRegularExpression('/<vIPIDevol>0\.00<\/vIPIDevol>/', $xml);
+    }
+
+    public function test_cst_ipi_53_com_valor_nao_usa_ipitrib(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '900',
+            crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
+            cstIpi: '053',
+            vIpi: 5,
+            pIpi: 5,
+            vBcIpi: 100,
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertStringNotContainsString('<IPITrib>', $xml);
+        $this->assertStringNotContainsString('<impostoDevol>', $xml);
+        $this->assertMatchesRegularExpression(
+            '/<IPI><cEnq>999<\/cEnq><IPINT><CST>53<\/CST><\/IPINT><\/IPI>/',
+            $xml,
+        );
+        $this->assertMatchesRegularExpression('/<vIPI>5\.00<\/vIPI>/', $xml);
+        $this->assertMatchesRegularExpression('/<vIPIDevol>0\.00<\/vIPIDevol>/', $xml);
+    }
+
+    public function test_cst_ipi_53_com_enq_do_produto_gera_ipint(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '900',
+            crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
+            cstIpi: '53',
+            cEnqIpi: '301',
+            vIpi: 0,
+            pIpi: 5,
+            vBcIpi: 0,
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertStringNotContainsString('<IPITrib>', $xml);
+        $this->assertMatchesRegularExpression(
+            '/<IPI><cEnq>301<\/cEnq><IPINT><CST>53<\/CST><\/IPINT><\/IPI>/',
+            $xml,
+        );
+    }
+
+    public function test_ipi_tributado_zerado_no_xml_inclui_cenq_e_campos(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '900',
+            crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
+            cstIpi: '99',
+            cEnqIpi: '999',
+            vBcIpi: 80,
+            pIpi: 0,
+            vIpi: 1.5,
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertMatchesRegularExpression(
+            '/<IPI><cEnq>999<\/cEnq><IPITrib><CST>99<\/CST><vBC>80\.00<\/vBC><pIPI>0\.00<\/pIPI><vIPI>1\.50<\/vIPI><\/IPITrib><\/IPI>/',
+            $xml,
+        );
+        $this->assertStringNotContainsString('<impostoDevol>', $xml);
+    }
+
+    public function test_cst_53_zerado_com_cenq_999_gera_ipint(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '900',
+            crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
+            cstIpi: '53',
+            cEnqIpi: '999',
+            vBcIpi: 0,
+            pIpi: 0,
+            vIpi: 0,
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertStringNotContainsString('<IPITrib>', $xml);
+        $this->assertMatchesRegularExpression(
+            '/<IPI><cEnq>999<\/cEnq><IPINT><CST>53<\/CST><\/IPINT><\/IPI>/',
+            $xml,
+        );
+    }
+
+    public function test_cst_99_zerado_mantem_ipitrib_da_operacao(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '900',
+            crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
+            cstIpi: '99',
+            vBcIpi: 0,
+            pIpi: 0,
+            vIpi: 0,
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertMatchesRegularExpression(
+            '/<IPI><cEnq>999<\/cEnq><IPITrib><CST>99<\/CST><vBC>0\.00<\/vBC><pIPI>0\.00<\/pIPI><vIPI>0\.00<\/vIPI><\/IPITrib><\/IPI>/',
+            $xml,
+        );
+    }
+
+    public function test_sem_cst_ipi_e_sem_valor_nao_gera_grupo(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(new ItemImpostoDto(
+            origem: 0,
+            csosn: '900',
+            crt: 1,
+            cstPis: '07',
+            cstCofins: '07',
+        ));
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertStringNotContainsString('<IPI>', $xml);
+        $this->assertStringNotContainsString('<impostoDevol>', $xml);
+    }
+
+    public function test_devolucao_cst_53_leva_ipi_para_imposto_devol_sem_duplicar(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(
+            new ItemImpostoDto(
+                origem: 0,
+                csosn: '900',
+                crt: 1,
+                cstPis: '07',
+                cstCofins: '07',
+                cstIpi: '53',
+                vIpi: 0,
+                pIpi: 0,
+                vBcIpi: 0,
+                vIpiDevol: 22.49,
+                pDevol: 100,
+            ),
+            finNFe: 4,
+            valorUnitario: 540.64,
+            desconto: 108.13,
+            valorNota: 455.00,
+        );
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertMatchesRegularExpression(
+            '/<IPI><cEnq>999<\/cEnq><IPINT><CST>53<\/CST><\/IPINT><\/IPI>/',
+            $xml,
+        );
+        $this->assertStringNotContainsString('<IPITrib>', $xml);
+        $this->assertStringNotContainsString('<vIPI>22.49</vIPI>', $xml);
+        $this->assertMatchesRegularExpression(
+            '/<impostoDevol><pDevol>100\.00<\/pDevol><IPI><vIPIDevol>22\.49<\/vIPIDevol><\/IPI><\/impostoDevol>/',
+            $xml,
+        );
+        $this->assertSame(2, preg_match_all('/<vIPIDevol>22\.49<\/vIPIDevol>/', $xml));
+        $this->assertMatchesRegularExpression('/<vIPI>0\.00<\/vIPI>/', $xml);
+        $this->assertMatchesRegularExpression('/<vNF>455\.00<\/vNF>/', $xml);
+    }
+
+    public function test_devolucao_cst_99_preserva_cst_e_nao_soma_ipi_duas_vezes(): void
+    {
+        $builder = new NfeXmlBuilder();
+        $request = $this->makeSimpleNfeRequest(
+            new ItemImpostoDto(
+                origem: 0,
+                csosn: '900',
+                crt: 1,
+                cstPis: '07',
+                cstCofins: '07',
+                cstIpi: '99',
+                vIpi: 0,
+                pIpi: 0,
+                vBcIpi: 0,
+                vIpiDevol: 22.49,
+                pDevol: 20,
+            ),
+            finNFe: 4,
+            valorUnitario: 540.64,
+            desconto: 108.13,
+            valorNota: 455.00,
+        );
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertMatchesRegularExpression(
+            '/<IPITrib><CST>99<\/CST><vBC>0\.00<\/vBC><pIPI>0\.00<\/pIPI><vIPI>0\.00<\/vIPI><\/IPITrib>/',
+            $xml,
+        );
+        $this->assertStringNotContainsString('<vIPI>22.49</vIPI>', $xml);
+        $this->assertMatchesRegularExpression(
+            '/<impostoDevol><pDevol>20\.00<\/pDevol><IPI><vIPIDevol>22\.49<\/vIPIDevol><\/IPI><\/impostoDevol>/',
+            $xml,
+        );
+        $this->assertMatchesRegularExpression('/<vIPIDevol>22\.49<\/vIPIDevol>/', $xml);
+        $this->assertMatchesRegularExpression('/<vNF>455\.00<\/vNF>/', $xml);
+        $this->assertStringNotContainsString('<vNF>477.49</vNF>', $xml);
+    }
+
     /**
      * @param  list<ItemDto>|ItemImpostoDto  $itensOrImposto
      */
-    private function makeSimpleNfeRequest(ItemImpostoDto|array $itensOrImposto): EmitirNfeRequest
-    {
+    private function makeSimpleNfeRequest(
+        ItemImpostoDto|array $itensOrImposto,
+        int $finNFe = 1,
+        float $valorUnitario = 120.0,
+        float $desconto = 0.0,
+        ?float $valorNota = null,
+    ): EmitirNfeRequest {
         $imposto = $itensOrImposto instanceof ItemImpostoDto
             ? $itensOrImposto
             : $itensOrImposto[0]->imposto;
+
+        $valorProdutos = round($valorUnitario, 2);
+        $valorNota ??= round($valorProdutos - $desconto, 2);
 
         return new EmitirNfeRequest(
             certificate: new Certificate('key', 'cert', '22469772000100'),
@@ -270,18 +614,20 @@ final class NfeImpostosXmlBuilderTest extends TestCase
                     cfop: '5102',
                     unidade: 'UN',
                     quantidade: 1,
-                    valorUnitario: 120,
-                    valorTotal: 120,
+                    valorUnitario: $valorUnitario,
+                    valorTotal: $valorProdutos,
                     imposto: $imposto,
+                    desconto: $desconto,
                 ),
             ],
-            valorProdutos: 120,
-            valorNota: 120,
+            valorProdutos: $valorProdutos,
+            valorNota: $valorNota,
+            valorDesconto: $desconto,
             idDest: 1,
             indFinal: 1,
-            finNFe: 1,
+            finNFe: $finNFe,
             modFrete: 9,
-            pagamentos: [new PagamentoDto('01', 120)],
+            pagamentos: [new PagamentoDto('01', $valorNota)],
             homologacao: true,
         );
     }

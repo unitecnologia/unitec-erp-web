@@ -7,6 +7,12 @@ use Illuminate\Support\Facades\Storage;
 
 final class ProductPhotoUrl
 {
+    /** Miniatura cacheada (96–128px); original permanece intacto. */
+    public static function thumbForPath(?string $path, int $maxEdge = 128): ?string
+    {
+        return ProductPhotoThumb::urlForPath($path, $maxEdge);
+    }
+
     public static function forPath(?string $path, bool $cacheBust = true): ?string
     {
         if (blank($path)) {

@@ -4,10 +4,11 @@ namespace App\Support\Erp\Pdv;
 
 use App\Models\Empresa;
 use App\Models\PlanoConta;
-use App\Models\PriceTable;
 use App\Models\Terminal;
 use App\Support\Erp\Balanca\BalancaEtiquetaLayout;
 use App\Support\Erp\EmpresaParametros;
+use App\Support\Erp\Printing\EscPos\EscPosBobinaLargura;
+use App\Support\Erp\ProductTabelaPrecoService;
 use Illuminate\Support\Facades\Auth;
 
 final class PdvConfig
@@ -258,10 +259,8 @@ final class PdvConfig
             return (int) $sessionId;
         }
 
-        return PriceTable::query()
-            ->where('ativo', true)
-            ->where('codigo', '1')
-            ->value('id');
+        return app(ProductTabelaPrecoService::class)
+            ->tabelaIdDoNivel(ProductTabelaPrecoService::NIVEL_VAREJO);
     }
 
     /** Modelo de etiqueta de balança (1–5). */
@@ -348,6 +347,20 @@ final class PdvConfig
         $nome = trim((string) ($this->terminal?->impressora_nome ?? ''));
 
         return $nome !== '' ? $nome : null;
+    }
+
+    /**
+     * Colunas da bobina (Font A): tamanho_fonte (opcional) → largura_bobina → nome impressora → 48.
+     */
+    public function larguraBobinaChars(): int
+    {
+        return EscPosBobinaLargura::chars($this->terminal, $this->impressoraNome());
+    }
+
+    /** mm da bobina para layout HTML (58 ou 80). */
+    public function larguraBobinaMm(): int
+    {
+        return EscPosBobinaLargura::mm($this->terminal, $this->impressoraNome());
     }
 
     public function pedidoA4(): bool

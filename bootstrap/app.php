@@ -42,6 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'vendasinternas.device' => \App\Http\Middleware\EnsureVendasInternasDeviceApproved::class,
             'vendasinternas.device.user' => \App\Http\Middleware\EnsureVendasInternasDeviceUser::class,
             'unitecos.device' => \App\Http\Middleware\EnsureUnitecOsDeviceApproved::class,
+            'unitecos.device.user' => \App\Http\Middleware\EnsureUnitecOsDeviceUser::class,
             'entregas.device' => \App\Http\Middleware\EnsureEntregasDeviceApproved::class,
             'mesas.device' => \App\Http\Middleware\EnsureMesasDeviceApproved::class,
             'mesas.user' => \App\Http\Middleware\EnsureMesasAppUser::class,

@@ -4,7 +4,8 @@
     <meta charset="utf-8">
     <title>{{ $pageTitle ?? ('NFC-e #' . str_pad((string) $venda->numero, 6, '0', STR_PAD_LEFT)) }}</title>
     <style>
-        @page { margin: 4mm; size: 80mm auto; }
+        @php($bobinaMm = (int) ($bobinaMm ?? ((($bobinaWidth ?? 48) <= 32) ? 58 : 80)))
+        @page { margin: 4mm; size: {{ $bobinaMm }}mm auto; }
         * { box-sizing: border-box; }
         body {
             font-family: 'Courier New', Courier, monospace;
@@ -12,7 +13,7 @@
             color: #111;
             margin: 0;
             padding: 8px;
-            max-width: 80mm;
+            max-width: {{ $bobinaMm }}mm;
             line-height: 1.3;
         }
         h1, h2 {
@@ -21,21 +22,23 @@
             font-size: 11px;
             line-height: 1.3;
         }
-        .simulado {
-            margin: 4px 0 6px;
-            padding: 3px 5px;
-            border: 1px dashed #000;
-            text-align: center;
-            font-weight: 700;
-            font-size: 9px;
-        }
-        .simulado--real { border-style: solid; }
         .meta {
             margin-bottom: 6px;
             line-height: 1.3;
             text-align: center;
         }
         .meta--left { text-align: left; }
+        .meta--info {
+            text-align: left;
+            margin: 4px 0 6px;
+            white-space: pre-wrap;
+        }
+        .meta--info .info-line { margin: 0; }
+        .meta--info .info-line--title {
+            font-weight: 700;
+            text-align: center;
+            margin-bottom: 2px;
+        }
         .divider {
             border-top: 1px dashed #333;
             margin: 6px 0;
@@ -43,12 +46,10 @@
         .itens {
             margin: 0 0 4px;
             white-space: pre;
-            font-size: 8.5px;
+            font-size: 9px;
             letter-spacing: -0.02em;
             line-height: 1.22;
-            transform: scaleX(0.94);
-            transform-origin: left center;
-            width: 106.4%;
+            /* Sem transform: scaleX — em drivers térmicos a seção de itens saía em branco. */
         }
         .itens .hdr {
             font-weight: 700;
@@ -161,33 +162,18 @@
             @endif
         </div>
 
-        <div @class(['simulado', 'simulado--real' => empty($simulada)])>{{ $ambienteLabel }}</div>
-
-        <h2>DANFE NFC-e — Documento Auxiliar</h2>
-        <div class="meta">
-            <div>{{ $modoLabel }}</div>
-            <div>{{ $statusLabel }}</div>
-            <div>Emissão: {{ $dataEmissao }} {{ $horaEmissao }}</div>
-            <div>Operador: {{ $usuario }}</div>
-            @if (filled($numeroPedido ?? null))
-                <div>Número: {{ $numeroPedido }}</div>
-            @endif
-            <div>DAV: {{ $numeroPdv ?? str_pad((string) $venda->numero, 6, '0', STR_PAD_LEFT) }}</div>
-            @if (filled($vendedorNome ?? null))
-                <div>Vendedor: {{ $vendedorNome }}</div>
-            @endif
-            @if ($consumidorNome ?? null)
-                <div>Consumidor: {{ $consumidorNome }}</div>
-                @if (filled($consumidorEndereco ?? null))
-                    <div>Endereço: {{ $consumidorEndereco }}</div>
-                @endif
-            @endif
+        <div class="meta meta--info">
+            @foreach (($infoHeaderLines ?? []) as $index => $infoLine)
+                <div @class(['info-line', 'info-line--title' => $index === 0])>{{ $infoLine }}</div>
+            @endforeach
         </div>
 
         <div class="divider"></div>
 
         <div class="itens">
-            <div class="hdr">{{ $itemHeader }}</div>
+            @foreach (($itemHeaderLines ?? [$itemHeader]) as $hdrLinha)
+                <div class="hdr">{{ $hdrLinha }}</div>
+            @endforeach
             @foreach ($itemLines as $index => $linhas)
                 @foreach ($linhas as $linha)
                     <div class="row">{{ $linha }}</div>

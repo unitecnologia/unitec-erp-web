@@ -664,10 +664,10 @@
                     <div class="erp-nfe-actions erp-nfe-lancamento-modal__toolbar-actions">
                         <button
                             type="button"
-                            wire:click="saveNfe"
                             class="erp-nfe-actions__btn erp-nfe-lancamento-modal__tool-btn--save"
                             title="Gravar"
                             data-erp-key="F2"
+                            data-erp-nfe-gravar
                         >
                             <span class="erp-nfe-actions__icon erp-nfe-actions__icon--new">+</span>
                             <span class="erp-nfe-actions__label"><kbd>F2</kbd> | Gravar</span>
@@ -675,7 +675,6 @@
 
                         <button
                             type="button"
-                            wire:click="transmitNfe"
                             @class([
                                 'erp-nfe-actions__btn',
                                 'is-warning' => $this->nfeModalTransmitClienteIncompleto(),
@@ -686,8 +685,8 @@
                             data-erp-key="F3"
                         >
                             <span class="erp-nfe-actions__icon">📡</span>
-                            <span wire:loading.remove wire:target="transmitNfe" class="erp-nfe-actions__label"><kbd>F3</kbd> | Transmitir</span>
-                            <span wire:loading wire:target="transmitNfe" class="erp-nfe-actions__label">Transmitindo…</span>
+                            <span wire:loading.remove wire:target="transmitNfeWithPendingTotais, transmitNfe" class="erp-nfe-actions__label"><kbd>F3</kbd> | Transmitir</span>
+                            <span wire:loading wire:target="transmitNfeWithPendingTotais, transmitNfe" class="erp-nfe-actions__label">Transmitindo…</span>
                         </button>
 
                         <button

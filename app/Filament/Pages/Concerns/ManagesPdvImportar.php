@@ -656,7 +656,12 @@ trait ManagesPdvImportar
                 $motivo = 'quantidade inválida';
             }
 
-            if ($motivo === null && $validator->validaEstoque($product, $quantidade, $gradeId)) {
+            if ($motivo === null && $validator->validaEstoque(
+                $product,
+                $quantidade,
+                $gradeId,
+                $this->pdvEstoqueId ? (int) $this->pdvEstoqueId : null,
+            )) {
                 $motivo = 'sem estoque';
             }
 

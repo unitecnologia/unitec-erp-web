@@ -17,6 +17,8 @@ final class IbscbsImpostoFactory
         float $vTotTrib = 0.0,
         int $crt = 1,
         ?DateTimeInterface $dataEmissao = null,
+        bool $ipiDevolvido = false,
+        ?float $pDevol = null,
     ): ItemImpostoDto {
         $product = $item->product;
         $csosnNorm = self::digits($csosn, 3) ?: self::digits((string) ($item->csosn ?? ''), 3) ?: '102';
@@ -163,6 +165,22 @@ final class IbscbsImpostoFactory
             $vFcpStRet = 0.0;
         }
 
+        $vIpi = round((float) ($item->valor_ipi ?? 0), 2);
+        $pIpi = (float) ($item->aliq_ipi ?? 0);
+        $vBcIpi = round((float) ($item->base_ipi ?? 0), 2);
+        $vIpiDevol = 0.0;
+        $pDevolXml = null;
+        if ($ipiDevolvido && $vIpi > 0) {
+            $vIpiDevol = $vIpi;
+            $pDevolXml = $pDevol !== null && $pDevol > 0 ? min(100.0, round($pDevol, 2)) : 100.0;
+            if ($pDevolXml < 0.01) {
+                $pDevolXml = 0.01;
+            }
+            $vIpi = 0.0;
+            $pIpi = 0.0;
+            $vBcIpi = 0.0;
+        }
+
         return new ItemImpostoDto(
             origem: $origem,
             csosn: $csosnNorm,
@@ -190,10 +208,13 @@ final class IbscbsImpostoFactory
             pCofins: $pCofins,
             vBcCofins: $vBcCofins,
             cstCofins: $cstCofins,
-            vIpi: round((float) ($item->valor_ipi ?? 0), 2),
-            pIpi: (float) ($item->aliq_ipi ?? 0),
-            vBcIpi: round((float) ($item->base_ipi ?? 0), 2),
-            cstIpi: self::optionalDigits((string) ($item->cst_ipi ?? ''), 2),
+            vIpi: $vIpi,
+            pIpi: $pIpi,
+            vBcIpi: $vBcIpi,
+            cstIpi: self::cstIpiInformado((string) ($item->cst_ipi ?? '')),
+            cEnqIpi: self::codigoEnquadramentoIpi((string) ($product?->cod_enq_ipi ?? '')),
+            vIpiDevol: $vIpiDevol,
+            pDevol: $pDevolXml,
             vIcmsDeson: round((float) ($item->valor_desoneracao ?? 0), 2),
             motivoDesoneracao: filled($item->motivo_desoneracao) ? (string) $item->motivo_desoneracao : null,
             indDeduzDeson: self::resolveIndDeduzDeson($item),
@@ -472,6 +493,28 @@ final class IbscbsImpostoFactory
         $digits = self::digits($value, $pad);
 
         return $digits !== '' ? $digits : null;
+    }
+
+    /** CST IPI cru (2 ou 3 dígitos). O XML usa os 2 últimos — "053" é 53, não 05. */
+    private static function cstIpiInformado(string $value): ?string
+    {
+        $digits = preg_replace('/\D/', '', $value) ?? '';
+
+        return $digits !== '' ? $digits : null;
+    }
+
+    /** cEnq do produto (3 dígitos). Vazio não vira 999 aqui. */
+    private static function codigoEnquadramentoIpi(string $value): ?string
+    {
+        $digits = preg_replace('/\D/', '', $value) ?? '';
+
+        if ($digits === '') {
+            return null;
+        }
+
+        $code = str_pad(substr($digits, -3), 3, '0', STR_PAD_LEFT);
+
+        return $code === '000' ? null : $code;
     }
 
     /**

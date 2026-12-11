@@ -27,6 +27,7 @@ use App\Support\Erp\ErpTimezone;
 use App\Support\Erp\Rh\OperadorDoUsuario;
 use App\Support\Erp\EstoqueNegativoPolicy;
 use App\Support\Erp\EstoqueReservaService;
+use App\Support\Erp\ProductExactLookupService;
 use App\Support\Erp\Financeiro\FaturamentoPendenciaFinanceiraGuard;
 use App\Support\Erp\Financeiro\VendaCaixaDestinoResolver;
 use App\Support\Erp\Pdv\PdvClienteLimiteService;
@@ -56,6 +57,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema as DbSchema;
 use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
@@ -71,7 +73,18 @@ class ForcaVendasTelaVendaPage extends Page
     use ManagesForcaVendasTelaVendaParcelas;
     use ManagesForcaVendasTelaVendaProdutoCadastro;
     use ManagesForcaVendasTelaVendaTransportadora;
-    use ManagesPdvFinalizarCartaoCanhoto;
+    use ManagesPdvFinalizarCartaoCanhoto {
+        updatedFinalizarCartaoMaquininha as pdvUpdatedFinalizarCartaoMaquininha;
+        updatedFinalizarCartaoBandeira as pdvUpdatedFinalizarCartaoBandeira;
+        updatedFinalizarCartaoParcelasQtd as pdvUpdatedFinalizarCartaoParcelasQtd;
+        updatedFinalizarCartaoRepasseMarcado as pdvUpdatedFinalizarCartaoRepasseMarcado;
+        abrirConsultaTaxasCartaoCanhoto as pdvAbrirConsultaTaxasCartaoCanhoto;
+        fecharConsultaTaxasCartaoCanhoto as pdvFecharConsultaTaxasCartaoCanhoto;
+        aplicarConsultaTaxaCartaoCanhoto as pdvAplicarConsultaTaxaCartaoCanhoto;
+        selectFinalizarCartaoConsultaTaxaRow as pdvSelectFinalizarCartaoConsultaTaxaRow;
+        aplicarRepasseCartaoCanhoto as pdvAplicarRepasseCartaoCanhoto;
+        desfazerRepasseCartaoCanhoto as pdvDesfazerRepasseCartaoCanhoto;
+    }
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedShoppingCart;
 
@@ -316,6 +329,16 @@ class ForcaVendasTelaVendaPage extends Page
 
     public string $acrescimoPedidoValor = '0,00';
 
+    /**
+     * Espelho mínimo do PDV (`finalizarForm.acrescimo_venda`) para o trait de repasse.
+     * A TV grava o acréscimo real em acrescimoPedido*; este array só alimenta a fórmula do trait.
+     *
+     * @var array{acrescimo_venda?: string}
+     */
+    public array $finalizarForm = [
+        'acrescimo_venda' => '0,00',
+    ];
+
     public string $observacoes = '';
 
     /** CPF na Nota (NFC-e) — só no payload do DAV; não é o CPF do cadastro do cliente. */
@@ -333,7 +356,8 @@ class ForcaVendasTelaVendaPage extends Page
     public array $meiosPagamento = [];
 
     /**
-     * Espelho UI do Canhoto POS (Alpine + skipRender, sem remorph da TV).
+     * Espelho UI do Canhoto POS (Alpine + skipRender — sem remorph da TV).
+     * Labels de taxa são props públicas (computed do trait não atualiza com skipRender).
      */
     public bool $fvCanhotoOcultarParcelas = false;
 
@@ -346,6 +370,27 @@ class ForcaVendasTelaVendaPage extends Page
 
     /** @var list<string> */
     public array $fvCanhotoBandeiras = [];
+
+    public bool $fvCanhotoTaxaVisivel = false;
+
+    public bool $fvCanhotoTaxaCadastradaUi = false;
+
+    public string $fvCanhotoTaxaPctLabel = '';
+
+    public string $fvCanhotoTaxaValorLabel = '';
+
+    public string $fvCanhotoTaxaLiquidoLabel = '';
+
+    public string $fvCanhotoTaxaOrigemUi = '';
+
+    public bool $fvCanhotoLupaVisivel = false;
+
+    public bool $fvCanhotoRepasseBlocoVisivel = false;
+
+    public string $fvCanhotoRepasseDeltaLabel = '';
+
+    /** @var list<array{qtd: int, label: string, taxa_label: string, valor_taxa_label: string, valor_liquido_label: string}> */
+    public array $fvCanhotoConsultaTaxasRowsUi = [];
 
     /** Divisão informativa da conta (F4) — não altera pagamentos. */
     public string $fvDividirPor = '1';
@@ -434,6 +479,7 @@ class ForcaVendasTelaVendaPage extends Page
         $this->descontoPedidoValor = '0,00';
         $this->acrescimoPedidoPct = '0,00';
         $this->acrescimoPedidoValor = '0,00';
+        $this->syncFvFinalizarFormAcrescimoFromPedido();
         $this->fecharMargemVenda();
         $this->observacoes = '';
         $this->cpfNota = '';
@@ -1119,34 +1165,51 @@ class ForcaVendasTelaVendaPage extends Page
             return;
         }
 
-        $product = $this->findExactProduct($term);
+        $lookup = app(ProductExactLookupService::class)->lookup($term);
 
-        if (! $product) {
-            $sugestoes = $this->montarSugestoesProduto($term);
-
-            if (count($sugestoes) === 1) {
-                $this->selecionarProduto((int) $sugestoes[0]['id']);
-
-                return;
-            }
-
-            if ($sugestoes !== []) {
-                // Lista no DOM (sem remorph Livewire das sugestões).
-                $this->produtoSugestoes = [];
-                $this->produtoSugestoesOpen = false;
-                $this->selectedProdutoSugestaoIndex = 0;
-                $this->skipRender();
-                $this->dispatch('fv-tela-venda-produto-lookup-results', term: $term, results: $sugestoes);
-
-                return;
-            }
-
-            Notification::make()->title('Produto não encontrado.')->warning()->send();
+        if ($lookup->isUnique()) {
+            $this->selecionarProduto((int) $lookup->product->id);
 
             return;
         }
 
-        $this->aplicarProdutoSelecionado($product);
+        if ($lookup->isAmbiguous()) {
+            $sugestoes = $this->mapearProdutosParaSugestoesLookup($lookup->candidates);
+            $this->produtoSugestoes = [];
+            $this->produtoSugestoesOpen = false;
+            $this->selectedProdutoSugestaoIndex = 0;
+            $this->skipRender();
+            Notification::make()
+                ->title('Código ambíguo.')
+                ->body('Há mais de um produto neste código. Selecione na lista.')
+                ->warning()
+                ->send();
+            $this->dispatch('fv-tela-venda-produto-lookup-results', term: $term, results: $sugestoes);
+
+            return;
+        }
+
+        // Sem match exato único: cai nas sugestões (texto/parcial), sem escolher arbitrário.
+        $sugestoes = $this->montarSugestoesProduto($term);
+
+        if (count($sugestoes) === 1) {
+            $this->selecionarProduto((int) $sugestoes[0]['id']);
+
+            return;
+        }
+
+        if ($sugestoes !== []) {
+            // Lista no DOM (sem remorph Livewire das sugestões).
+            $this->produtoSugestoes = [];
+            $this->produtoSugestoesOpen = false;
+            $this->selectedProdutoSugestaoIndex = 0;
+            $this->skipRender();
+            $this->dispatch('fv-tela-venda-produto-lookup-results', term: $term, results: $sugestoes);
+
+            return;
+        }
+
+        Notification::make()->title('Produto não encontrado.')->warning()->send();
     }
 
     /**
@@ -2384,7 +2447,7 @@ class ForcaVendasTelaVendaPage extends Page
         }
 
         $meioPreview = $this->meiosPagamento[$index];
-        // Canhoto POS só com usa_pos; carnê/overlay já no DOM (x-show) + skipRender.
+        // Canhoto POS só com usa_pos; overlay no DOM (x-show) + skipRender (sem remorph da TV).
         $abreCanhotoPos = PdvFinalizarPagamentosHelper::isFormaUsaPos($meioPreview);
 
         $this->flushValoresPagamento($valores, $index, skipRender: true);
@@ -3415,8 +3478,8 @@ class ForcaVendasTelaVendaPage extends Page
     }
 
     /**
-     * Fallback server-side (teclado legado / chamadas wire). Preferir open síncrono no JS
-     * do modal — evita remorph de ~160KB antes do window.open.
+     * Fallback server-side (teclado legado / chamadas wire). Preferir impressão síncrona no JS
+     * do modal (ErpPrintFila) — evita remorph de ~160KB antes do diálogo nativo.
      */
     public function confirmarImprimirPosVenda(): void
     {
@@ -3433,8 +3496,8 @@ class ForcaVendasTelaVendaPage extends Page
             return;
         }
 
-        // skipRender: não remorphar a TV; o JS do modal já deve ter aberto a janela.
-        // Mantém window.open aqui só como fallback se alguém chamar o método direto.
+        // skipRender: não remorphar a TV; o JS do modal já deve ter aberto a impressão.
+        // Fallback se alguém chamar o método direto (sem o click síncrono do modal).
         $this->skipRender();
         $urlJs = Js::from($url);
         $this->js(<<<JS
@@ -3444,13 +3507,21 @@ class ForcaVendasTelaVendaPage extends Page
                     \$wire.finalizarAposPerguntaImprimir();
                     return;
                 }
-                let win = null;
-                try { win = window.open({$urlJs}, '_blank'); } catch (e) { win = null; }
-                if (!win || win.closed) {
-                    \$wire.marcarPopupImpressaoBloqueado();
-                    return;
+                const raw = {$urlJs};
+                let url = raw;
+                try {
+                    const u = new URL(raw, window.location.origin);
+                    u.searchParams.delete('auto');
+                    url = u.toString();
+                } catch (e) {}
+                if (window.ErpPrintFila && typeof window.ErpPrintFila.imprimir === 'function') {
+                    try {
+                        window.ErpPrintFila.imprimir(url);
+                        \$wire.finalizarAposPerguntaImprimir();
+                        return;
+                    } catch (e) {}
                 }
-                \$wire.finalizarAposPerguntaImprimir();
+                \$wire.marcarPopupImpressaoBloqueado();
             })();
         JS);
     }
@@ -3483,7 +3554,6 @@ class ForcaVendasTelaVendaPage extends Page
         $this->fvImprimirPosVendaProcessando = true;
         $this->skipRender();
         $urlJs = Js::from($this->fvImprimirPosVendaUrl);
-        $permanecerJs = $this->fvAposConcluirPermanecer ? 'true' : 'false';
 
         // Com "permanecer", não navega a aba atual (senão perde a nova venda).
         $this->js(<<<JS
@@ -3493,17 +3563,21 @@ class ForcaVendasTelaVendaPage extends Page
                     \$wire.finalizarAposPerguntaImprimir();
                     return;
                 }
-                let win = null;
-                try { win = window.open({$urlJs}, '_blank'); } catch (e) { win = null; }
-                if (!win || win.closed) {
-                    if ({$permanecerJs}) {
-                        \$wire.marcarPopupImpressaoBloqueado();
+                const raw = {$urlJs};
+                let url = raw;
+                try {
+                    const u = new URL(raw, window.location.origin);
+                    u.searchParams.delete('auto');
+                    url = u.toString();
+                } catch (e) {}
+                if (window.ErpPrintFila && typeof window.ErpPrintFila.imprimir === 'function') {
+                    try {
+                        window.ErpPrintFila.imprimir(url);
+                        \$wire.finalizarAposPerguntaImprimir();
                         return;
-                    }
-                    window.location.assign({$urlJs});
-                    return;
+                    } catch (e) {}
                 }
-                \$wire.finalizarAposPerguntaImprimir();
+                \$wire.marcarPopupImpressaoBloqueado();
             })();
         JS);
     }
@@ -4157,6 +4231,7 @@ class ForcaVendasTelaVendaPage extends Page
         $this->descontoPedidoPct = $this->formatMoney($descPct);
         $this->acrescimoPedidoValor = '0,00';
         $this->acrescimoPedidoPct = '0,00';
+        $this->syncFvFinalizarFormAcrescimoFromPedido();
 
         // Meios de pagamento
         $this->carregarMeiosPagamento();
@@ -5106,6 +5181,73 @@ class ForcaVendasTelaVendaPage extends Page
         );
     }
 
+    public function getFvSolicitarVendedorCadaVendaProperty(): bool
+    {
+        return $this->deveExigirVendedorAntesDoItem();
+    }
+
+    /**
+     * Combo do fechamento F4: troca o vendedor da venda (mesmo parâmetro do operacional).
+     */
+    public function selecionarVendedorFinalizar(int $vendedorId): void
+    {
+        if (! $this->deveExigirVendedorAntesDoItem()) {
+            return;
+        }
+
+        $id = (int) $vendedorId;
+
+        if ($id <= 0) {
+            return;
+        }
+
+        try {
+            $this->assertContextoEmpresaOperavel();
+        } catch (\Throwable $e) {
+            Notification::make()->title($e->getMessage())->warning()->send();
+
+            return;
+        }
+
+        $vendedor = Vendedor::query()->with(['rhFuncionario', 'empresas', 'usuario'])->find($id);
+
+        if (! $vendedor) {
+            Notification::make()->title('Vendedor não encontrado.')->warning()->send();
+
+            return;
+        }
+
+        if (! $this->vendedorOperacionalValido($vendedor, (int) $this->vendaEmpresaId)) {
+            Notification::make()
+                ->title('Vendedor não autorizado para a empresa desta venda.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        // No fechamento: só troca o vendedor gravado (não remonta caixa/estoque no meio do F4).
+        $vendedor->loadMissing('rhFuncionario');
+        $rh = $vendedor->rhFuncionario;
+        $codigo = trim((string) ($rh?->codigo ?? $vendedor->codigo ?? ''));
+        $nome = trim((string) ($rh?->nome ?? $vendedor->nome ?? ''));
+        $this->vendedorId = (int) $vendedor->id;
+        $this->vendedorLabel = trim(($codigo !== '' ? $codigo.' - ' : '').$nome);
+
+        $existe = collect($this->vendedorOpcoes)->contains(
+            fn (array $op): bool => (int) ($op['id'] ?? 0) === $this->vendedorId
+        );
+
+        if (! $existe) {
+            array_unshift($this->vendedorOpcoes, [
+                'id' => $this->vendedorId,
+                'label' => $this->vendedorLabel !== '' ? $this->vendedorLabel : (string) $vendedor->nome,
+            ]);
+        }
+
+        $this->skipRender();
+    }
+
     private function garantirVendedorSelecionadoParaItem(): bool
     {
         if (! $this->deveExigirVendedorAntesDoItem()) {
@@ -5537,8 +5679,9 @@ class ForcaVendasTelaVendaPage extends Page
             $descricao = (string) ($f->descricao ?? '');
             $atalho = $this->resolveAtalhoForma((string) ($f->atalho ?? ''), $descricao, $usados);
 
-            return [
+            $row = [
                 'id' => $id,
+                'forma_pagamento_id' => $id,
                 'descricao' => $descricao,
                 'forma' => $descricao,
                 'atalho' => $atalho,
@@ -5554,7 +5697,19 @@ class ForcaVendasTelaVendaPage extends Page
                 'usa_pos' => (bool) ($f->usa_pos ?? false),
                 'considerar_a_vista' => (bool) ($f->considerar_a_vista ?? false),
                 'nao_pagar_comissao' => (bool) ($f->nao_pagar_comissao ?? false),
+                'controle_taxas_cartao' => false,
+                'repasse_taxa_cartao' => FormaPagamento::REPASSE_TAXA_NAO,
             ];
+
+            if (DbSchema::hasColumn('formas_pagamento', 'controle_taxas_cartao')) {
+                $row['controle_taxas_cartao'] = (bool) ($f->controle_taxas_cartao ?? false);
+            }
+
+            if (DbSchema::hasColumn('formas_pagamento', 'repasse_taxa_cartao')) {
+                $row['repasse_taxa_cartao'] = FormaPagamento::normalizeRepasseTaxaCartao($f->repasse_taxa_cartao ?? null);
+            }
+
+            return $row;
         })->all();
     }
 
@@ -5746,6 +5901,10 @@ class ForcaVendasTelaVendaPage extends Page
                 PdvFinalizarPagamentosHelper::isFormaUsaPos($meio)
                 && ErpMoney::parseBr($meio['valor'] ?? '0') > 0
             ) {
+                if (! isset($meio['forma_pagamento_id'])) {
+                    $meio['forma_pagamento_id'] = (int) ($meio['id'] ?? 0);
+                }
+
                 return $meio;
             }
         }
@@ -5804,13 +5963,18 @@ class ForcaVendasTelaVendaPage extends Page
         $this->finalizarCartaoTabelasPredefinidas = [];
         $this->selectedFinalizarCartaoTabelaIndex = null;
         $this->finalizarCartaoTabelaId = null;
+        $this->finalizarCartaoTaxaPreview = null;
+        $this->resetConsultaTaxasCartaoCanhoto();
+        $this->resetRepasseCartaoCanhotoEstado(desfazerAcrescimo: false);
         $this->fvCanhotoOcultarParcelas = false;
         $this->fvCanhotoTotalLabel = '0,00';
         $this->fvCanhotoParcelasTotalLabel = '';
+        $this->resetFvCanhotoTaxaUi();
     }
 
     /**
      * Canhoto TV: overlay no DOM (x-show) + skipRender — sem remorph da grade.
+     * Taxas/lupa/repasse via trait; espelho UI em props públicas para Alpine.
      */
     protected function abrirCartaoCanhoto(bool $superTef = false): bool
     {
@@ -5820,11 +5984,20 @@ class ForcaVendasTelaVendaPage extends Page
         $this->finalizarCartaoTabelasPredefinidas = [];
         $this->selectedFinalizarCartaoTabelaIndex = null;
         $this->finalizarCartaoTabelaId = null;
+        $this->finalizarCartaoConsultaTaxasAberta = false;
+        $this->finalizarCartaoConsultaTaxasRows = [];
+        $this->selectedFinalizarCartaoConsultaTaxaIndex = null;
+        $this->fvCanhotoConsultaTaxasRowsUi = [];
+        $this->finalizarCartaoRepasseAviso = '';
         $this->ensureFvCanhotoOpcoesCached();
         $this->prepararCartaoCanhotoForm();
         $this->finalizarCartaoCanhotoAberta = true;
         $this->finalizarCartaoCanhotoConfirmado = false;
         $this->selectedFinalizarCartaoParcelaIndex = $this->finalizarCartaoParcelasRows !== [] ? 0 : null;
+        if ($this->finalizarCartaoRepasseValorAplicado <= 0) {
+            $this->finalizarCartaoRepasseBaseValor = round(max(0, (float) $this->finalizarCartaoTotalValor), 2);
+        }
+        $this->recalcularTaxaCartaoCanhotoPos();
         $this->syncFvCanhotoModalUi();
         $this->skipRender();
         $this->dispatch('erp-pdv-focus-finalizar-cartao-canhoto');
@@ -5933,6 +6106,65 @@ class ForcaVendasTelaVendaPage extends Page
         $this->skipRender();
     }
 
+    public function updatedFinalizarCartaoMaquininha(mixed $value): void
+    {
+        $this->pdvUpdatedFinalizarCartaoMaquininha($value);
+        $this->syncFvCanhotoModalUi();
+        $this->skipRender();
+    }
+
+    public function updatedFinalizarCartaoBandeira(mixed $value): void
+    {
+        $this->pdvUpdatedFinalizarCartaoBandeira($value);
+        $this->syncFvCanhotoModalUi();
+        $this->skipRender();
+    }
+
+    public function updatedFinalizarCartaoParcelasQtd(mixed $value): void
+    {
+        $this->pdvUpdatedFinalizarCartaoParcelasQtd($value);
+        $this->syncFvCanhotoModalUi();
+        $this->skipRender();
+    }
+
+    public function updatedFinalizarCartaoRepasseMarcado(mixed $value): void
+    {
+        $this->pdvUpdatedFinalizarCartaoRepasseMarcado($value);
+        $this->syncFvCanhotoModalUi();
+        $this->skipRender();
+    }
+
+    public function abrirConsultaTaxasCartaoCanhoto(): void
+    {
+        $this->pdvAbrirConsultaTaxasCartaoCanhoto();
+        $this->syncFvCanhotoConsultaTaxasRowsUi();
+        $this->syncFvCanhotoModalUi();
+        $this->skipRender();
+    }
+
+    public function fecharConsultaTaxasCartaoCanhoto(): void
+    {
+        $this->pdvFecharConsultaTaxasCartaoCanhoto();
+        $this->fvCanhotoConsultaTaxasRowsUi = [];
+        $this->syncFvCanhotoModalUi();
+        $this->skipRender();
+    }
+
+    public function selectFinalizarCartaoConsultaTaxaRow(int $index): void
+    {
+        $this->pdvSelectFinalizarCartaoConsultaTaxaRow($index);
+        $this->skipRender();
+    }
+
+    public function aplicarConsultaTaxaCartaoCanhoto(): void
+    {
+        $this->pdvAplicarConsultaTaxaCartaoCanhoto();
+        $this->fvCanhotoConsultaTaxasRowsUi = [];
+        $this->syncFvCanhotoModalUi();
+        $this->skipRender();
+        $this->dispatch('erp-pdv-focus-finalizar-cartao-canhoto');
+    }
+
     public function cancelFinalizarCartaoCanhoto(): void
     {
         if (! $this->finalizarCartaoCanhotoAberta) {
@@ -5941,7 +6173,18 @@ class ForcaVendasTelaVendaPage extends Page
             return;
         }
 
+        if ($this->finalizarCartaoConsultaTaxasAberta) {
+            $this->fecharConsultaTaxasCartaoCanhoto();
+
+            return;
+        }
+
+        $this->desfazerRepasseCartaoCanhoto();
         $this->finalizarCartaoCanhotoAberta = false;
+        $this->finalizarCartaoTabelasListaAberta = false;
+        $this->resetConsultaTaxasCartaoCanhoto();
+        $this->resetRepasseCartaoCanhotoEstado(desfazerAcrescimo: false);
+        $this->fvCanhotoConsultaTaxasRowsUi = [];
         $this->syncFvCanhotoModalUi();
         $this->skipRender();
         $this->dispatch('erp-fv-focus-pagamento', index: $this->selectedPagamentoIndex ?? 0);
@@ -5975,8 +6218,26 @@ class ForcaVendasTelaVendaPage extends Page
         $this->finalizarCartaoMaquininha = mb_strtoupper(trim($this->finalizarCartaoMaquininha), 'UTF-8');
         $this->finalizarCartaoBandeira = mb_strtoupper(trim($this->finalizarCartaoBandeira), 'UTF-8');
 
+        if ($this->canhotoPosControleTaxasAtivo() && ! $this->canhotoPosMaquininhaBandeiraInformados()) {
+            $this->notifyPdvError(
+                'Selecione maquininha e bandeira.',
+                'Com o controle de taxas habilitado, esses campos são obrigatórios no canhoto POS.',
+            );
+            $this->skipRender();
+            $this->dispatch('erp-pdv-focus-finalizar-cartao-canhoto');
+
+            return;
+        }
+
+        $this->recalcularTaxaCartaoCanhotoPos();
+        if ($this->finalizarCartaoRepasseMarcado) {
+            $this->aplicarRepasseCartaoCanhoto();
+        }
+
         $this->finalizarCartaoCanhotoConfirmado = true;
         $this->finalizarCartaoCanhotoAberta = false;
+        $this->finalizarCartaoConsultaTaxasAberta = false;
+        $this->fvCanhotoConsultaTaxasRowsUi = [];
 
         $dias = collect($this->finalizarCartaoParcelasRows)
             ->map(fn (array $row): int => (int) ($row['dias'] ?? 0))
@@ -5992,6 +6253,33 @@ class ForcaVendasTelaVendaPage extends Page
         $this->dispatch('erp-fv-focus-pagamento', index: $this->selectedPagamentoIndex ?? 0);
     }
 
+    /**
+     * TV: lupa sem listar a matriz no banco — a lista só carrega no clique.
+     */
+    protected function atualizarConsultarTaxasDisponivel(): void
+    {
+        $this->finalizarCartaoConsultarTaxasDisponivel = false;
+
+        if ($this->finalizarCartaoModoSuperTef) {
+            return;
+        }
+
+        $pagamento = $this->resolvePagamentoCartaoContasReceber();
+        if ($pagamento === null) {
+            return;
+        }
+
+        if (! app(\App\Support\Erp\Pdv\CartaoTaxaCalculoService::class)->formaTemControleAtivo($pagamento)) {
+            return;
+        }
+
+        if (! $this->canhotoPosMaquininhaBandeiraInformados()) {
+            return;
+        }
+
+        $this->finalizarCartaoConsultarTaxasDisponivel = true;
+    }
+
     protected function syncFvCanhotoModalUi(): void
     {
         $pagamento = $this->resolvePagamentoCartaoParcelamentoAtivo();
@@ -5999,6 +6287,102 @@ class ForcaVendasTelaVendaPage extends Page
             && PdvFinalizarPagamentosHelper::deveAssumirParcelaUnicaSemSelecao($pagamento);
         $this->fvCanhotoTotalLabel = ErpMoney::formatBr($this->finalizarCartaoTotalValor);
         $this->fvCanhotoParcelasTotalLabel = $this->finalizarCartaoParcelasTotalLabel;
+
+        $preview = $this->finalizarCartaoTaxaPreview;
+        $this->fvCanhotoTaxaVisivel = is_array($preview);
+        $this->fvCanhotoTaxaCadastradaUi = is_array($preview) && (bool) ($preview['cadastrada'] ?? false);
+        $this->fvCanhotoTaxaPctLabel = $this->fvCanhotoTaxaCadastradaUi
+            ? (string) $this->finalizarCartaoTaxaPercentualLabel
+            : '';
+        $this->fvCanhotoTaxaValorLabel = $this->fvCanhotoTaxaCadastradaUi
+            ? ErpMoney::formatBr((float) ($preview['valor_taxa'] ?? 0))
+            : '';
+        $this->fvCanhotoTaxaLiquidoLabel = $this->fvCanhotoTaxaCadastradaUi
+            ? ErpMoney::formatBr((float) ($preview['valor_liquido'] ?? 0))
+            : '';
+        $this->fvCanhotoTaxaOrigemUi = is_array($preview)
+            ? (string) $this->finalizarCartaoTaxaOrigemLabel
+            : '';
+        $this->fvCanhotoLupaVisivel = (bool) $this->finalizarCartaoConsultarTaxasDisponivel;
+        $this->fvCanhotoRepasseBlocoVisivel = $this->finalizarCartaoRepasseDisponivel
+            || $this->finalizarCartaoRepasseAviso !== '';
+        $this->fvCanhotoRepasseDeltaLabel = $this->finalizarCartaoRepasseMarcado
+            && $this->finalizarCartaoRepasseValorAplicado > 0
+            ? ErpMoney::formatBr($this->finalizarCartaoRepasseValorAplicado)
+            : '';
+
+        if ($this->finalizarCartaoConsultaTaxasAberta && $this->fvCanhotoConsultaTaxasRowsUi === [] && $this->finalizarCartaoConsultaTaxasRows !== []) {
+            $this->syncFvCanhotoConsultaTaxasRowsUi();
+        }
+
+        // skipRender: acréscimo/total/cartão/restante na finalização (wire:ignore) via Alpine/DOM.
+        if ($this->etapa === 'finalizacao') {
+            $this->dispatchFvFinTotaisAposRepasseCartao();
+        }
+    }
+
+    /**
+     * Espelha no DOM (sem remorph) o que o repasse já gravou em acrescimoPedido* e meiosPagamento.
+     */
+    protected function dispatchFvFinTotaisAposRepasseCartao(): void
+    {
+        $cartaoIndex = null;
+        $cartaoValor = null;
+
+        foreach ($this->meiosPagamento as $i => $meio) {
+            if (! PdvFinalizarPagamentosHelper::isFormaUsaPos($meio)) {
+                continue;
+            }
+            $cartaoIndex = (int) $i;
+            $cartaoValor = (string) ($meio['valor'] ?? '0,00');
+            if (ErpMoney::parseBr($cartaoValor) > 0) {
+                break;
+            }
+        }
+
+        $total = $this->totalLiquido();
+
+        $this->dispatch(
+            'erp-fv-sync-fin-apos-repasse-cartao',
+            acrescimoPct: $this->acrescimoPedidoPct,
+            acrescimoValor: $this->acrescimoPedidoValor,
+            totalPagar: $this->formatMoney($total),
+            totalPagarRaw: number_format($total, 2, '.', ''),
+            restante: $this->formatMoney($this->valorRestante()),
+            troco: $this->formatMoney($this->troco()),
+            cartaoIndex: $cartaoIndex,
+            cartaoValor: $cartaoValor,
+            canhotoTotal: $this->fvCanhotoTotalLabel,
+        );
+    }
+
+    protected function syncFvCanhotoConsultaTaxasRowsUi(): void
+    {
+        $rows = [];
+        foreach ($this->finalizarCartaoConsultaTaxasRows as $row) {
+            $rows[] = [
+                'qtd' => (int) ($row['qtd'] ?? 0),
+                'label' => (string) ($row['label'] ?? (($row['qtd'] ?? 0).'x')),
+                'taxa_label' => (string) ($row['taxa_label'] ?? '—'),
+                'valor_taxa_label' => ErpMoney::formatBr((float) ($row['valor_taxa'] ?? 0)),
+                'valor_liquido_label' => ErpMoney::formatBr((float) ($row['valor_liquido'] ?? 0)),
+            ];
+        }
+        $this->fvCanhotoConsultaTaxasRowsUi = $rows;
+    }
+
+    protected function resetFvCanhotoTaxaUi(): void
+    {
+        $this->fvCanhotoTaxaVisivel = false;
+        $this->fvCanhotoTaxaCadastradaUi = false;
+        $this->fvCanhotoTaxaPctLabel = '';
+        $this->fvCanhotoTaxaValorLabel = '';
+        $this->fvCanhotoTaxaLiquidoLabel = '';
+        $this->fvCanhotoTaxaOrigemUi = '';
+        $this->fvCanhotoLupaVisivel = false;
+        $this->fvCanhotoRepasseBlocoVisivel = false;
+        $this->fvCanhotoRepasseDeltaLabel = '';
+        $this->fvCanhotoConsultaTaxasRowsUi = [];
     }
 
     protected function ensureFvCanhotoOpcoesCached(): void
@@ -6010,6 +6394,126 @@ class ForcaVendasTelaVendaPage extends Page
         if ($this->fvCanhotoBandeiras === []) {
             $this->fvCanhotoBandeiras = array_values(CartaoBandeira::optionsAtivas());
         }
+    }
+
+    /**
+     * Adapters do trait PDV → meios/acréscimo da Tela de Venda.
+     */
+    protected function atualizarValorPagamentoCartaoCanhoto(float $valor): void
+    {
+        $valorBr = ErpMoney::formatBr(round(max(0, $valor), 2));
+
+        foreach ($this->meiosPagamento as $i => $meio) {
+            if (! PdvFinalizarPagamentosHelper::isFormaUsaPos($meio)) {
+                continue;
+            }
+            if (ErpMoney::parseBr($meio['valor'] ?? '0') <= 0 && $this->finalizarCartaoRepasseValorAplicado <= 0) {
+                if ($this->finalizarCartaoRepasseBaseValor <= 0) {
+                    continue;
+                }
+            }
+
+            $this->meiosPagamento[$i]['valor'] = $valorBr;
+            break;
+        }
+    }
+
+    protected function contarCartoesPosComValor(): int
+    {
+        $n = 0;
+        foreach ($this->meiosPagamento as $meio) {
+            if (! PdvFinalizarPagamentosHelper::isFormaUsaPos($meio)) {
+                continue;
+            }
+            if (ErpMoney::parseBr($meio['valor'] ?? '0') > 0) {
+                $n++;
+            }
+        }
+
+        return $n;
+    }
+
+    /**
+     * Trait PDV lê/escreve finalizarForm['acrescimo_venda']. Na TV o canônico é acrescimoPedido*.
+     * Sem este espelho, F7 reaplicava 0 − Δ + Δ = 0 e zerava o acréscimo (cartão alto → troco fantasma).
+     */
+    protected function aplicarRepasseCartaoCanhoto(): bool
+    {
+        $this->syncFvFinalizarFormAcrescimoFromPedido();
+        $ok = $this->pdvAplicarRepasseCartaoCanhoto();
+        $this->syncFvFinalizarFormAcrescimoFromPedido();
+
+        return $ok;
+    }
+
+    protected function desfazerRepasseCartaoCanhoto(): void
+    {
+        $this->syncFvFinalizarFormAcrescimoFromPedido();
+        $this->pdvDesfazerRepasseCartaoCanhoto();
+        $this->syncFvFinalizarFormAcrescimoFromPedido();
+    }
+
+    protected function syncFvFinalizarFormAcrescimoFromPedido(): void
+    {
+        $this->finalizarForm = [
+            'acrescimo_venda' => $this->acrescimoPedidoValor !== ''
+                ? $this->acrescimoPedidoValor
+                : '0,00',
+        ];
+    }
+
+    protected function gravarAcrescimoFormSemDeltaRepasse(float $acrescimo): void
+    {
+        if (! $this->fvAcrescimoVendaHabilitado()) {
+            return;
+        }
+
+        $valor = max(0, round($acrescimo, 2));
+        $this->acrescimoPedidoValor = ErpMoney::formatBr($valor);
+        $base = $this->baseItensParaAjuste();
+        $this->acrescimoPedidoPct = $base > 0
+            ? $this->formatMoney(($valor / $base) * 100)
+            : '0,00';
+        $this->syncFvFinalizarFormAcrescimoFromPedido();
+    }
+
+    protected function motivoImpedimentoRepasseCartao(float $pct): ?string
+    {
+        if (! $this->fvAcrescimoVendaHabilitado()) {
+            return 'Acréscimo de venda desabilitado nos parâmetros. Informe antes da cobrança na maquininha; a venda pode seguir sem repasse.';
+        }
+
+        $base = $this->resolverBaseOriginalRepasseCartao();
+        $calc = app(\App\Support\Erp\Pdv\CartaoTaxaCalculoService::class)->calcularRepasseIntegral($base, $pct);
+        if ($calc === null) {
+            return 'Taxa inválida para repasse integral (deve ser maior que 0% e menor que 100%).';
+        }
+
+        $delta = (float) $calc['valor_taxa'];
+        $atual = $this->parseDecimal($this->acrescimoPedidoValor);
+        $semTaxa = round($atual - $this->finalizarCartaoRepasseValorAplicado, 2);
+        $projetado = round($semTaxa + $delta, 2);
+
+        $maxPct = $this->fvAcrescimoMaximoPct();
+        if ($maxPct > 0) {
+            $subtotal = $this->baseItensParaAjuste();
+            $maxValor = round($subtotal * $maxPct / 100, 2);
+            if ($projetado > $maxValor + 0.004) {
+                return 'Repasse ultrapassa o limite de acréscimo ('.ErpMoney::formatBr($maxPct).'%). A venda pode seguir sem repasse.';
+            }
+        }
+
+        return null;
+    }
+
+    private function fvAcrescimoVendaHabilitado(): bool
+    {
+        return (bool) (ErpContext::currentEmpresa()?->param_pdv_habilitar_acrescimo ?? false);
+    }
+
+    private function fvAcrescimoMaximoPct(): float
+    {
+        return (float) (ErpContext::currentEmpresa()?->param_acrescimo_maximo ?? 0);
     }
 
     /**
@@ -6239,25 +6743,58 @@ class ForcaVendasTelaVendaPage extends Page
 
     protected function findExactProduct(string $term): ?Product
     {
-        return Product::query()
-            ->where('ativo', true)
-            ->where(function ($query) use ($term): void {
-                $query->where('codigo', $term)
-                    ->orWhere('referencia', $term)
-                    ->orWhere('codigo_barras', $term)
-                    ->orWhere('codigo_barras_caixa', $term);
-            })
-            ->first();
+        return app(ProductExactLookupService::class)->findUnique($term);
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, Product>|iterable<int, Product>  $products
+     * @return list<array{id: int, codigo: string, nome: string, atual: string, reservado: string, disponivel: string, preco: string, usa_tab_preco: bool, em_promocao: bool}>
+     */
+    private function mapearProdutosParaSugestoesLookup(iterable $products): array
+    {
+        $rows = [];
+
+        foreach ($products as $product) {
+            if (! $product instanceof Product) {
+                continue;
+            }
+
+            $preco = $this->precoProdutoNaTabela($product, 1);
+            $atual = (float) ($product->estoque ?? 0);
+
+            $rows[] = [
+                'id' => (int) $product->id,
+                'codigo' => (string) ($product->codigo ?? ''),
+                'nome' => (string) ($product->descricao ?? ''),
+                'atual' => ErpMoney::formatBr($atual, 3),
+                'reservado' => ErpMoney::formatBr(0, 3),
+                'disponivel' => ErpMoney::formatBr($atual, 3),
+                'preco' => ErpMoney::formatBr($preco),
+                'usa_tab_preco' => (bool) ($product->usa_tab_preco ?? false),
+                'em_promocao' => false,
+            ];
+        }
+
+        return $rows;
     }
 
     private function findProduct(string $term): ?Product
     {
-        return $this->findExactProduct($term)
-            ?? Product::query()
-                ->where('ativo', true)
-                ->where('descricao', 'like', '%'.$term.'%')
-                ->orderBy('descricao')
-                ->first();
+        $exact = $this->findExactProduct($term);
+
+        if ($exact) {
+            return $exact;
+        }
+
+        $hits = Product::query()
+            ->where('ativo', true)
+            ->where('descricao', 'like', '%'.$term.'%')
+            ->orderBy('descricao')
+            ->limit(2)
+            ->get();
+
+        // Não escolhe arbitrário se houver mais de uma descrição parecida.
+        return $hits->count() === 1 ? $hits->first() : null;
     }
 
     private function carregarProdutoNoForm(Product $product): void

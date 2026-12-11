@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\ContaReceberResource\Pages;
 
 use App\Filament\Resources\ContaReceberResource\Pages\Concerns\ManagesContaReceberBaixaModal;
+use App\Filament\Resources\ContaReceberResource\Pages\Concerns\ManagesContaReceberCartaoCanhoto;
 use App\Filament\Resources\ContaReceberResource\Pages\Concerns\ManagesContaReceberDesdobramentos;
 use App\Filament\Resources\ContaReceberResource\Pages\Concerns\ManagesContaReceberBoletoModal;
 use App\Filament\Resources\ContaReceberResource\Pages\Concerns\ManagesContaReceberFormModal;
@@ -37,6 +38,7 @@ class ListContasReceber extends ListRecords
     use \App\Filament\Concerns\InteractsWithErpPermissions;
     use InteractsWithLocalClienteSearchLookup;
     use ManagesContaReceberBaixaModal;
+    use ManagesContaReceberCartaoCanhoto;
     use ManagesContaReceberBoletoModal;
     use ManagesContaReceberDesdobramentos;
     use ManagesContaReceberFormModal;

@@ -6,6 +6,7 @@ use App\Models\Empresa;
 use App\Models\PdvVenda;
 use App\Support\Erp\Nfce\NfceEmpresaEscopo;
 use App\Support\Erp\Nfce\NfceImpressaoFiscal;
+use App\Support\Erp\Pdv\PdvConfig;
 use App\Support\Erp\Pdv\PdvFinalizarOperacao;
 use App\Support\Erp\Pdv\PdvNfceSimuladaService;
 use Illuminate\Http\Request;
@@ -30,6 +31,7 @@ class NfceCupomReportController
         NfceImpressaoFiscal::abortSeBloqueada($venda);
 
         $operacao = (string) ($venda->nfce_operacao ?? PdvFinalizarOperacao::NFCE_TRANSMITIR);
+        $pdvConfig = PdvConfig::make();
 
         return view('reports.nfce-cupom', array_merge(
             $service->buildViewData(
@@ -39,9 +41,11 @@ class NfceCupomReportController
                 operacao: $operacao,
                 copias: max(1, min(3, (int) $request->query('copias', 1))),
                 autoPrint: $request->boolean('auto'),
+                charsPerLine: $pdvConfig->larguraBobinaChars(),
             ),
             [
                 'embed' => $request->boolean('embed'),
+                'bobinaMm' => $pdvConfig->larguraBobinaMm(),
             ],
         ));
     }

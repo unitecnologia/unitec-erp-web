@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\UnitecOs;
 
 use App\Models\OrdemServico;
+use App\Models\OsVeiculo;
 use App\Models\Person;
 use App\Models\User;
 use App\Support\Erp\Os\OsFiscalLock;
@@ -26,19 +27,47 @@ class OrdemServicoController
 
         $query = $this->scopedQuery($user);
         if ($query === null) {
-            return response()->json(['data' => []]);
+            return response()->json(['data' => [], 'meta' => ['has_more' => false, 'full' => true]]);
         }
 
+        $since = null;
+        $sinceRaw = $request->query('since');
+        if (is_string($sinceRaw) && $sinceRaw !== '') {
+            try {
+                $since = \Illuminate\Support\Carbon::parse($sinceRaw);
+            } catch (\Throwable) {
+                $since = null;
+            }
+        }
+
+        if ($since !== null) {
+            $query->where('updated_at', '>', $since);
+        }
+
+        $limit = max(1, min(500, (int) $request->query('limit', 200)));
+        $page = max(1, (int) $request->query('page', 1));
+
+        $total = (clone $query)->count();
         $itens = $query
-            ->with(['atendente', 'cliente', 'itens'])
-            ->orderByDesc('data_inicio')
+            ->with(['atendente', 'cliente', 'itens.product'])
+            ->orderByDesc('updated_at')
             ->orderByDesc('id')
+            ->forPage($page, $limit)
             ->get()
             ->map(static fn (OrdemServico $os): array => OrdemServicoApiPayload::from($os))
             ->values();
 
         return response()->json([
             'data' => $itens,
+            'meta' => [
+                'full' => $since === null && $page === 1 && $total <= $limit,
+                'since' => $since?->toIso8601String(),
+                'page' => $page,
+                'limit' => $limit,
+                'total' => $total,
+                'has_more' => ($page * $limit) < $total,
+                'pulled_at' => now()->toIso8601String(),
+            ],
         ]);
     }
 
@@ -109,6 +138,14 @@ class OrdemServicoController
             'cidade' => ['nullable', 'string', 'max:120'],
             'uf' => ['nullable', 'string', 'max:2'],
             'equipamento' => ['nullable', 'string', 'max:255'],
+            'modelo' => ['nullable', 'string', 'max:120'],
+            'ano' => ['nullable', 'string', 'max:40'],
+            'numero_serie' => ['nullable', 'string', 'max:80'],
+            'placa' => ['nullable', 'string', 'max:12'],
+            'km' => ['nullable', 'integer', 'min:0', 'max:9999999'],
+            'cor' => ['nullable', 'string', 'max:60'],
+            'chassi' => ['nullable', 'string', 'max:40'],
+            'descricao2' => ['nullable', 'string', 'max:500'],
             'problema' => ['nullable', 'string', 'max:5000'],
         ]);
 
@@ -125,6 +162,7 @@ class OrdemServicoController
         $uf = mb_strtoupper(trim((string) ($data['uf'] ?? '')), 'UTF-8');
         $equipamento = mb_strtoupper(trim((string) ($data['equipamento'] ?? '')), 'UTF-8');
         $problema = trim((string) ($data['problema'] ?? ''));
+        $equipamentoCampos = self::normalizarCamposEquipamento($data);
         $cpfCnpj = $this->formatCpfCnpj($docDigits);
         $cep = $this->formatCep($cepDigits);
 
@@ -174,6 +212,7 @@ class OrdemServicoController
                 $uf,
                 $equipamento,
                 $problema,
+                $equipamentoCampos,
                 $appLocalUuid,
                 $deviceUuid,
             );
@@ -195,6 +234,7 @@ class OrdemServicoController
 
     /**
      * @param  array<string, mixed>  $data
+     * @param  array{modelo: string, ano: string, numero_serie: string, placa: string, km: ?int, cor: string, chassi: string, descricao2: string}  $equipamentoCampos
      */
     private function gravarOsDoApp(
         array $data,
@@ -215,6 +255,7 @@ class OrdemServicoController
         string $uf,
         string $equipamento,
         string $problema,
+        array $equipamentoCampos,
         ?string $appLocalUuid,
         ?string $deviceUuid,
     ): OrdemServico {
@@ -237,6 +278,7 @@ class OrdemServicoController
             $uf,
             $equipamento,
             $problema,
+            $equipamentoCampos,
             $appLocalUuid,
             $deviceUuid,
         ): OrdemServico {
@@ -385,6 +427,14 @@ class OrdemServicoController
                 'cidade' => $cidade !== '' ? $cidade : (mb_strtoupper((string) ($person->cidade_nome ?? ''), 'UTF-8') ?: null),
                 'uf' => $uf !== '' ? $uf : (mb_strtoupper((string) ($person->uf ?? ''), 'UTF-8') ?: null),
                 'descricao' => $equipamento !== '' ? $equipamento : null,
+                'modelo' => $equipamentoCampos['modelo'] !== '' ? $equipamentoCampos['modelo'] : null,
+                'ano' => $equipamentoCampos['ano'] !== '' ? $equipamentoCampos['ano'] : null,
+                'numero_serie' => $equipamentoCampos['numero_serie'] !== '' ? $equipamentoCampos['numero_serie'] : null,
+                'placa' => $equipamentoCampos['placa'] !== '' ? $equipamentoCampos['placa'] : null,
+                'km' => $equipamentoCampos['km'],
+                'cor_veiculo' => $equipamentoCampos['cor'] !== '' ? $equipamentoCampos['cor'] : null,
+                'chassi_veiculo' => $equipamentoCampos['chassi'] !== '' ? $equipamentoCampos['chassi'] : null,
+                'descricao2' => $equipamentoCampos['descricao2'] !== '' ? $equipamentoCampos['descricao2'] : null,
                 'problema' => $problema !== '' ? $problema : null,
             ]);
 
@@ -411,6 +461,70 @@ class OrdemServicoController
             'cliente_criado' => $clienteCriado,
             'message' => 'OS criada com sucesso.',
         ], $status);
+    }
+
+    /**
+     * Campos canônicos da aba Equipamento (alinhados ao formulário Filament).
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{modelo: string, ano: string, numero_serie: string, placa: string, km: ?int, cor: string, chassi: string, descricao2: string}
+     */
+    private static function normalizarCamposEquipamento(array $data): array
+    {
+        $placa = OsVeiculo::normalizarPlaca((string) ($data['placa'] ?? ''));
+        $kmRaw = $data['km'] ?? null;
+        $km = is_numeric($kmRaw) ? max(0, (int) $kmRaw) : null;
+
+        return [
+            'modelo' => mb_strtoupper(trim((string) ($data['modelo'] ?? '')), 'UTF-8'),
+            'ano' => trim((string) ($data['ano'] ?? '')),
+            'numero_serie' => mb_strtoupper(trim((string) ($data['numero_serie'] ?? '')), 'UTF-8'),
+            'placa' => $placa,
+            'km' => $km,
+            'cor' => mb_strtoupper(trim((string) ($data['cor'] ?? '')), 'UTF-8'),
+            'chassi' => mb_strtoupper(trim((string) ($data['chassi'] ?? '')), 'UTF-8'),
+            'descricao2' => mb_strtoupper(trim((string) ($data['descricao2'] ?? '')), 'UTF-8'),
+        ];
+    }
+
+    /**
+     * Aplica campos de equipamento no update apenas quando enviados.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function aplicarCamposEquipamento(OrdemServico $os, array $data): void
+    {
+        if (array_key_exists('equipamento', $data)) {
+            $equipamento = mb_strtoupper(trim((string) ($data['equipamento'] ?? '')), 'UTF-8');
+            $os->descricao = $equipamento !== '' ? $equipamento : null;
+        }
+
+        $campos = self::normalizarCamposEquipamento($data);
+
+        if (array_key_exists('modelo', $data)) {
+            $os->modelo = $campos['modelo'] !== '' ? $campos['modelo'] : null;
+        }
+        if (array_key_exists('ano', $data)) {
+            $os->ano = $campos['ano'] !== '' ? $campos['ano'] : null;
+        }
+        if (array_key_exists('numero_serie', $data)) {
+            $os->numero_serie = $campos['numero_serie'] !== '' ? $campos['numero_serie'] : null;
+        }
+        if (array_key_exists('placa', $data)) {
+            $os->placa = $campos['placa'] !== '' ? $campos['placa'] : null;
+        }
+        if (array_key_exists('km', $data)) {
+            $os->km = $campos['km'];
+        }
+        if (array_key_exists('cor', $data)) {
+            $os->cor_veiculo = $campos['cor'] !== '' ? $campos['cor'] : null;
+        }
+        if (array_key_exists('chassi', $data)) {
+            $os->chassi_veiculo = $campos['chassi'] !== '' ? $campos['chassi'] : null;
+        }
+        if (array_key_exists('descricao2', $data)) {
+            $os->descricao2 = $campos['descricao2'] !== '' ? $campos['descricao2'] : null;
+        }
     }
 
     private function formatCpfCnpj(string $digits): string
@@ -456,6 +570,16 @@ class OrdemServicoController
             'hora_inicio' => ['nullable', 'string', 'max:8'],
             'servico_realizado' => ['nullable', 'string', 'max:10000'],
             'observacoes' => ['nullable', 'string', 'max:10000'],
+            'equipamento' => ['nullable', 'string', 'max:255'],
+            'modelo' => ['nullable', 'string', 'max:120'],
+            'ano' => ['nullable', 'string', 'max:40'],
+            'numero_serie' => ['nullable', 'string', 'max:80'],
+            'placa' => ['nullable', 'string', 'max:12'],
+            'km' => ['nullable', 'integer', 'min:0', 'max:9999999'],
+            'cor' => ['nullable', 'string', 'max:60'],
+            'chassi' => ['nullable', 'string', 'max:40'],
+            'descricao2' => ['nullable', 'string', 'max:500'],
+            'problema' => ['nullable', 'string', 'max:5000'],
             'pecas' => ['nullable', 'array'],
             'pecas.*' => ['nullable'],
             'servicos' => ['nullable', 'array'],
@@ -518,7 +642,17 @@ class OrdemServicoController
                     }
 
                     if (array_key_exists('status', $data) && filled($data['status']) && empty($data['finalizar'])) {
-                        $situacao = OrdemServicoApiPayload::situacaoFromApp((string) $data['status']);
+                        $statusApp = trim((string) $data['status']);
+
+                        // Apps instalados podem ainda enviar "Em faturamento" sem finalizar
+                        // (bug antigo do sync). Ignora a mudança de situação; demais campos seguem.
+                        if (OrdemServicoApiPayload::statusProibidoSemFluxoOficial($statusApp)) {
+                            throw ValidationException::withMessages([
+                                'status' => 'A OS não pode ser finalizada ou cancelada pelo aplicativo. Use o fluxo oficial no ERP.',
+                            ]);
+                        }
+
+                        $situacao = OrdemServicoApiPayload::situacaoFromApp($statusApp);
                         if ($situacao !== null) {
                             $travada->situacao = $situacao;
                         }
@@ -532,10 +666,22 @@ class OrdemServicoController
                         $travada->observacoes = trim((string) ($data['observacoes'] ?? '')) ?: null;
                     }
 
+                    if (array_key_exists('problema', $data)) {
+                        $travada->problema = trim((string) ($data['problema'] ?? '')) ?: null;
+                    }
+
+                    self::aplicarCamposEquipamento($travada, $data);
+
                     $travada->usuario_id = $user->id;
                     $travada->save();
 
                     $vendedorId = $user->vendedor_id ? (int) $user->vendedor_id : null;
+
+                    if (array_key_exists('pecas', $data) || array_key_exists('servicos', $data)) {
+                        // vl_desc_* no ERP = desconto GLOBAL extra (não soma dos itens).
+                        // API antiga gravava a soma dos itens em vl_desc_* → poluição.
+                        self::sanearDescontosGlobaisPoluidos($travada);
+                    }
 
                     if (array_key_exists('pecas', $data)) {
                         $travada->itens()->where('tipo', 'P')->delete();
@@ -558,6 +704,18 @@ class OrdemServicoController
 
                     if (array_key_exists('pecas', $data) || array_key_exists('servicos', $data)) {
                         self::recalcularTotaisOs($travada);
+                    }
+
+                    if (array_key_exists('pecas', $data)) {
+                        // Reserva no mesmo estoque_reservas do ERP (sem baixa física).
+                        try {
+                            app(\App\Support\Erp\Os\OsEstoqueReservaService::class)
+                                ->sincronizar($travada->fresh(['itens.product', 'atendente', 'cliente']), $user);
+                        } catch (\RuntimeException $e) {
+                            throw ValidationException::withMessages([
+                                'pecas' => $e->getMessage(),
+                            ]);
+                        }
                     }
 
                     if (! empty($data['finalizar'])) {
@@ -708,6 +866,7 @@ class OrdemServicoController
 
             $bruto = round($preco * $qtd, 2);
             $desconto = min($desconto, $bruto);
+            // Paridade ERP: total = qtd*preco + acrescimo - desconto (API não expõe acréscimo).
             $total = round(max(0.0, $bruto - $desconto), 2);
 
             $os->itens()->create([
@@ -722,11 +881,44 @@ class OrdemServicoController
                 'qtd' => $qtd,
                 'preco' => $preco,
                 'desconto' => $desconto,
+                'acrescimo' => 0,
                 'total' => $total,
             ]);
         }
     }
 
+    /**
+     * Corrige vl_desc_* poluído pela API antiga (que gravava a soma dos descontos de item).
+     * Semântica ERP: vl_desc_* = desconto GLOBAL extra; descontos de linha ficam no item.
+     * Não cria reserva nem baixa estoque — isso permanece só no faturamento oficial.
+     */
+    private static function sanearDescontosGlobaisPoluidos(OrdemServico $os): void
+    {
+        $os->loadMissing('itens');
+        $sumPecas = round((float) $os->itens->where('tipo', 'P')->sum('desconto'), 2);
+        $sumServicos = round((float) $os->itens->where('tipo', 'S')->sum('desconto'), 2);
+        $vlPecas = round(max(0.0, (float) ($os->vl_desc_pecas ?? 0)), 2);
+        $vlServicos = round(max(0.0, (float) ($os->vl_desc_servicos ?? 0)), 2);
+        $dirty = false;
+
+        if ($vlPecas > 0 && abs($vlPecas - $sumPecas) < 0.009) {
+            $os->vl_desc_pecas = 0;
+            $dirty = true;
+        }
+        if ($vlServicos > 0 && abs($vlServicos - $sumServicos) < 0.009) {
+            $os->vl_desc_servicos = 0;
+            $dirty = true;
+        }
+        if ($dirty) {
+            $os->save();
+        }
+    }
+
+    /**
+     * Totais alinhados ao ERP (ErpOrdemServicoFormPage::recalcTotais):
+     * subgrupo = Σ(qtd*preco); totalgrupo = subgrupo - Σ(desconto item) - vl_desc_global.
+     * Não altera vl_desc_* (desconto global do ERP). Não movimenta estoque.
+     */
     private static function recalcularTotaisOs(OrdemServico $os): void
     {
         $os->load('itens');
@@ -735,17 +927,17 @@ class OrdemServicoController
 
         $subPecas = round((float) $pecas->sum(static fn ($i) => (float) $i->qtd * (float) $i->preco), 2);
         $subServicos = round((float) $servicos->sum(static fn ($i) => (float) $i->qtd * (float) $i->preco), 2);
-        $descPecas = round((float) $pecas->sum('desconto'), 2);
-        $descServicos = round((float) $servicos->sum('desconto'), 2);
-        $totalPecas = round(max(0, $subPecas - $descPecas), 2);
-        $totalServicos = round(max(0, $subServicos - $descServicos), 2);
+        $descItensPecas = round((float) $pecas->sum('desconto'), 2);
+        $descItensServicos = round((float) $servicos->sum('desconto'), 2);
+        $descGlobalPecas = round(max(0.0, (float) ($os->vl_desc_pecas ?? 0)), 2);
+        $descGlobalServicos = round(max(0.0, (float) ($os->vl_desc_servicos ?? 0)), 2);
+        $totalPecas = round(max(0, $subPecas - $descItensPecas - $descGlobalPecas), 2);
+        $totalServicos = round(max(0, $subServicos - $descItensServicos - $descGlobalServicos), 2);
 
         $os->forceFill([
             'subtotal' => round($subPecas + $subServicos, 2),
             'subtotal_pecas' => $subPecas,
             'subtotal_servicos' => $subServicos,
-            'vl_desc_pecas' => $descPecas,
-            'vl_desc_servicos' => $descServicos,
             'total_produtos' => $totalPecas,
             'total_servicos' => $totalServicos,
             'total_geral' => round($totalPecas + $totalServicos, 2),

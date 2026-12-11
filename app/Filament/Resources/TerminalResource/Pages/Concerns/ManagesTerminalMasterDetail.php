@@ -11,6 +11,7 @@ use App\Support\Erp\License\DeviceLicenseLimitExceeded;
 use App\Support\Erp\License\DeviceLicenseService;
 use App\Support\Erp\Pdv\TerminalResolver;
 use App\Support\Erp\Terminais\TerminalFormOptions;
+use App\Support\Erp\Terminais\WindowsPrinterEnumerator;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
 
@@ -462,13 +463,69 @@ trait ManagesTerminalMasterDetail
 
     public function moduleStubListaImpressoras(): void
     {
-        $this->refreshPortasComImpressorasWindows(true);
+        // Mesmo caminho das etiquetas: Device Service no PC do navegador (sem filtro por nome/marca).
+        $this->js(<<<'JS'
+            (async () => {
+                try {
+                    if (!window.ErpDeviceService) {
+                        throw new Error('Device Service indisponível neste navegador.');
+                    }
+                    if (typeof window.ErpDeviceService.ensureLocal === 'function') {
+                        await window.ErpDeviceService.ensureLocal();
+                    }
+                    const online = await window.ErpDeviceService.status();
+                    if (!online) {
+                        throw new Error('Device Service offline. Inicie o serviço local (porta 9330).');
+                    }
+                    const list = await window.ErpDeviceService.printers();
+                    const names = (Array.isArray(list) ? list : []).map((p) => {
+                        if (typeof p === 'string') return p;
+                        return (p && (p.name || p.Name || p.printer || p.Printer)) || '';
+                    }).map((n) => String(n).trim()).filter(Boolean);
+                    await $wire.applyImpressorasWindows(names);
+                } catch (e) {
+                    // Fallback no PHP (Device Service HTTP / Get-Printer / registro).
+                    try {
+                        await $wire.refreshPortasComImpressorasWindows(true);
+                    } catch (_) {
+                        const msg = (e && e.message) ? e.message : String(e);
+                        if (window.FilamentNotification) {
+                            new FilamentNotification().title('Impressoras do Windows').body(msg).danger().send();
+                        }
+                    }
+                }
+            })();
+        JS);
     }
 
-    protected function refreshPortasComImpressorasWindows(bool $notify = false): void
+    /**
+     * @param  list<mixed>  $names
+     */
+    public function applyImpressorasWindows(array $names): void
     {
-        // Enumeração sob demanda (botão), com timeout/cache — nunca no mount da tela.
-        $this->portasImpressoraLista = TerminalFormOptions::portasComImpressorasWindows();
+        $clean = WindowsPrinterEnumerator::normalizeNames($names);
+        $this->portasImpressoraLista = TerminalFormOptions::portasImpressora($clean);
+        $this->ensurePortaInLista();
+        $this->syncImpressoraNomeFromPorta();
+
+        $rawCount = count(array_filter(
+            $this->portasImpressoraLista,
+            static fn (string $porta): bool => str_starts_with(strtoupper($porta), 'RAW:'),
+        ));
+
+        Notification::make()
+            ->title('Impressoras do Windows')
+            ->body($rawCount > 0
+                ? $rawCount.' impressora(s) listada(s) como RAW:... no Caminho Padrao. Selecione e grave.'
+                : 'Nenhuma impressora Windows retornada pelo Device Service. Confira em Configurações > Impressoras e tente de novo.')
+            ->success()
+            ->send();
+    }
+
+    public function refreshPortasComImpressorasWindows(bool $notify = false): void
+    {
+        // Enumeração sob demanda (botão/fallback), com timeout/cache — nunca no mount da tela.
+        $this->portasImpressoraLista = TerminalFormOptions::portasComImpressorasWindows(true);
         $this->ensurePortaInLista();
         $this->syncImpressoraNomeFromPorta();
 

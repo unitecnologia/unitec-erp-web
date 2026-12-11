@@ -92,10 +92,95 @@ public sealed class PrintService
         }
     }
 
+    public Task<PrintRawResponse> PrintImageAsync(PrintImageRequest request, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrWhiteSpace(request.Printer))
+        {
+            return Task.FromResult(new PrintRawResponse(false, "Informe o nome da impressora."));
+        }
+
+        if (request.Images is null || request.Images.Count == 0)
+        {
+            return Task.FromResult(new PrintRawResponse(false, "Nenhuma etiqueta para imprimir."));
+        }
+
+        if (request.Images.Count > 400)
+        {
+            return Task.FromResult(new PrintRawResponse(false, "A quantidade de etiquetas passa de 400."));
+        }
+
+        var images = new List<byte[]>(request.Images.Count);
+        foreach (var image in request.Images)
+        {
+            if (string.IsNullOrWhiteSpace(image))
+            {
+                return Task.FromResult(new PrintRawResponse(false, "Imagem da etiqueta vazia."));
+            }
+
+            try
+            {
+                images.Add(Convert.FromBase64String(image.Trim()));
+            }
+            catch (FormatException)
+            {
+                return Task.FromResult(new PrintRawResponse(false, "Base64 inválido na imagem da etiqueta."));
+            }
+        }
+
+        try
+        {
+            GdiImagePrinter.Send(request.Printer.Trim(), images, request.WidthMm, request.HeightMm);
+            return Task.FromResult(new PrintRawResponse(true, $"Impresso ({images.Count}x) em '{request.Printer.Trim()}'."));
+        }
+        catch (Exception ex)
+        {
+            return Task.FromResult(new PrintRawResponse(false, ex.Message));
+        }
+    }
+
     public PrintPdfResponse PrintPdf(PrintPdfRequest request)
     {
-        // Fase 2 — PDF via driver Windows / Sumatra / GDI.
-        _ = request;
-        return new PrintPdfResponse(false, "Impressão PDF ainda não implementada neste MVP.");
+        if (string.IsNullOrWhiteSpace(request.Printer))
+        {
+            return new PrintPdfResponse(false, "Informe o nome da impressora A4.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Data))
+        {
+            return new PrintPdfResponse(false, "PDF vazio.");
+        }
+
+        byte[] pdfBytes;
+        try
+        {
+            pdfBytes = Convert.FromBase64String(request.Data.Trim());
+        }
+        catch (FormatException)
+        {
+            return new PrintPdfResponse(false, "Base64 inválido no PDF.");
+        }
+
+        if (pdfBytes.Length == 0)
+        {
+            return new PrintPdfResponse(false, "PDF vazio.");
+        }
+
+        // Limite defensivo: DANFE multi-página não deve passar disso no caixa.
+        if (pdfBytes.Length > 20 * 1024 * 1024)
+        {
+            return new PrintPdfResponse(false, "PDF acima de 20 MB.");
+        }
+
+        try
+        {
+            Infrastructure.Printing.PdfA4Printer.Send(request.Printer.Trim(), pdfBytes);
+            return new PrintPdfResponse(true, $"DANFE A4 impresso em '{request.Printer.Trim()}'.");
+        }
+        catch (Exception ex)
+        {
+            return new PrintPdfResponse(false, ex.Message);
+        }
     }
 }

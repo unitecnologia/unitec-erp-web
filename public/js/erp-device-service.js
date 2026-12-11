@@ -68,7 +68,10 @@
         if (!r.ok) {
             throw new Error('Falha ao listar impressoras do Device Service.');
         }
-        return (r.body && r.body.printers) || [];
+        const body = r.body || {};
+        // Aceita camelCase/PascalCase; sem filtro por nome/marca/modelo.
+        const list = body.printers || body.Printers || [];
+        return Array.isArray(list) ? list : [];
     }
 
     async function printRaw(printer, dataBase64, copies) {
@@ -83,6 +86,46 @@
             }),
         }, 20000);
         if (!r.ok || !(r.body && r.body.ok)) {
+            const msg = (r.body && r.body.message) || ('HTTP ' + r.status);
+            throw new Error(msg);
+        }
+        return r.body;
+    }
+
+    async function printImage(printer, images, widthMm, heightMm) {
+        const r = await request('/api/print/image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                printer: printer,
+                images: images || [],
+                widthMm: Number(widthMm) || 0,
+                heightMm: Number(heightMm) || 0,
+            }),
+        }, 60000);
+        if (!r.ok || !(r.body && r.body.ok)) {
+            if (r.status === 404) {
+                throw new Error('O Device Service em execução ainda não imprime pelo driver gráfico. Atualize e reinicie o serviço local.');
+            }
+            const msg = (r.body && r.body.message) || ('HTTP ' + r.status);
+            throw new Error(msg);
+        }
+        return r.body;
+    }
+
+    async function printPdf(printer, dataBase64) {
+        const r = await request('/api/print/pdf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                printer: printer,
+                data: dataBase64,
+            }),
+        }, 60000);
+        if (!r.ok || !(r.body && r.body.ok)) {
+            if (r.status === 404 || r.status === 501) {
+                throw new Error('O Device Service em execução ainda não imprime PDF A4. Atualize e reinicie o serviço local.');
+            }
             const msg = (r.body && r.body.message) || ('HTTP ' + r.status);
             throw new Error(msg);
         }
@@ -128,6 +171,8 @@
         status: status,
         printers: printers,
         printRaw: printRaw,
+        printImage: printImage,
+        printPdf: printPdf,
         openDrawer: openDrawer,
         readScale: readScale,
         isAvailable: status,

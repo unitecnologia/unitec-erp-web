@@ -71,6 +71,8 @@ final class LicencaSnapshot
             self::STATUS_ATIVO,
             self::STATUS_DESABILITADO,
             self::STATUS_INDISPONIVEL,
+            // 404/nao_encontrado não bloqueia sozinho (indisponibilidade).
+            self::STATUS_NAO_ENCONTRADO,
         ], true);
     }
 

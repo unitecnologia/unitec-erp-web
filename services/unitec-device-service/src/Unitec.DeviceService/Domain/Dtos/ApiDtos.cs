@@ -30,6 +30,18 @@ public sealed class PrintRawRequest
 
 public sealed record PrintRawResponse(bool Ok, string Message);
 
+public sealed class PrintImageRequest
+{
+    public string Printer { get; set; } = string.Empty;
+
+    /// <summary>PNGs em Base64, uma etiqueta por item, no tamanho físico informado.</summary>
+    public List<string> Images { get; set; } = new();
+
+    public double WidthMm { get; set; }
+
+    public double HeightMm { get; set; }
+}
+
 public sealed class OpenDrawerRequest
 {
     public string Printer { get; set; } = string.Empty;

@@ -3,8 +3,8 @@
         $finalizarBackdropAction = match (true) {
             $this->finalizarConfirmSair => 'cancelCloseFinalizar',
             $this->finalizarConfirmImprimir => 'cancelFinalizarImprimir',
-            ($this->finalizarSuperTefConfirmNovaCobranca ?? false) => 'voltarConfirmacaoNovaCobrancaSuperTef',
-            ($this->finalizarSuperTefResolverAberta ?? false) => 'voltarResolverPagamentoAnteriorSuperTef',
+            $this->finalizarSuperTefConfirmNovaCobranca => 'voltarConfirmacaoNovaCobrancaSuperTef',
+            $this->finalizarSuperTefResolverAberta => 'voltarResolverPagamentoAnteriorSuperTef',
             default => 'requestCloseFinalizar',
         };
     @endphp
@@ -27,130 +27,126 @@
 
             <div
                 class="erp-pdv-finalizar"
-                data-cliente-consulta="{{ $this->finalizarClienteEmConsulta ? '1' : '0' }}"
+                data-erp-pdv-pag-padrao-dinheiro="{{ $this->pdvConfig()->pagamentoPadraoDinheiro() ? '1' : '0' }}"
             >
                 <div class="erp-pdv-finalizar__top">
-                    <div class="erp-pdv-finalizar__cliente">
-                        <div class="erp-pdv-finalizar__cliente-row">
-                            <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--cliente">
-                                <span class="erp-pdv-finalizar__label"><u>F2</u> | Selecione o Cliente</span>
+                    {{-- Mesma linha da Tela de Vendas: Cliente | Vendedor | Dividir | Valor por Pessoa | Total --}}
+                    <div class="erp-fv-fin__top erp-pdv-finalizar__top-row">
+                        <div class="erp-fv-fin__cliente-row">
+                            <label
+                                class="erp-pdv-finalizar__field erp-pdv-finalizar__field--cliente erp-fv-fin__field--cliente erp-fv-fin__field--suggest"
+                                data-fv-cliente-lookup-url="{{ route('erp.fv.clientes-lookup') }}"
+                            >
+                                <span class="erp-pdv-finalizar__label"><u>F2</u> Cliente</span>
+                                {{-- Sem wire:model.live: digitar não remorpha; commit só na seleção. --}}
                                 <input
                                     id="erp-pdv-finalizar-cliente"
                                     type="text"
-                                    wire:model.live.debounce.150ms="finalizarClienteSearch"
-                                    wire:keydown.enter.prevent="confirmFinalizarCliente"
                                     class="erp-pdv-finalizar__input"
+                                    value="{{ $this->finalizarClienteSearch }}"
+                                    data-fv-cliente-committed="{{ $this->finalizarClienteSearch }}"
                                     data-erp-uppercase
+                                    placeholder="Buscar cliente por nome, código ou CPF/CNPJ…"
                                     autocomplete="off"
+                                    aria-autocomplete="list"
+                                    aria-expanded="false"
+                                    aria-controls="erp-pdv-finalizar-cliente-sugestoes"
+                                    x-on:focus="$el.select()"
+                                    x-on:mouseup.stop.prevent="$el.select()"
+                                    x-on:blur="
+                                        $nextTick(() => {
+                                            if (document.activeElement?.closest?.('#erp-pdv-finalizar-cliente-lookup-root')) return;
+                                            window.ErpFinClienteLookup?.restore('pdv');
+                                        })
+                                    "
                                 >
+                                <div id="erp-pdv-finalizar-cliente-lookup-root" class="erp-fv-fin__cliente-lookup-root" wire:ignore></div>
                             </label>
                             @include('filament.components.erp.shared.btn-cadastrar-cliente', [
                                 'title' => 'Cadastrar cliente',
                                 'disabled' => false,
+                                'variant' => 'fechamento',
                             ])
                         </div>
 
-                        @if ($this->finalizarClienteEmConsulta)
-                            <div class="erp-pdv-finalizar__cliente-list">
-                                <table class="erp-pdv__grid erp-pdv-finalizar__cliente-grid">
-                                    <colgroup>
-                                        <col class="erp-pdv-finalizar__col-cliente-nome">
-                                        <col class="erp-pdv-finalizar__col-cliente-doc">
-                                    </colgroup>
-                                    <tbody>
-                                        @forelse ($this->finalizarClienteResults as $index => $cliente)
-                                            <tr
-                                                wire:click="selectFinalizarClienteResult({{ $index }})"
-                                                wire:dblclick="confirmFinalizarCliente"
-                                                wire:key="pdv-finalizar-cliente-{{ $index }}-{{ $cliente['person_id'] ?? 'consumidor' }}"
-                                                id="erp-pdv-finalizar-cliente-row-{{ $index }}"
-                                                @class([
-                                                    'erp-pdv__grid-row',
-                                                    'erp-pdv__grid-row--selected' => $this->selectedFinalizarClienteIndex === $index,
-                                                ])
-                                            >
-                                                <td class="erp-pdv__grid-col-descricao">{{ $cliente['nome'] ?? '—' }}</td>
-                                                <td class="erp-pdv__grid-col-num erp-pdv-finalizar__cliente-doc">{{ $cliente['cpf_cnpj'] ?? '' }}</td>
-                                            </tr>
-                                        @empty
-                                            <tr class="erp-pdv__grid-empty">
-                                                <td colspan="2">Nenhum cliente encontrado.</td>
-                                            </tr>
-                                        @endforelse
-                                    </tbody>
-                                </table>
+                        @if ($this->pdvRateioPessoa)
+                            <div
+                                class="erp-pdv-finalizar__split"
+                                data-erp-dividir-conta
+                                data-erp-dividir-total="{{ number_format((float) $this->finalizarTotalVendaValor(), 2, '.', '') }}"
+                                x-data="erpDividirContaStepper({
+                                    initial: {{ (int) max(1, (int) ($this->finalizarForm['dividir_por'] ?? 1)) }},
+                                    total: {{ (float) $this->finalizarTotalVendaValor() }},
+                                    wirePath: 'finalizarForm.dividir_por',
+                                })"
+                            >
+                                <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--split erp-pdv-finalizar__field--dividir">
+                                    <span class="erp-pdv-finalizar__label">Dividir</span>
+                                    <div class="erp-pdv-finalizar__dividir">
+                                        <input
+                                            id="erp-pdv-dividir-por"
+                                            type="number"
+                                            min="1"
+                                            step="1"
+                                            inputmode="numeric"
+                                            value="{{ (int) max(1, (int) ($this->finalizarForm['dividir_por'] ?? 1)) }}"
+                                            class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-pdv-finalizar__dividir-input"
+                                            x-model.number="pessoas"
+                                            x-on:input="onInput()"
+                                            x-on:blur="onBlur()"
+                                            x-on:keydown.arrow-up.stop.prevent="bump(1)"
+                                            x-on:keydown.arrow-down.stop.prevent="bump(-1)"
+                                            autocomplete="off"
+                                            aria-label="Dividir a conta por quantidade de pessoas"
+                                        >
+                                        <div class="erp-pdv-finalizar__dividir-spinners" aria-hidden="true">
+                                            <button type="button" tabindex="-1" class="erp-pdv-finalizar__dividir-btn" title="Aumentar" x-on:click.prevent="bump(1)">▲</button>
+                                            <button type="button" tabindex="-1" class="erp-pdv-finalizar__dividir-btn" title="Diminuir" x-on:click.prevent="bump(-1)">▼</button>
+                                        </div>
+                                    </div>
+                                </label>
+                                <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--split">
+                                    <span class="erp-pdv-finalizar__label">Valor por Pessoa:</span>
+                                    <span class="erp-pdv-finalizar__money" aria-live="polite">
+                                        <span class="erp-pdv-finalizar__money-rs">R$</span>
+                                        <span class="erp-pdv-finalizar__money-value" x-text="valorTexto">{{ $this->finalizarValorPorPessoa }}</span>
+                                    </span>
+                                </label>
+                                <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total-pagar">
+                                    <span class="erp-pdv-finalizar__label">Total à Pagar:</span>
+                                    <span
+                                        class="erp-pdv-finalizar__total-pagar-value"
+                                        data-erp-dividir-total-src
+                                        data-erp-pdv-fin-total
+                                        aria-live="polite"
+                                    >{{ $this->finalizarTotalAPagar }}</span>
+                                </label>
+                            </div>
+                        @else
+                            <div class="erp-pdv-finalizar__split erp-pdv-finalizar__split--single">
+                                <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total-pagar">
+                                    <span class="erp-pdv-finalizar__label">Total à Pagar:</span>
+                                    <span
+                                        class="erp-pdv-finalizar__total-pagar-value"
+                                        data-erp-pdv-fin-total
+                                        aria-live="polite"
+                                    >{{ $this->finalizarTotalAPagar }}</span>
+                                </label>
                             </div>
                         @endif
                     </div>
+
+                    @if ($this->finalizarCreditoClienteResumo)
+                        <div class="erp-pdv-finalizar__credito">
+                            <span>Crédito disponível: R$ {{ $this->finalizarCreditoClienteResumo }}</span>
+                        </div>
+                    @endif
 
                     @if ($this->finalizarLimiteClienteResumo)
                         <div class="erp-pdv-finalizar__limite">
                             <span>Limite: R$ {{ $this->finalizarLimiteClienteResumo['limite'] }}</span>
                             <span>Em aberto: R$ {{ $this->finalizarLimiteClienteResumo['aberto'] }}</span>
                             <span>Disponível: R$ {{ $this->finalizarLimiteClienteResumo['disponivel'] }}</span>
-                        </div>
-                    @endif
-
-                    @if ($this->pdvRateioPessoa)
-                        <div
-                            class="erp-pdv-finalizar__split"
-                            data-erp-dividir-conta
-                            data-erp-dividir-total="{{ number_format((float) $this->finalizarTotalVendaValor(), 2, '.', '') }}"
-                            x-data="erpDividirContaStepper({
-                                initial: {{ (int) max(1, (int) ($this->finalizarForm['dividir_por'] ?? 1)) }},
-                                total: {{ (float) $this->finalizarTotalVendaValor() }},
-                                wirePath: 'finalizarForm.dividir_por',
-                            })"
-                        >
-                            <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--split erp-pdv-finalizar__field--dividir">
-                                <span class="erp-pdv-finalizar__label">Dividir</span>
-                                <div class="erp-pdv-finalizar__dividir">
-                                    <input
-                                        id="erp-pdv-dividir-por"
-                                        type="number"
-                                        min="1"
-                                        step="1"
-                                        inputmode="numeric"
-                                        value="{{ (int) max(1, (int) ($this->finalizarForm['dividir_por'] ?? 1)) }}"
-                                        class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-pdv-finalizar__dividir-input"
-                                        x-model.number="pessoas"
-                                        x-on:input="onInput()"
-                                        x-on:blur="onBlur()"
-                                        x-on:keydown.arrow-up.stop.prevent="bump(1)"
-                                        x-on:keydown.arrow-down.stop.prevent="bump(-1)"
-                                        autocomplete="off"
-                                        aria-label="Dividir a conta por quantidade de pessoas"
-                                    >
-                                    <div class="erp-pdv-finalizar__dividir-spinners" aria-hidden="true">
-                                        <button type="button" tabindex="-1" class="erp-pdv-finalizar__dividir-btn" title="Aumentar" x-on:click.prevent="bump(1)">▲</button>
-                                        <button type="button" tabindex="-1" class="erp-pdv-finalizar__dividir-btn" title="Diminuir" x-on:click.prevent="bump(-1)">▼</button>
-                                    </div>
-                                </div>
-                            </label>
-                            <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--split">
-                                <span class="erp-pdv-finalizar__label">Valor por Pessoa:</span>
-                                <span class="erp-pdv-finalizar__money" aria-live="polite">
-                                    <span class="erp-pdv-finalizar__money-rs">R$</span>
-                                    <span class="erp-pdv-finalizar__money-value" x-text="valorTexto">{{ $this->finalizarValorPorPessoa }}</span>
-                                </span>
-                            </label>
-                            <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total-pagar">
-                                <span class="erp-pdv-finalizar__label">Total à Pagar:</span>
-                                <span
-                                    class="erp-pdv-finalizar__total-pagar-value"
-                                    data-erp-dividir-total-src
-                                    aria-live="polite"
-                                >{{ $this->finalizarTotalAPagar }}</span>
-                            </label>
-                        </div>
-                    @else
-                        <div class="erp-pdv-finalizar__split erp-pdv-finalizar__split--single">
-                            <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total-pagar">
-                                <span class="erp-pdv-finalizar__label">Total à Pagar:</span>
-                                <span class="erp-pdv-finalizar__total-pagar-value" aria-live="polite">
-                                    {{ $this->finalizarTotalAPagar }}
-                                </span>
-                            </label>
                         </div>
                     @endif
                 </div>
@@ -163,7 +159,7 @@
                                     @if ($this->finalizarCartaoModoSuperTef)
                                         SuperTEF Crédito | Parcelas
                                     @else
-                                        Canhoto POS
+                                        Canhoto POS | Contas a Receber
                                     @endif
                                 </h3>
                                 <button type="button" class="erp-pdv-modal__close" wire:click="cancelFinalizarCartaoCanhoto" title="Fechar">✕</button>
@@ -178,34 +174,46 @@
                                             Dados do canhoto
                                         @endif
                                     </span>
-                                    <div class="erp-pdv-parcelas__avulso-fields">
-                                        <label class="erp-pdv-parcelas__field">
+                                    <div class="erp-pdv-parcelas__avulso-fields erp-pdv-canhoto__linha-dados">
+                                        <label class="erp-pdv-parcelas__field erp-pdv-parcelas__field--total">
                                             <span>Total</span>
-                                            <input type="text" value="{{ \App\Support\Erp\ErpMoney::formatBr($this->finalizarCartaoTotalValor) }}" readonly tabindex="-1">
+                                            <input type="text" value="{{ \Unitec\PdvUi\Support\PdvMoney::formatBr($this->finalizarCartaoTotalValor) }}" readonly tabindex="-1">
                                         </label>
                                         @unless ($this->finalizarCartaoModoSuperTef)
-                                            <label class="erp-pdv-parcelas__field">
+                                            <label class="erp-pdv-parcelas__field erp-pdv-parcelas__field--nsu">
                                                 <span>NSU</span>
                                                 <input id="erp-pdv-canhoto-nsu" type="text" wire:model="finalizarCartaoNsu" autocomplete="off">
                                             </label>
-                                            <label class="erp-pdv-parcelas__field">
+                                            <label class="erp-pdv-parcelas__field erp-pdv-parcelas__field--autorizacao">
                                                 <span>Autorização</span>
                                                 <input id="erp-pdv-canhoto-autorizacao" type="text" wire:model="finalizarCartaoAutorizacao" autocomplete="off">
                                             </label>
-                                            <label class="erp-pdv-parcelas__field erp-pdv-parcelas__field--bandeira">
+                                            <label class="erp-pdv-parcelas__field erp-pdv-parcelas__field--maquininha">
                                                 <span>Maquininha</span>
-                                                <select id="erp-pdv-canhoto-maquininha" wire:model="finalizarCartaoMaquininha">
+                                                <select id="erp-pdv-canhoto-maquininha" wire:model.live="finalizarCartaoMaquininha">
                                                     <option value="">— Selecione —</option>
-                                                    @foreach (\App\Models\CartaoMaquininha::optionsAtivas() as $nome)
+                                                    @php
+                                                        $maqs = $this->cartaoMaquininhaOptions
+                                                            ?? (class_exists(\App\Models\CartaoMaquininha::class)
+                                                                ? \App\Models\CartaoMaquininha::optionsAtivas()
+                                                                : []);
+                                                    @endphp
+                                                    @foreach ($maqs as $nome)
                                                         <option value="{{ $nome }}">{{ $nome }}</option>
                                                     @endforeach
                                                 </select>
                                             </label>
                                             <label class="erp-pdv-parcelas__field erp-pdv-parcelas__field--bandeira">
                                                 <span>Bandeira</span>
-                                                <select id="erp-pdv-canhoto-bandeira" wire:model="finalizarCartaoBandeira">
+                                                <select id="erp-pdv-canhoto-bandeira" wire:model.live="finalizarCartaoBandeira">
                                                     <option value="">— Selecione —</option>
-                                                    @foreach (\App\Models\CartaoBandeira::optionsAtivas() as $nome)
+                                                    @php
+                                                        $bands = $this->cartaoBandeiraOptions
+                                                            ?? (class_exists(\App\Models\CartaoBandeira::class)
+                                                                ? \App\Models\CartaoBandeira::optionsAtivas()
+                                                                : []);
+                                                    @endphp
+                                                    @foreach ($bands as $nome)
                                                         <option value="{{ $nome }}">{{ $nome }}</option>
                                                     @endforeach
                                                 </select>
@@ -215,10 +223,15 @@
                                     <div class="erp-pdv-parcelas__avulso-fields" style="margin-top:0.5rem;">
                                         @if ($this->finalizarCartaoOcultarEscolhaParcelas)
                                             <p class="erp-pdv-pix-qr__hint" style="margin:0">À vista (1x) — informe NSU/autorização e conclua.</p>
+                                            @if (! $this->finalizarCartaoModoSuperTef && $this->finalizarCartaoConsultarTaxasDisponivel)
+                                                <button type="button" class="erp-pdv-modal__btn erp-pdv-canhoto-consultar-taxas" wire:click="abrirConsultaTaxasCartaoCanhoto" title="Consultar taxas cadastradas">
+                                                    🔍 Consultar taxas
+                                                </button>
+                                            @endif
                                         @elseif (! $this->finalizarCartaoModoSuperTef || $this->finalizarCartaoModoPrazo === 'financeiro')
                                             <label class="erp-pdv-parcelas__field">
                                                 <span>Qtd. Parcelas</span>
-                                                <input id="erp-pdv-canhoto-qtd" type="text" wire:model="finalizarCartaoParcelasQtd" data-mask="integer" autocomplete="off" @disabled($this->finalizarCartaoModoSuperTef && $this->finalizarCartaoModoPrazo === 'tabela')">
+                                                <input id="erp-pdv-canhoto-qtd" type="text" wire:model.live="finalizarCartaoParcelasQtd" data-mask="integer" autocomplete="off" @disabled($this->finalizarCartaoModoSuperTef && $this->finalizarCartaoModoPrazo === 'tabela')">
                                             </label>
                                             <label class="erp-pdv-parcelas__field">
                                                 <span>Intervalo (dias)</span>
@@ -227,6 +240,11 @@
                                             <button type="button" class="erp-pdv-modal__btn erp-pdv-modal__btn--primary" wire:click="gerarParcelasCartaoCanhoto" @disabled($this->finalizarCartaoModoSuperTef && $this->finalizarCartaoModoPrazo === 'tabela')">
                                                 <kbd>F2</kbd> Gerar
                                             </button>
+                                            @if (! $this->finalizarCartaoModoSuperTef && $this->finalizarCartaoConsultarTaxasDisponivel)
+                                                <button type="button" class="erp-pdv-modal__btn erp-pdv-canhoto-consultar-taxas" wire:click="abrirConsultaTaxasCartaoCanhoto" title="Consultar taxas cadastradas">
+                                                    🔍 Consultar taxas
+                                                </button>
+                                            @endif
                                         @else
                                             <p class="erp-pdv-pix-qr__hint" style="margin:0">Modo Tabela de Prazo: use F8 e escolha uma condição cadastrada na forma.</p>
                                         @endif
@@ -244,6 +262,60 @@
                                     </button>
                                 </div>
                             </div>
+
+                            @if (! $this->finalizarCartaoModoSuperTef && $this->finalizarCartaoConsultaTaxasAberta)
+                                <div class="erp-pdv-parcelas__tabelas erp-pdv-canhoto-consulta-taxas" id="erp-pdv-cartao-consulta-taxas" role="dialog" aria-label="Consultar taxas">
+                                    <div class="erp-pdv-parcelas__tabelas-head">
+                                        <strong>Consultar taxas</strong>
+                                        <button type="button" class="erp-pdv-parcelas__tabelas-close" wire:click="fecharConsultaTaxasCartaoCanhoto" title="Fechar">✕</button>
+                                    </div>
+                                    <p class="erp-pdv-canhoto-consulta-taxas__meta">
+                                        <span>{{ $this->finalizarCartaoMaquininha !== '' ? $this->finalizarCartaoMaquininha : '—' }}</span>
+                                        <span>·</span>
+                                        <span>{{ $this->finalizarCartaoBandeira !== '' ? $this->finalizarCartaoBandeira : '—' }}</span>
+                                        <span>·</span>
+                                        <span>Total R$ {{ \Unitec\PdvUi\Support\PdvMoney::formatBr($this->finalizarCartaoTotalValor) }}</span>
+                                    </p>
+                                    <div class="erp-pdv-parcelas__tabelas-list">
+                                        <table class="erp-pdv__grid erp-pdv-parcelas__tabelas-grid erp-pdv-canhoto-consulta-taxas__grid">
+                                            <thead>
+                                                <tr>
+                                                    <th>Parcelas</th>
+                                                    <th class="erp-pdv__grid-col-num">Taxa %</th>
+                                                    <th class="erp-pdv__grid-col-num">Taxa R$</th>
+                                                    <th class="erp-pdv__grid-col-num">Líquido</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach ($this->finalizarCartaoConsultaTaxasRows as $index => $taxaRow)
+                                                    <tr
+                                                        wire:click="selectFinalizarCartaoConsultaTaxaRow({{ $index }})"
+                                                        wire:dblclick="aplicarConsultaTaxaCartaoCanhoto"
+                                                        wire:key="pdv-cartao-consulta-taxa-{{ $index }}-{{ $taxaRow['qtd'] }}"
+                                                        @class([
+                                                            'erp-pdv__grid-row',
+                                                            'erp-pdv__grid-row--selected' => $this->selectedFinalizarCartaoConsultaTaxaIndex === $index,
+                                                        ])
+                                                    >
+                                                        <td>{{ $taxaRow['label'] ?? (($taxaRow['qtd'] ?? 0).'x') }}</td>
+                                                        <td class="erp-pdv__grid-col-num">{{ $taxaRow['taxa_label'] ?? '—' }}</td>
+                                                        <td class="erp-pdv__grid-col-num erp-pdv-canhoto-taxa__valor">R$ {{ \Unitec\PdvUi\Support\PdvMoney::formatBr((float) ($taxaRow['valor_taxa'] ?? 0)) }}</td>
+                                                        <td class="erp-pdv__grid-col-num erp-pdv-canhoto-taxa__liquido">R$ {{ \Unitec\PdvUi\Support\PdvMoney::formatBr((float) ($taxaRow['valor_liquido'] ?? 0)) }}</td>
+                                                    </tr>
+                                                @endforeach
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <div class="erp-pdv-parcelas__tabelas-actions">
+                                        <button type="button" class="erp-pdv-modal__btn erp-pdv-modal__btn--primary" wire:click="aplicarConsultaTaxaCartaoCanhoto">
+                                            Enter | Usar parcela
+                                        </button>
+                                        <button type="button" class="erp-pdv-modal__btn" wire:click="fecharConsultaTaxasCartaoCanhoto">
+                                            ESC | Voltar
+                                        </button>
+                                    </div>
+                                </div>
+                            @endif
 
                             @if ($this->finalizarCartaoModoSuperTef && $this->finalizarCartaoTabelasListaAberta)
                                 <div class="erp-pdv-parcelas__tabelas" id="erp-pdv-cartao-tabelas">
@@ -330,9 +402,42 @@
                             </div>
 
                             <footer class="erp-pdv-parcelas__footer">
-                                <div class="erp-pdv-parcelas__total">
-                                    <span>Total Parcelas</span>
-                                    <strong>{{ $this->finalizarCartaoParcelasTotalLabel !== '' ? 'R$ '.$this->finalizarCartaoParcelasTotalLabel : '' }}</strong>
+                                <div class="erp-pdv-parcelas__footer-meta">
+                                    <div class="erp-pdv-parcelas__total">
+                                        <span>Total Parcelas</span>
+                                        <strong>{{ $this->finalizarCartaoParcelasTotalLabel !== '' ? 'R$ '.$this->finalizarCartaoParcelasTotalLabel : '' }}</strong>
+                                    </div>
+                                    @if (! $this->finalizarCartaoModoSuperTef && is_array($this->finalizarCartaoTaxaPreview))
+                                        <div
+                                            class="erp-pdv-canhoto-taxa"
+                                            title="{{ $this->finalizarCartaoRepasseMarcado ? 'Taxa repassada ao consumidor (acréscimo na venda).' : 'Sem repasse: valor bruto da venda permanece inalterado. Taxa apenas informativa/prevista.' }}"
+                                            data-taxa-origem="{{ $this->finalizarCartaoTaxaOrigemLabel }}"
+                                        >
+                                            @if ($this->finalizarCartaoTaxaCadastrada)
+                                                <span class="erp-pdv-canhoto-taxa__pct">Taxa {{ $this->finalizarCartaoTaxaPercentualLabel }}</span>
+                                                <span class="erp-pdv-canhoto-taxa__valor">R$ {{ \Unitec\PdvUi\Support\PdvMoney::formatBr((float) ($this->finalizarCartaoTaxaPreview['valor_taxa'] ?? 0)) }}</span>
+                                                <span class="erp-pdv-canhoto-taxa__liquido">Líquido R$ {{ \Unitec\PdvUi\Support\PdvMoney::formatBr((float) ($this->finalizarCartaoTaxaPreview['valor_liquido'] ?? 0)) }}</span>
+                                            @else
+                                                <span class="erp-pdv-canhoto-taxa__nao-cadastrada">Taxa não cadastrada</span>
+                                            @endif
+                                        </div>
+                                    @endif
+                                    @if (! $this->finalizarCartaoModoSuperTef && ($this->finalizarCartaoRepasseDisponivel || $this->finalizarCartaoRepasseAviso !== ''))
+                                        <div class="erp-pdv-canhoto-repasse">
+                                            @if ($this->finalizarCartaoRepasseDisponivel)
+                                                <label class="erp-pdv-canhoto-repasse__check" title="Repasse integral: valor cobrado = valor / (1 - taxa/100)">
+                                                    <input type="checkbox" wire:model.live="finalizarCartaoRepasseMarcado">
+                                                    <span>Repassar taxa ao consumidor</span>
+                                                    @if ($this->finalizarCartaoRepasseMarcado && $this->finalizarCartaoRepasseValorAplicado > 0)
+                                                        <strong>+ R$ {{ \Unitec\PdvUi\Support\PdvMoney::formatBr($this->finalizarCartaoRepasseValorAplicado) }}</strong>
+                                                    @endif
+                                                </label>
+                                            @endif
+                                            @if ($this->finalizarCartaoRepasseAviso !== '')
+                                                <p class="erp-pdv-canhoto-repasse__aviso">{{ $this->finalizarCartaoRepasseAviso }}</p>
+                                            @endif
+                                        </div>
+                                    @endif
                                 </div>
                                 <div class="erp-pdv-parcelas__footer-actions">
                                     <button type="button" class="erp-pdv-modal__btn erp-pdv-modal__btn--primary" wire:click="concluirCartaoCanhoto">
@@ -344,7 +449,6 @@
                     </div>
                 @endif
 
-                {{-- Espelho do pdvui::modals.finalizar (fonte ativa do PDV). --}}
                 @if ($this->finalizarSuperTefAberta)
                     <div
                         class="erp-pdv-canhoto-overlay erp-pdv-pix-qr-overlay"
@@ -354,23 +458,25 @@
                             wire:poll.4s="pollFinalizarSuperTef"
                         @endif
                     >
-                        @if ($this->finalizarSuperTefEnviando && ! ($this->finalizarSuperTefEnvioLock ?? false) && $this->finalizarSuperTefErro === '')
+                        {{-- 1ª pintura do modal: um único envio (lock no PHP evita reenvio em remount). --}}
+                        @if ($this->finalizarSuperTefEnviando && ! $this->finalizarSuperTefEnvioLock && $this->finalizarSuperTefErro === '')
                             <div wire:init="enviarSuperTefPdvAgora" class="hidden" aria-hidden="true"></div>
                         @endif
+                        {{-- Fora do wire:poll: grava Pedido/NFC-e e abre Sim/Não de impressão. --}}
                         @if ($this->finalizarSuperTefAguardandoConclusao ?? false)
                             <div wire:init="concluirVendaAposSuperTefPago" class="hidden" aria-hidden="true"></div>
                         @endif
                         <div class="erp-pdv-parcelas erp-pdv-pix-qr" style="max-width:22rem">
                             <header class="erp-pdv-parcelas__header">
                                 <h3 id="erp-pdv-supertef-title">SuperTEF @if ($this->finalizarSuperTefModalidadeLabel !== '') — {{ $this->finalizarSuperTefModalidadeLabel }} @endif</h3>
-                                <button type="button" class="erp-pdv-modal__close" wire:click="cancelFinalizarSuperTef" title="Fechar janela (não cancela a cobrança)" @disabled($this->finalizarSuperTefCancelando ?? false)>✕</button>
+                                <button type="button" class="erp-pdv-modal__close" wire:click="cancelFinalizarSuperTef" title="Fechar janela (não cancela a cobrança)" @disabled($this->finalizarSuperTefCancelando)>✕</button>
                             </header>
                             <div class="erp-pdv-pix-qr__body">
                                 <div class="erp-pdv-pix-qr__valor">
                                     <span>Valor</span>
                                     <strong>R$ {{ $this->finalizarSuperTefValorLabel !== '' ? $this->finalizarSuperTefValorLabel : '0,00' }}</strong>
                                 </div>
-                                @if (($this->finalizarSuperTefPosLabel ?? '') !== '')
+                                @if ($this->finalizarSuperTefPosLabel !== '')
                                     <p class="erp-pdv-pix-qr__status">POS {{ $this->finalizarSuperTefPosLabel }}</p>
                                 @endif
                                 @if ($this->finalizarSuperTefErro !== '')
@@ -380,6 +486,9 @@
                                     @endif
                                 @else
                                     <p class="erp-pdv-pix-qr__hint" aria-live="polite">{{ $this->finalizarSuperTefStatus !== '' ? $this->finalizarSuperTefStatus : 'Aguardando pagamento.' }}</p>
+                                    @if ($this->finalizarSuperTefEnviando || $this->finalizarSuperTefCancelando || ($this->finalizarSuperTefIntencaoId && $this->finalizarSuperTefDevePollar()))
+                                        <div class="erp-pdv-supertef-pulse" aria-hidden="true"></div>
+                                    @endif
                                 @endif
                                 @if ($this->finalizarSuperTefOrderId !== '')
                                     <p class="erp-pdv-pix-qr__status">{{ $this->finalizarSuperTefOrderId }}</p>
@@ -387,15 +496,15 @@
                             </div>
                             <footer class="erp-pdv-parcelas__footer">
                                 <div class="erp-pdv-parcelas__footer-actions">
-                                    <button type="button" class="erp-pdv-modal__btn" wire:click="cancelFinalizarSuperTef" title="Fecha a janela sem cancelar a cobrança" @disabled($this->finalizarSuperTefEnviando || ($this->finalizarSuperTefCancelando ?? false) || $this->finalizarSuperTefStatus === 'Finalizando pedido.')>
+                                    <button type="button" class="erp-pdv-modal__btn" wire:click="cancelFinalizarSuperTef" title="Fecha a janela sem cancelar a cobrança" @disabled($this->finalizarSuperTefEnviando || $this->finalizarSuperTefCancelando || $this->finalizarSuperTefStatus === 'Finalizando pedido.')>
                                         <kbd>ESC</kbd> Fechar
                                     </button>
                                     @if ($this->finalizarSuperTefPodeCancelarPagamento())
-                                        <button type="button" class="erp-pdv-modal__btn" wire:click="cancelarPagamentoSuperTef">
+                                        <button type="button" class="erp-pdv-modal__btn" wire:click="cancelarPagamentoSuperTef" wire:loading.attr="disabled" wire:target="cancelarPagamentoSuperTef">
                                             Cancelar pagamento
                                         </button>
                                     @endif
-                                    @if ($this->finalizarSuperTefIntencaoId && ! $this->finalizarSuperTefEnviando && ! ($this->finalizarSuperTefCancelando ?? false) && $this->finalizarSuperTefStatus !== 'Finalizando pedido.' && $this->finalizarSuperTefStatus !== 'Pedido concluído')
+                                    @if ($this->finalizarSuperTefIntencaoId && ! $this->finalizarSuperTefEnviando && ! $this->finalizarSuperTefCancelando && $this->finalizarSuperTefStatus !== 'Finalizando pedido.' && $this->finalizarSuperTefStatus !== 'Pedido concluído')
                                         <button type="button" class="erp-pdv-modal__btn erp-pdv-modal__btn--primary" wire:click="pollFinalizarSuperTef">
                                             Consultar
                                         </button>
@@ -450,6 +559,23 @@
                                 @endif
 
                                 <p class="erp-pdv-pix-qr__status" aria-live="polite">{{ $this->finalizarPixStatus }}</p>
+
+                                @if ($this->finalizarPixExpiraEmTs > 0 && $this->finalizarPixErro === '' && ! $this->finalizarPixQrGerando)
+                                    <div
+                                        class="erp-pdv-pix-qr__countdown"
+                                        wire:ignore
+                                        x-data="erpPdvPixCountdown({{ (int) $this->finalizarPixExpiraEmTs }}, {{ (int) $this->finalizarPixDuracaoSegundos }})"
+                                        x-init="start()"
+                                    >
+                                        <div class="erp-pdv-pix-qr__countdown-row">
+                                            <span>Tempo restante</span>
+                                            <strong x-text="label"></strong>
+                                        </div>
+                                        <div class="erp-pdv-pix-qr__bar" role="progressbar" :aria-valuenow="pct" aria-valuemin="0" aria-valuemax="100">
+                                            <div class="erp-pdv-pix-qr__bar-fill" :style="'width:' + pct + '%'" :class="{ 'is-low': pct <= 20 }"></div>
+                                        </div>
+                                    </div>
+                                @endif
                             </div>
 
                             <footer class="erp-pdv-parcelas__footer">
@@ -480,7 +606,7 @@
                                     <div class="erp-pdv-parcelas__avulso-fields">
                                         <label class="erp-pdv-parcelas__field">
                                             <span>Total</span>
-                                            <input type="text" value="{{ \App\Support\Erp\ErpMoney::formatBr($this->finalizarCrediarioTotalValor) }}" readonly tabindex="-1">
+                                            <input type="text" value="{{ \Unitec\PdvUi\Support\PdvMoney::formatBr($this->finalizarCrediarioTotalValor) }}" readonly tabindex="-1">
                                         </label>
                                         <label class="erp-pdv-parcelas__field">
                                             <span>Parcelas</span>
@@ -564,15 +690,12 @@
                             @endif
 
                             <div class="erp-pdv-parcelas__grid-wrap" id="erp-pdv-finalizar-tabela-prazo">
-                                <table class="erp-pdv__grid erp-pdv-parcelas__grid @if ($this->finalizarParcelasEhCheque) erp-pdv-parcelas__grid--cheque @endif">
+                                <table class="erp-pdv__grid erp-pdv-parcelas__grid">
                                     <thead>
                                         <tr>
                                             <th>Documento</th>
                                             <th>Vencimento</th>
                                             <th class="erp-pdv__grid-col-num">Valor</th>
-                                            @if ($this->finalizarParcelasEhCheque)
-                                                <th>Nº Cheque</th>
-                                            @endif
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -589,24 +712,10 @@
                                                 <td>{{ $row['documento'] ?? '—' }}</td>
                                                 <td>{{ $row['vencimento'] ?? '—' }}</td>
                                                 <td class="erp-pdv__grid-col-num">R$ {{ $row['valor'] ?? '0,00' }}</td>
-                                                @if ($this->finalizarParcelasEhCheque)
-                                                    <td>
-                                                        <input
-                                                            type="text"
-                                                            class="erp-pdv-parcelas__cheque-input"
-                                                            id="erp-pdv-parcela-cheque-{{ $index }}"
-                                                            wire:model.live="finalizarParcelasRows.{{ $index }}.numero_cheque"
-                                                            wire:click.stop
-                                                            autocomplete="off"
-                                                            maxlength="40"
-                                                            placeholder="Nº"
-                                                        >
-                                                    </td>
-                                                @endif
                                             </tr>
                                         @empty
                                             <tr class="erp-pdv__grid-empty">
-                                                <td colspan="{{ $this->finalizarParcelasEhCheque ? 4 : 3 }}">Avulso: Parcelas/Intervalo + F2 | Gerar — ou F8 | Tabelas pré-definidas.</td>
+                                                <td colspan="3">Avulso: Parcelas/Intervalo + F2 | Gerar — ou F8 | Tabelas pré-definidas.</td>
                                             </tr>
                                         @endforelse
                                     </tbody>
@@ -619,11 +728,9 @@
                                     <strong>{{ $this->finalizarParcelasTotalLabel !== '' ? 'R$ '.$this->finalizarParcelasTotalLabel : '' }}</strong>
                                 </div>
                                 <div class="erp-pdv-parcelas__footer-actions">
-                                    @if ($this->finalizarParcelasEhCrediario)
-                                        <button type="button" id="erp-pdv-carne-btn" class="erp-pdv-modal__btn" wire:click="abrirCarneImpressao">
-                                            <kbd>F6</kbd> Carnê
-                                        </button>
-                                    @endif
+                                    <button type="button" class="erp-pdv-modal__btn" wire:click="abrirCarneImpressao">
+                                        <kbd>F6</kbd> Carnê
+                                    </button>
                                     <button type="button" class="erp-pdv-modal__btn erp-pdv-modal__btn--primary" wire:click="concluirParcelasCrediario">
                                         <kbd>F7</kbd> Concluir
                                     </button>
@@ -687,7 +794,9 @@
                                     @php
                                         $forma = mb_strtoupper($pagamento['forma'] ?? '', 'UTF-8');
                                         $tipo = strtolower($pagamento['tipo'] ?? '');
-                                        $icone = match ($tipo) {
+                                        $linhaCredito = ! empty($pagamento['credito_cliente_linha'])
+                                            || \App\Models\ClienteCreditoMovimentacao::isFormaPdv((string) ($pagamento['forma'] ?? ''));
+                                        $icone = $linhaCredito ? 'voucher' : (match ($tipo) {
                                             'dinheiro' => 'cash',
                                             'pix' => 'pix',
                                             'cartao_debito' => 'debit',
@@ -702,15 +811,15 @@
                                                 str_contains($forma, 'PIX') => 'pix',
                                                 str_contains($forma, 'DÉBITO'), str_contains($forma, 'DEBITO') => 'debit',
                                                 str_contains($forma, 'CRÉDITO'), str_contains($forma, 'CREDITO') => 'credit',
-                                                \App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper::isFormaCrediario($forma) => 'wallet',
+                                                \Unitec\PdvUi\Support\PdvFormas::isFormaCrediario($forma) => 'wallet',
                                                 str_contains($forma, 'CHEQUE') => 'cheque',
                                                 str_contains($forma, 'BOLETO') => 'boleto',
                                                 str_contains($forma, 'TRANSFER'), str_contains($forma, 'DEP'), str_contains($forma, 'TEF') => 'transfer',
                                                 str_contains($forma, 'VALE'), str_contains($forma, 'TROCA') => 'voucher',
                                                 default => 'cash',
                                             },
-                                        };
-                                        $temValor = \App\Support\Erp\ErpMoney::parseBr($pagamento['valor'] ?? '0') > 0;
+                                        });
+                                        $temValor = \Unitec\PdvUi\Support\PdvMoney::parseBr($pagamento['valor'] ?? '0') > 0;
                                     @endphp
                                     <tr
                                         wire:click="selectPagamentoRow({{ $index }})"
@@ -727,7 +836,12 @@
                                         <td>
                                             <span class="erp-pdv-finalizar__forma">
                                                 <span class="erp-pdv-finalizar__forma-icon erp-pdv-finalizar__forma-icon--{{ $icone }}" aria-hidden="true"></span>
-                                                <span class="erp-pdv-finalizar__forma-nome">{{ $pagamento['forma'] }}
+                                                <span class="erp-pdv-finalizar__forma-nome">
+                                                    {{ $pagamento['forma'] }}
+                                                    @if ($linhaCredito && $this->finalizarCreditoClienteResumo)
+                                                        <span class="erp-pdv-finalizar__forma-disponivel"> — disponível R$ {{ $this->finalizarCreditoClienteResumo }}</span>
+                                                    @endif
+
 
                                                 </span>
                                             </span>
@@ -742,6 +856,7 @@
                                                     wire:focus="selectPagamentoRow({{ $index }})"
                                                     class="erp-pdv-finalizar__grid-input"
                                                     data-mask="money-br"
+                                                    data-erp-pdv-money-input="1"
                                                     inputmode="decimal"
                                                     autocomplete="off"
                                                 >
@@ -757,7 +872,11 @@
                         </table>
                     </div>
 
-                    <aside class="erp-pdv-finalizar__totais-panel" aria-label="Totais da venda">
+                    <aside
+                        class="erp-pdv-finalizar__totais-panel"
+                        aria-label="Totais da venda"
+                        data-erp-fv-ajuste-base="{{ number_format((float) $this->finalizarSubtotalValor(), 2, '.', '') }}"
+                    >
                         <div class="erp-pdv-finalizar__totais">
                             <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total">
                                 <span class="erp-pdv-finalizar__label">Subtotal:</span>
@@ -766,42 +885,91 @@
                                     <span class="erp-pdv-finalizar__money-value">{{ $this->finalizarSubtotal }}</span>
                                 </span>
                             </label>
-                            @if ($this->pdvHabilitarDescontoVenda)
-                                <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total">
-                                    <span class="erp-pdv-finalizar__label">Desconto:</span>
-                                    <input
-                                        type="text"
-                                        wire:model.live="finalizarForm.desconto_venda"
-                                        class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num"
-                                        data-mask="money"
-                                        autocomplete="off"
-                                    >
-                                </label>
-                            @endif
+                            {{-- Sem wire:model.live: % ↔ R$ no DOM (igual Tela de Vendas). --}}
                             @if ($this->pdvHabilitarAcrescimoVenda)
-                                <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total">
+                                <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Acréscimo da venda">
                                     <span class="erp-pdv-finalizar__label">Acréscimo:</span>
-                                    <input
-                                        type="text"
-                                        wire:model.live="finalizarForm.acrescimo_venda"
-                                        class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num"
-                                        data-mask="money"
-                                        autocomplete="off"
-                                    >
-                                </label>
+                                    <div class="erp-fv-fin__ajuste-inputs">
+                                        <label class="erp-fv-fin__ajuste-field" wire:ignore>
+                                            <span class="erp-fv-fin__ajuste-suffix">%</span>
+                                            <input
+                                                type="text"
+                                                data-erp-fv-ajuste="acrescimo-pct"
+                                                value="{{ $this->finalizarForm['acrescimo_venda_pct'] ?? '0,00' }}"
+                                                class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--acr"
+                                                inputmode="decimal"
+                                                autocomplete="off"
+                                                aria-label="Acréscimo percentual"
+                                                x-on:focus="$el.removeAttribute('readonly'); $el.select()"
+                                                x-on:mouseup.stop.prevent="$el.select()"
+                                            >
+                                        </label>
+                                        <label class="erp-fv-fin__ajuste-field" wire:ignore>
+                                            <span class="erp-fv-fin__ajuste-suffix">R$</span>
+                                            <input
+                                                type="text"
+                                                data-erp-fv-ajuste="acrescimo-valor"
+                                                value="{{ $this->finalizarForm['acrescimo_venda'] ?? '0,00' }}"
+                                                class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--acr"
+                                                data-mask="money-br"
+                                                inputmode="decimal"
+                                                autocomplete="off"
+                                                aria-label="Acréscimo em reais"
+                                                x-on:focus="$el.removeAttribute('readonly'); $el.select()"
+                                                x-on:mouseup.stop.prevent="$el.select()"
+                                            >
+                                        </label>
+                                    </div>
+                                </div>
+                            @endif
+                            @if ($this->pdvHabilitarDescontoVenda)
+                                <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Desconto da venda">
+                                    <span class="erp-pdv-finalizar__label">Desconto:</span>
+                                    <div class="erp-fv-fin__ajuste-inputs">
+                                        <label class="erp-fv-fin__ajuste-field" wire:ignore>
+                                            <span class="erp-fv-fin__ajuste-suffix">%</span>
+                                            <input
+                                                type="text"
+                                                data-erp-fv-ajuste="desconto-pct"
+                                                value="{{ $this->finalizarForm['desconto_venda_pct'] ?? '0,00' }}"
+                                                class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--desc"
+                                                inputmode="decimal"
+                                                autocomplete="off"
+                                                aria-label="Desconto percentual"
+                                                x-on:focus="$el.removeAttribute('readonly'); $el.select()"
+                                                x-on:mouseup.stop.prevent="$el.select()"
+                                            >
+                                        </label>
+                                        <label class="erp-fv-fin__ajuste-field" wire:ignore>
+                                            <span class="erp-fv-fin__ajuste-suffix">R$</span>
+                                            <input
+                                                type="text"
+                                                data-erp-fv-ajuste="desconto-valor"
+                                                value="{{ $this->finalizarForm['desconto_venda'] ?? '0,00' }}"
+                                                class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--desc"
+                                                data-mask="money-br"
+                                                inputmode="decimal"
+                                                autocomplete="off"
+                                                aria-label="Desconto em reais"
+                                                x-on:focus="$el.removeAttribute('readonly'); $el.select()"
+                                                x-on:mouseup.stop.prevent="$el.select()"
+                                            >
+                                        </label>
+                                    </div>
+                                </div>
                             @endif
                             <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total">
                                 <span class="erp-pdv-finalizar__label">Valor Restante:</span>
                                 <span class="erp-pdv-finalizar__money" aria-live="polite">
                                     <span class="erp-pdv-finalizar__money-rs">R$</span>
-                                    <span class="erp-pdv-finalizar__money-value">{{ $this->finalizarValorRestante }}</span>
+                                    <span class="erp-pdv-finalizar__money-value" data-erp-pdv-fin-restante>{{ $this->finalizarValorRestante }}</span>
                                 </span>
                             </label>
                             <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-pdv-finalizar__field--troco">
                                 <span class="erp-pdv-finalizar__label">Troco:</span>
                                 <span class="erp-pdv-finalizar__money" aria-live="polite">
                                     <span class="erp-pdv-finalizar__money-rs">R$</span>
-                                    <span class="erp-pdv-finalizar__money-value">{{ $this->finalizarTroco }}</span>
+                                    <span class="erp-pdv-finalizar__money-value" data-erp-pdv-fin-troco>{{ $this->finalizarTroco }}</span>
                                 </span>
                             </label>
                         </div>
@@ -817,7 +985,6 @@
                                     id="erp-pdv-finalizar-cpf"
                                     type="text"
                                     wire:model="finalizarForm.cpf_nota"
-                                    wire:blur="validarCpfNotaFinalizar($event.target.value)"
                                     class="erp-pdv-finalizar__input erp-pdv-finalizar__input--cpf erp-pdv-finalizar__cpf-input"
                                     data-mask="cpf-cnpj"
                                     data-mask-pessoa="fisica"
@@ -832,7 +999,7 @@
                             <div class="erp-pdv-finalizar__informacoes-wrap">
                                 <textarea
                                     id="erp-pdv-finalizar-informacoes"
-                                    wire:model.live.debounce.300ms="finalizarForm.informacoes_adicionais"
+                                    wire:model="finalizarForm.informacoes_adicionais"
                                     class="erp-pdv-finalizar__informacoes"
                                     spellcheck="false"
                                 ></textarea>
@@ -847,7 +1014,6 @@
                 data-operacao-unica="{{ $this->pdvFinalizarOperacaoUnica ?? '' }}"
                 data-pix-qr="{{ $this->finalizarTemPixGerarQrcodeComValor() && ! $this->finalizarPixQrConfirmado ? '1' : '0' }}"
                 data-supertef="{{ $this->finalizarTemSuperTefComValor() && ! $this->finalizarSuperTefConfirmado ? '1' : '0' }}"
-                data-erp-atalho-concluir="{{ \App\Support\Erp\EmpresaParametros::atalhoConcluirVenda() }}"
             >
                 <div class="erp-pdv-finalizar__operacao-botoes">
                     @foreach ($this->pdvFinalizarOperacaoBotoes as $botao)
@@ -875,7 +1041,7 @@
                 </button>
             </footer>
 
-            @if ($this->finalizarSuperTefResolverAberta ?? false)
+            @if ($this->finalizarSuperTefResolverAberta)
                 <div class="erp-pdv-finalizar__confirm" role="dialog" aria-labelledby="erp-pdv-supertef-resolver-title">
                     <div class="erp-pdv-finalizar__confirm-window erp-pdv-modal__window erp-pdv-modal__window--small">
                         <header class="erp-pdv-modal__header">
@@ -943,7 +1109,7 @@
                 </div>
             @endif
 
-            @if ($this->finalizarSuperTefConfirmNovaCobranca ?? false)
+            @if ($this->finalizarSuperTefConfirmNovaCobranca)
                 <div class="erp-pdv-finalizar__confirm" role="dialog" aria-labelledby="erp-pdv-supertef-recon-title">
                     <div class="erp-pdv-finalizar__confirm-window erp-pdv-modal__window erp-pdv-modal__window--small">
                         <header class="erp-pdv-modal__header">
@@ -964,6 +1130,8 @@
                                 type="button"
                                 wire:click="confirmarNovaCobrancaSuperTef"
                                 class="erp-pdv-modal__btn erp-pdv-modal__btn--primary"
+                                wire:loading.attr="disabled"
+                                wire:target="confirmarNovaCobrancaSuperTef"
                             >Iniciar nova cobrança</button>
                         </footer>
                     </div>
@@ -1029,13 +1197,7 @@
             @endif
 
             @if (filled($this->finalizarAlertaTitulo))
-                <div
-                    class="erp-pdv-finalizar-aviso"
-                    role="alertdialog"
-                    aria-labelledby="erp-pdv-finalizar-aviso-title"
-                    data-opened-at="{{ (int) round(microtime(true) * 1000) }}"
-                    data-foco="{{ $this->finalizarAlertaFoco ?? 'pagamento' }}"
-                >
+                <div class="erp-pdv-finalizar-aviso" role="alertdialog" aria-labelledby="erp-pdv-finalizar-aviso-title">
                     <div class="erp-pdv-naoencontrado__box">
                         <div class="erp-pdv-naoencontrado__icon" aria-hidden="true">!</div>
                         <h2 id="erp-pdv-finalizar-aviso-title" class="erp-pdv-naoencontrado__title">
@@ -1051,11 +1213,9 @@
                             id="erp-pdv-finalizar-aviso-ok"
                         >OK</button>
                         @if (! str_contains((string) $this->finalizarAlertaTitulo, 'SUPERTEF'))
-                            @if (! str_contains((string) $this->finalizarAlertaTitulo, 'SUPERTEF'))
                             <p class="erp-pdv-naoencontrado__hint">
                                 Preencha o pagamento e clique em OK para continuar.
                             </p>
-                        @endif
                         @endif
                     </div>
                 </div>

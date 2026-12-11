@@ -124,8 +124,11 @@ trait ManagesProductImageSearch
         }
 
         if (filled($previous) && $previous !== $storedPath) {
+            \App\Support\Erp\ProductPhotoThumb::invalidateForPath((string) $previous);
             Storage::disk('public')->delete($previous);
         }
+
+        \App\Support\Erp\ProductPhotoThumb::ensure($storedPath);
 
         return true;
     }

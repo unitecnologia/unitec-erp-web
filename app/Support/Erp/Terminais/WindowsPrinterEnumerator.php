@@ -5,12 +5,12 @@ namespace App\Support\Erp\Terminais;
 /**
  * Lista impressoras instaladas no Windows do PC onde o PHP roda (caixa local).
  *
- * Get-Printer / wmic podem travar no spooler. Sem timeout, o artisan serve
- * (processo único) congela a aplicação inteira ao abrir Terminais.
+ * Sem filtro por nome, fabricante, modelo ou porta.
+ * Prefere o Device Service (:9330); fallbacks locais não usam WMIC (removido no Windows recente).
  */
 final class WindowsPrinterEnumerator
 {
-    private const TIMEOUT_SECONDS = 3;
+    private const TIMEOUT_SECONDS = 4;
 
     /** @var list<string>|null */
     private static ?array $cache = null;
@@ -32,22 +32,90 @@ final class WindowsPrinterEnumerator
             return self::$cache;
         }
 
-        $names = self::viaPowerShell();
+        $names = self::viaDeviceService();
 
         if ($names === []) {
-            $names = self::viaWmic();
+            $names = self::viaPowerShell();
         }
 
-        $names = array_values(array_unique(array_filter(
-            array_map(static fn (string $n): string => trim($n), $names),
-            static fn (string $n): bool => $n !== '' && strcasecmp($n, 'Name') !== 0,
-        )));
+        if ($names === []) {
+            $names = self::viaRegistry();
+        }
 
-        natcasesort($names);
-        self::$cache = array_values($names);
+        $names = self::normalizeNames($names);
+
+        self::$cache = $names;
         self::$cacheAt = time();
 
         return self::$cache;
+    }
+
+    /**
+     * @param  list<mixed>  $names
+     * @return list<string>
+     */
+    public static function normalizeNames(array $names): array
+    {
+        $clean = [];
+
+        foreach ($names as $name) {
+            if (is_array($name)) {
+                $name = $name['name'] ?? $name['Name'] ?? $name['printer'] ?? $name['Printer'] ?? '';
+            }
+
+            $name = trim((string) $name);
+            if ($name === '' || strcasecmp($name, 'Name') === 0) {
+                continue;
+            }
+
+            if (preg_match('/^RAW:(.+)$/iu', $name, $m) === 1) {
+                $name = trim($m[1]);
+            }
+
+            if ($name !== '') {
+                $clean[] = $name;
+            }
+        }
+
+        $clean = array_values(array_unique($clean));
+        natcasesort($clean);
+
+        return array_values($clean);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function viaDeviceService(): array
+    {
+        $base = rtrim((string) config('unitec.device_service.base_url', 'http://127.0.0.1:9330'), '/');
+        $url = $base.'/api/printers';
+
+        $ctx = stream_context_create([
+            'http' => [
+                'method' => 'GET',
+                'timeout' => self::TIMEOUT_SECONDS,
+                'ignore_errors' => true,
+                'header' => "Accept: application/json\r\n",
+            ],
+        ]);
+
+        $raw = @file_get_contents($url, false, $ctx);
+        if ($raw === false || $raw === '') {
+            return [];
+        }
+
+        $json = json_decode($raw, true);
+        if (! is_array($json)) {
+            return [];
+        }
+
+        $list = $json['printers'] ?? $json['Printers'] ?? null;
+        if (! is_array($list)) {
+            return [];
+        }
+
+        return self::normalizeNames($list);
     }
 
     /**
@@ -55,10 +123,9 @@ final class WindowsPrinterEnumerator
      */
     private static function viaPowerShell(): array
     {
-        $script = '$j=Start-Job{Get-Printer|Select-Object -ExpandProperty Name};'
-            .'if(Wait-Job $j -Timeout '.self::TIMEOUT_SECONDS.'){Receive-Job $j}'
-            .'else{Stop-Job $j -Force;Remove-Job $j -Force}';
-
+        // Sem Start-Job: o módulo PrintManagement falha com frequência em jobs.
+        // O timeout fica no proc_open abaixo.
+        $script = 'Get-Printer | Select-Object -ExpandProperty Name';
         $cmd = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "'.$script.'"';
 
         return self::runCommand($cmd);
@@ -67,9 +134,13 @@ final class WindowsPrinterEnumerator
     /**
      * @return list<string>
      */
-    private static function viaWmic(): array
+    private static function viaRegistry(): array
     {
-        return self::runCommand('wmic.exe printer get name');
+        $script = '$p=\'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\Printers\';'
+            .'if(Test-Path $p){Get-ChildItem $p | Select-Object -ExpandProperty PSChildName}';
+        $cmd = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "'.$script.'"';
+
+        return self::runCommand($cmd);
     }
 
     /**

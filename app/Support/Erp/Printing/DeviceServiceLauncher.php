@@ -49,6 +49,11 @@ final class DeviceServiceLauncher
      */
     public static function ensureRunning(): array
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            // Hotfix pode trazer DLL nova: aplica e reinicia antes de confiar na API.
+            DeviceServiceHotfixPatch::applyIfNeeded();
+        }
+
         if (self::isOnline()) {
             return [
                 'ok' => true,
@@ -107,6 +112,12 @@ final class DeviceServiceLauncher
                 : 'Serviço Device Service acionado; aguardando API :9330.',
             'exe' => $exe,
         ];
+    }
+
+    /** Reinicia o serviço Windows já instalado (UnitecDeviceService ou legado). */
+    public static function startInstalledService(): bool
+    {
+        return self::startWindowsService();
     }
 
     public static function resolveExe(): ?string

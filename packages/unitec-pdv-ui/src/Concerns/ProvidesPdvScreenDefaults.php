@@ -86,8 +86,6 @@ trait ProvidesPdvScreenDefaults
     // --- Toolbar / rodapé ---------------------------------------------------
     public bool $pdvExibirResumoCaixa = false;
 
-    public bool $pdvHabilitarTabelaPreco = false;
-
     /**
      * Formata a quantidade do cupom (remove zeros à direita). Igual ao ERP.
      */

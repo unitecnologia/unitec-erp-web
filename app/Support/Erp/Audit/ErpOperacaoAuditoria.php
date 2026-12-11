@@ -160,6 +160,7 @@ final class ErpOperacaoAuditoria
             'param_modulo_pdv', 'param_modulo_ordens_servico', 'param_modulo_logistica',
             'param_modulo_rh', 'param_modulo_mercado_livre',
             'param_pdv_checar_limite_cliente', 'param_pdv_habilitar_desconto',
+            'param_pdv_habilitar_acrescimo',
             'param_pdv_permitir_desconto_item', 'param_bloquear_estoque_negativo',
             'param_pdv_atalho_concluir_venda', 'param_financeiro_aguarde',
         ];

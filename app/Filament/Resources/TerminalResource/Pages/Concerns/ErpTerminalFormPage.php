@@ -150,6 +150,16 @@ trait ErpTerminalFormPage
 
         unset($merged['meia_folha']);
 
+        // Bobina: mm em largura_bobina; colunas opcionais em tamanho_fonte (vazio = automático).
+        if (array_key_exists('largura_bobina', $merged)) {
+            $mm = \App\Support\Erp\Printing\EscPos\EscPosBobinaLargura::normalizeMm($merged['largura_bobina']);
+            $merged['largura_bobina'] = $mm;
+        }
+        if (array_key_exists('tamanho_fonte', $merged)) {
+            $cols = \App\Support\Erp\Printing\EscPos\EscPosBobinaLargura::fromColunas($merged['tamanho_fonte']);
+            $merged['tamanho_fonte'] = $cols;
+        }
+
         if ($this instanceof EditRecord) {
             unset(
                 $merged['serie'],

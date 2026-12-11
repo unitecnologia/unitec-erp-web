@@ -351,17 +351,9 @@ final class MeliOrderIngestService
             return null;
         }
 
-        $product = Product::query()
-            ->where('ativo', true)
-            ->where(function ($query) use ($sku): void {
-                $query->where('codigo', $sku)
-                    ->orWhere('referencia', $sku)
-                    ->orWhere('codigo_barras', $sku)
-                    ->orWhere('codigo_barras_caixa', $sku);
-            })
-            ->first();
-
-        return $product?->id;
+        return app(\App\Support\Erp\ProductExactLookupService::class)
+            ->findUnique($sku)
+            ?->id;
     }
 
     /**

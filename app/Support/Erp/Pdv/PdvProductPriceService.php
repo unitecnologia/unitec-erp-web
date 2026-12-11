@@ -21,15 +21,23 @@ final class PdvProductPriceService
         ?int $priceTableId = null,
     ): float {
         $tabSvc = app(ProductTabelaPrecoService::class);
+        $nivelResolvido = $tabSvc->normalizarNivel($nivel)
+            ?? $tabSvc->nivelDaTabelaId($priceTableId)
+            ?? $tabSvc->nivelDaTabelaId($this->config->priceTableId());
 
         if ($product->usa_tab_preco ?? false) {
-            $nivelResolvido = $tabSvc->normalizarNivel($nivel)
-                ?? $tabSvc->nivelDaTabelaId($priceTableId)
-                ?? $tabSvc->nivelDaTabelaId($this->config->priceTableId());
-
             if ($nivelResolvido && $tabSvc->habilitaNivel($product, $nivelResolvido)) {
                 return $tabSvc->resolvePrecoNivel($product, $nivelResolvido, $quantidade);
             }
+        }
+
+        // Sem usa_tab_preco: Atacado/Especial da tabela do PDV (mesma ideia da Tela de Vendas).
+        if (
+            $nivelResolvido
+            && $nivelResolvido !== ProductTabelaPrecoService::NIVEL_VAREJO
+            && $this->config->habilitarTabelaPreco()
+        ) {
+            return $this->resolvePrecoBasePorNivel($product, $nivelResolvido, $quantidade);
         }
 
         return $this->resolvePrecoBase($product, $quantidade);
@@ -58,6 +66,141 @@ final class PdvProductPriceService
         }
 
         return $tabSvc->resolvePrecoNivel($product, $nivelResolvido, $quantidade);
+    }
+
+    /**
+     * Resolve unitário na troca de tabela do PDV (espelha a regra da Tela de Vendas,
+     * sem alterar aquela tela):
+     * - preço manual → preserva
+     * - nível sem preço cadastrado (> 0) → preserva
+     * - com preço válido → aplica o nível da tabela (com ou sem usa_tab_preco)
+     *
+     * @param  array<string, mixed>  $item
+     * @return array{preco: float, alterado: bool, preservado: bool}
+     */
+    public function resolverUnitarioTrocaTabela(
+        array $item,
+        ?Product $product,
+        ?int $priceTableId,
+        ?string $nivel,
+        float $quantidade = 1,
+    ): array {
+        $precoAtual = round((float) ($item['preco_unitario'] ?? $item['preco_base'] ?? $item['preco'] ?? 0), 2);
+        $quantidade = max(0.001, $quantidade);
+
+        if (! empty($item['preco_manual'])) {
+            return ['preco' => $precoAtual, 'alterado' => false, 'preservado' => true];
+        }
+
+        if (! $product) {
+            return ['preco' => $precoAtual, 'alterado' => false, 'preservado' => true];
+        }
+
+        $tabSvc = app(ProductTabelaPrecoService::class);
+        $nivelResolvido = $tabSvc->normalizarNivel($nivel)
+            ?? $tabSvc->nivelDaTabelaId($priceTableId)
+            ?? ProductTabelaPrecoService::NIVEL_VAREJO;
+
+        $definido = $this->precoCadastradoNoNivel($product, $nivelResolvido, $quantidade);
+
+        if ($definido === null) {
+            return ['preco' => $precoAtual, 'alterado' => false, 'preservado' => true];
+        }
+
+        $novoPreco = $this->precoProdutoNaTabela($product, $priceTableId, $nivelResolvido, $quantidade);
+
+        return [
+            'preco' => $novoPreco,
+            'alterado' => $precoAtual !== $novoPreco,
+            'preservado' => false,
+        ];
+    }
+
+    /**
+     * Preço cadastrado no nível, sem fallback para varejo. null = nível sem preço (> 0).
+     */
+    public function precoCadastradoNoNivel(Product $product, string $nivel, float $quantidade = 1): ?float
+    {
+        $tabSvc = app(ProductTabelaPrecoService::class);
+        $nivel = $tabSvc->normalizarNivel($nivel) ?? ProductTabelaPrecoService::NIVEL_VAREJO;
+        $empresaId = (int) (session('erp_empresa_id') ?? 0);
+        $precos = app(ProductEmpresaPrecoService::class)->resolve(
+            $product,
+            $empresaId > 0 ? $empresaId : null,
+        );
+
+        if ($product->usa_tab_preco ?? false) {
+            if (! $tabSvc->habilitaNivel($product, $nivel)) {
+                return null;
+            }
+
+            $bruto = match ($nivel) {
+                ProductTabelaPrecoService::NIVEL_ATACADO => (float) ($precos['preco_atacado'] ?? 0),
+                ProductTabelaPrecoService::NIVEL_ESPECIAL => (float) ($precos['preco_especial'] ?? $product->preco_especial ?? 0),
+                default => $tabSvc->resolvePrecoNivel(
+                    $product,
+                    ProductTabelaPrecoService::NIVEL_VAREJO,
+                    $quantidade,
+                    $empresaId > 0 ? $empresaId : null,
+                ),
+            };
+
+            return $bruto > 0 ? round($bruto, 2) : null;
+        }
+
+        $bruto = match ($nivel) {
+            ProductTabelaPrecoService::NIVEL_ATACADO => (float) ($precos['preco_atacado'] ?? $product->preco_atacado ?? 0),
+            ProductTabelaPrecoService::NIVEL_ESPECIAL => (float) ($precos['preco_especial'] ?? $product->preco_especial ?? 0),
+            default => (float) ($precos['preco_venda'] ?? $product->preco_venda ?? 0),
+        };
+
+        return $bruto > 0 ? round($bruto, 2) : null;
+    }
+
+    public function precoProdutoNaTabela(
+        Product $product,
+        ?int $priceTableId,
+        ?string $nivel = null,
+        float $quantidade = 1,
+    ): float {
+        $tabSvc = app(ProductTabelaPrecoService::class);
+        $nivelResolvido = $tabSvc->normalizarNivel($nivel)
+            ?? $tabSvc->nivelDaTabelaId($priceTableId)
+            ?? ProductTabelaPrecoService::NIVEL_VAREJO;
+
+        if ($product->usa_tab_preco ?? false) {
+            if ($tabSvc->habilitaNivel($product, $nivelResolvido)) {
+                return $tabSvc->resolvePrecoNivel($product, $nivelResolvido, $quantidade);
+            }
+
+            $habilitados = $tabSvc->niveisHabilitados($product);
+
+            if ($habilitados !== []) {
+                return $tabSvc->resolvePrecoNivel($product, $habilitados[0], $quantidade);
+            }
+        }
+
+        return $this->resolvePrecoBasePorNivel($product, $nivelResolvido, $quantidade);
+    }
+
+    private function resolvePrecoBasePorNivel(Product $product, string $nivel, float $quantidade = 1): float
+    {
+        $varejo = $this->resolvePrecoBase($product, $quantidade);
+        $empresaId = (int) (session('erp_empresa_id') ?? 0);
+        $precos = app(ProductEmpresaPrecoService::class)->resolve(
+            $product,
+            $empresaId > 0 ? $empresaId : null,
+        );
+
+        return match ($nivel) {
+            ProductTabelaPrecoService::NIVEL_ATACADO => ((float) ($precos['preco_atacado'] ?? 0) > 0)
+                ? round((float) $precos['preco_atacado'], 2)
+                : $varejo,
+            ProductTabelaPrecoService::NIVEL_ESPECIAL => ((float) ($precos['preco_especial'] ?? $product->preco_especial ?? 0) > 0)
+                ? round((float) ($precos['preco_especial'] ?? $product->preco_especial), 2)
+                : $varejo,
+            default => $varejo,
+        };
     }
 
     public function emPromocao(Product $product, ?Carbon $data = null): bool

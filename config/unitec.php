@@ -2,7 +2,7 @@
 
 return [
     'app_name' => 'UNI SISTEMAS 3.0',
-    'versao' => '6.4.1.281',
+    'versao' => '6.4.1.285',
     'licenca' => env('UNITEC_LICENCA_LOCAL', ''),
 
     /*
@@ -18,6 +18,9 @@ return [
         // Dias corridos após o vencimento da mensalidade em que o ERP ainda libera (inclusive).
         // Ex.: vence 10/10 → liberado até 12/10; bloqueia a partir de 13/10.
         'grace_days' => 2,
+        // Tolerância emergencial de comunicação (portal indisponível), desde a última
+        // autorização válida persistida em storage/app/licenca/. Independente de grace_days.
+        'emergency_days' => 7,
     ],
 
     /*

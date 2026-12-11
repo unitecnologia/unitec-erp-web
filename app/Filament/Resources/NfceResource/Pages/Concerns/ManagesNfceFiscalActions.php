@@ -11,6 +11,7 @@ use App\Support\Erp\Pdv\PdvNfceCupomPrinter;
 use App\Support\Erp\Pdv\PdvNfceFiscalMensagens;
 use App\Support\Erp\Vendas\EstornarVendaService;
 use App\Support\ContadorCloud\ContadorCloudSyncService;
+use App\Support\Fiscal\NfceConflito539ConfirmacaoPendenteException;
 use App\Support\Fiscal\NfceNumeracao;
 use App\Support\Fiscal\NfceRecuperarConferenciaService;
 use App\Support\Fiscal\PdvNfceConsultaService;
@@ -39,6 +40,13 @@ trait ManagesNfceFiscalActions
     public string $nfceInutilizarJustificativa = '';
 
     public string $nfceInutilizarOrigem = '';
+
+    /** Detalhe do conflito 539/526 exibido no modal de confirmação manual (F5). */
+    public string $nfceConfirmConflito539Mensagem = '';
+
+    public ?int $nfceConfirmConflito539Id = null;
+
+    public ?string $nfceConfirmConflito539Chave = null;
 
     public function cancelarNfce(): void
     {
@@ -323,7 +331,7 @@ trait ManagesNfceFiscalActions
         $ids = $this->resolveNfceIdsParaTransmitir();
 
         if ($ids === []) {
-            $this->notifyNfceWarning('Selecione uma ou mais NFC-e em contingência para transmitir.');
+            $this->notifyNfceWarning('Selecione uma NFC-e em contingência, gravada, rejeitada ou duplicidade para transmitir.');
 
             return;
         }
@@ -368,6 +376,12 @@ trait ManagesNfceFiscalActions
                     $this->nfceSelecionadosTransmitir,
                     fn (string $value): bool => $value !== (string) $id,
                 ));
+            } catch (NfceConflito539ConfirmacaoPendenteException $exception) {
+                // Uma nota por vez: abre modal de confirmação manual (F5) e interrompe o lote.
+                $this->abrirConfirmacaoConflito539($exception);
+                $this->resetTable();
+
+                return;
             } catch (Throwable $exception) {
                 $erros++;
                 $mensagem = trim($exception->getMessage());
@@ -570,6 +584,82 @@ trait ManagesNfceFiscalActions
         $this->nfceCancelJustificativa = '';
         $this->nfceInutilizarJustificativa = '';
         $this->nfceInutilizarOrigem = '';
+        $this->nfceConfirmConflito539Mensagem = '';
+        $this->nfceConfirmConflito539Id = null;
+        $this->nfceConfirmConflito539Chave = null;
+    }
+
+    protected function abrirConfirmacaoConflito539(NfceConflito539ConfirmacaoPendenteException $exception): void
+    {
+        $this->nfceConfirmConflito539Id = $exception->nfceId;
+        $this->nfceConfirmConflito539Chave = $exception->chaveConflitante;
+        $this->nfceConfirmConflito539Mensagem = trim($exception->getMessage());
+        $this->nfceFiscalModal = 'conflito539';
+        $this->highlightedRecordId = $exception->nfceId;
+
+        $this->sinalizarSefazFalha($exception->getMessage(), 'validacao');
+
+        Notification::make()
+            ->title('Conflito 539 exige confirmação manual (consulta pública / cStat 526).')
+            ->body('Confirme no portal da SEFAZ e use F5 no modal para emitir a NFC-e pendente com novo número. A venda e documentos autorizados são preservados.')
+            ->warning()
+            ->send();
+    }
+
+    public function confirmarConflito539ETransmitir(): void
+    {
+        if (! $this->nfcePodeExecutar()) {
+            return;
+        }
+
+        $id = $this->nfceConfirmConflito539Id;
+        if ($id === null) {
+            $this->closeNfceFiscalModal();
+            $this->notifyNfceWarning('Nenhuma NFC-e pendente de confirmação de conflito 539.');
+
+            return;
+        }
+
+        $nfce = $this->findNfceNoEscopo($id);
+        $empresa = $this->resolveNfceEmpresa($nfce);
+
+        if (! $nfce || ! $empresa) {
+            $this->closeNfceFiscalModal();
+            $this->notifyNfceWarning('Não foi possível localizar a NFC-e para renumeração.');
+
+            return;
+        }
+
+        try {
+            $nfce = (new PdvNfceTransmissaoService())->transmitir(
+                $nfce,
+                $empresa,
+                confirmacaoManualConflito539: true,
+            );
+        } catch (NfceConflito539ConfirmacaoPendenteException $exception) {
+            $this->abrirConfirmacaoConflito539($exception);
+
+            return;
+        } catch (FiscalEngineException $exception) {
+            $this->notifyNfceFiscalError($exception);
+
+            return;
+        } catch (Throwable $exception) {
+            $this->notifyNfceWarning(trim($exception->getMessage()) ?: $exception::class);
+
+            return;
+        }
+
+        $this->closeNfceFiscalModal();
+        $this->resetTable();
+        $this->sinalizarSefazConcluido();
+
+        Notification::make()
+            ->title('NFC-e renumerada e transmitida após confirmação do conflito 539.')
+            ->body('Nº '.$nfce->numero.' — status: '.mb_strtoupper((string) $nfce->status, 'UTF-8')
+                .(filled($nfce->protocolo) ? ' — protocolo '.$nfce->protocolo : ''))
+            ->success()
+            ->send();
     }
 
     protected function resolveNfceEmpresa(?PdvVendaNfce $nfce = null): ?Empresa

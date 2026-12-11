@@ -25,6 +25,8 @@ trait ManagesPdvRemoverItens
             return;
         }
 
+        $this->syncCupomFromHotPathSession();
+
         if (! $this->cupomTemItens()) {
             $this->notifyPdvError('Nenhum item no cupom.');
 
@@ -51,6 +53,8 @@ trait ManagesPdvRemoverItens
         if ($termo === '') {
             return;
         }
+
+        $this->syncCupomFromHotPathSession();
 
         $index = $this->findCupomIndexForRemoverTermo($termo);
 
@@ -82,6 +86,7 @@ trait ManagesPdvRemoverItens
         }
 
         $index = $this->removerItensIndex;
+        $this->syncCupomFromHotPathSession();
 
         if (! isset($this->cupomItens[$index])) {
             $this->voltarRemoverItensScan();

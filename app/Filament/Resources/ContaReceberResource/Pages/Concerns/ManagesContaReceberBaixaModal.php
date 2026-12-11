@@ -18,6 +18,9 @@ trait ManagesContaReceberBaixaModal
 {
     public bool $baixaModalOpen = false;
 
+    /** Impede duplo OK / recebimento duplicado enquanto a baixa grava. */
+    public bool $baixaConfirmando = false;
+
     /** @var list<int> */
     public array $baixaContaIds = [];
 
@@ -49,6 +52,8 @@ trait ManagesContaReceberBaixaModal
 
     public string $baixaDesconto = '0,00';
 
+    public string $baixaAcrescimo = '0,00';
+
     public string $baixaValorRecebido = '0,00';
 
     public string $baixaData = '';
@@ -60,6 +65,8 @@ trait ManagesContaReceberBaixaModal
     public bool $baixaJurosEditado = false;
 
     public bool $baixaDescontoEditado = false;
+
+    public bool $baixaAcrescimoEditado = false;
 
     public bool $baixaVencimentosMistos = false;
 
@@ -73,6 +80,8 @@ trait ManagesContaReceberBaixaModal
     public string $baixaSaldoComJuros = '0,00';
 
     public string $baixaPercDesconto = '0,00';
+
+    public string $baixaPercAcrescimo = '0,00';
 
     public string $baixaValorAReceber = '0,00';
 
@@ -134,6 +143,7 @@ trait ManagesContaReceberBaixaModal
         $this->baixaValorEditado = false;
         $this->baixaJurosEditado = false;
         $this->baixaDescontoEditado = false;
+        $this->baixaAcrescimoEditado = false;
         $this->baixaCheque = '';
         $this->baixaData = ErpTimezone::toLocal()->toDateString();
         $this->baixaJuros = '0,00';
@@ -141,16 +151,22 @@ trait ManagesContaReceberBaixaModal
         $this->baixaMulta = '0,00';
         $this->baixaMultaEditada = false;
         $this->baixaDesconto = '0,00';
+        $this->baixaAcrescimo = '0,00';
+        $this->baixaPercAcrescimo = '0,00';
         $this->baixaValorRecebido = $this->baixaResumoTotal;
+        $this->resetFinalizarCartaoCanhoto();
         $this->syncFormaBaixa();
         $this->preencherBaixa($pendentes);
 
+        $this->baixaConfirmando = false;
         $this->baixaModalOpen = true;
+        $this->syncBaixaCanhotoAposTrocaForma();
     }
 
     public function updatedBaixaFormaPagamentoId(): void
     {
         $this->syncFormaBaixa();
+        $this->syncBaixaCanhotoAposTrocaForma();
     }
 
     public function updatedBaixaData(): void
@@ -266,6 +282,38 @@ trait ManagesContaReceberBaixaModal
         $this->recalcularBaixaReceber();
     }
 
+    public function updatingBaixaPercAcrescimo(mixed $value): void
+    {
+        if ($this->dinheiroMudou($value, $this->baixaPercAcrescimo)) {
+            $this->baixaAcrescimoEditado = true;
+        }
+    }
+
+    public function updatedBaixaPercAcrescimo(mixed $value): void
+    {
+        $base = round(ErpMoney::parseBr($this->baixaSaldo) + ErpMoney::parseBr($this->baixaJuros) + ErpMoney::parseBr($this->baixaMulta), 2);
+        $perc = ErpMoney::parseBr($value);
+        $this->baixaPercAcrescimo = ErpMoney::formatBr($perc);
+        $this->baixaAcrescimo = ErpMoney::formatBr(round($base * ($perc / 100), 2));
+        $this->sincronizarAcrescimoManualNaBaixa();
+    }
+
+    public function updatingBaixaAcrescimo(mixed $value): void
+    {
+        if ($this->dinheiroMudou($value, $this->baixaAcrescimo)) {
+            $this->baixaAcrescimoEditado = true;
+        }
+    }
+
+    public function updatedBaixaAcrescimo(mixed $value): void
+    {
+        $acrescimo = ErpMoney::parseBr($value);
+        $base = round(ErpMoney::parseBr($this->baixaSaldo) + ErpMoney::parseBr($this->baixaJuros) + ErpMoney::parseBr($this->baixaMulta), 2);
+        $this->baixaAcrescimo = ErpMoney::formatBr($acrescimo);
+        $this->baixaPercAcrescimo = $this->percentualSobre($acrescimo, $base);
+        $this->sincronizarAcrescimoManualNaBaixa();
+    }
+
     public function updatingBaixaValorRecebido(mixed $value): void
     {
         if ($this->baixaUnica || $this->dinheiroMudou($value, $this->baixaValorRecebido)) {
@@ -278,6 +326,25 @@ trait ManagesContaReceberBaixaModal
         $this->baixaValorRecebido = ErpMoney::formatBr(ErpMoney::parseBr($value));
     }
 
+    /**
+     * Edição manual do acréscimo: recalcula totais e alinha canhoto (sem acumular repasse antigo).
+     */
+    protected function sincronizarAcrescimoManualNaBaixa(): void
+    {
+        // Edição manual invalida Δ de repasse já aplicado — o valor digitado passa a ser o canônico.
+        if ($this->finalizarCartaoRepasseValorAplicado > 0.009 || $this->finalizarCartaoRepasseMarcado) {
+            $this->finalizarCartaoRepasseMarcado = false;
+            $this->finalizarCartaoRepasseValorAplicado = 0.0;
+            $this->finalizarCartaoRepasseAviso = '';
+        }
+
+        $this->finalizarForm = [
+            'acrescimo_venda' => $this->baixaAcrescimo !== '' ? $this->baixaAcrescimo : '0,00',
+        ];
+        $this->finalizarCartaoCanhotoConfirmado = false;
+        $this->recalcularBaixaReceber();
+    }
+
     protected function recalcularBaixaReceber(): void
     {
         $saldo = ErpMoney::parseBr($this->baixaResumoTotal);
@@ -286,20 +353,66 @@ trait ManagesContaReceberBaixaModal
         $saldoComJuros = round($saldo + $juros, 2);
         $base = round($saldoComJuros + $multa, 2);
         $desconto = min(ErpMoney::parseBr($this->baixaDesconto), $base);
-        $devido = round(max(0, $base - $desconto), 2);
+        $acrescimo = max(0, ErpMoney::parseBr($this->baixaAcrescimo));
+        $devido = round(max(0, $base - $desconto + $acrescimo), 2);
         $this->baixaDesconto = ErpMoney::formatBr($desconto);
+        $this->baixaAcrescimo = ErpMoney::formatBr($acrescimo);
         $this->baixaSaldoComJuros = ErpMoney::formatBr($saldoComJuros);
         $this->baixaValorAReceber = ErpMoney::formatBr($devido);
         $this->baixaPercDesconto = $this->percentualSobre($desconto, $base);
+        $this->baixaPercAcrescimo = $this->percentualSobre($acrescimo, $base);
 
         if (! $this->baixaValorEditado) {
             $this->baixaValorRecebido = ErpMoney::formatBr($devido);
         }
+
+        $this->sincronizarCanhotoAposRecalculoBaixa();
+    }
+
+    /**
+     * Mantém total/parcelas do canhoto alinhados ao valor a receber (quando aberto e sem sync de repasse).
+     */
+    protected function sincronizarCanhotoAposRecalculoBaixa(): void
+    {
+        if (! $this->finalizarCartaoCanhotoAberta || $this->finalizarCartaoRepasseEmSync) {
+            return;
+        }
+
+        $base = round(max(0, ErpMoney::parseBr($this->baixaValorAReceber)), 2);
+        $this->crCanhotoValorCobrado = $base;
+        $this->finalizarCartaoRepasseBaseValor = $base;
+        $this->finalizarForm = [
+            'acrescimo_venda' => $this->baixaAcrescimo !== '' ? $this->baixaAcrescimo : '0,00',
+        ];
+
+        if ($this->finalizarCartaoParcelasRows !== []) {
+            $this->regenerarParcelasAposRepasseCartao();
+        }
+
+        $this->syncCrCanhotoModalUi();
+    }
+
+    public function handleBaixaModalEscape(): void
+    {
+        if ($this->finalizarCartaoConsultaTaxasAberta) {
+            $this->fecharConsultaTaxasCartaoCanhoto();
+
+            return;
+        }
+
+        if ($this->finalizarCartaoCanhotoAberta) {
+            $this->cancelFinalizarCartaoCanhoto();
+
+            return;
+        }
+
+        $this->closeBaixaModal();
     }
 
     public function closeBaixaModal(): void
     {
         $this->baixaModalOpen = false;
+        $this->baixaConfirmando = false;
         $this->baixaContaIds = [];
         $this->baixaFormaPagamentoId = null;
         $this->baixaResumoQtd = '0';
@@ -311,18 +424,21 @@ trait ManagesContaReceberBaixaModal
         $this->baixaMulta = '0,00';
         $this->baixaMultaEditada = false;
         $this->baixaDesconto = '0,00';
+        $this->baixaAcrescimo = '0,00';
         $this->baixaValorRecebido = '0,00';
         $this->baixaData = '';
         $this->baixaCheque = '';
         $this->baixaValorEditado = false;
         $this->baixaJurosEditado = false;
         $this->baixaDescontoEditado = false;
+        $this->baixaAcrescimoEditado = false;
         $this->baixaVencimentosMistos = false;
         $this->baixaDados = [];
         $this->baixaSaldo = '0,00';
         $this->baixaPercJuros = '0,00';
         $this->baixaSaldoComJuros = '0,00';
         $this->baixaPercDesconto = '0,00';
+        $this->baixaPercAcrescimo = '0,00';
         $this->baixaValorAReceber = '0,00';
         $this->baixaDiasAtraso = '0';
         $this->baixaVencimentoIso = '';
@@ -333,6 +449,7 @@ trait ManagesContaReceberBaixaModal
         $this->baixaCaixasOptions = [];
         $this->baixaMovimentaCaixa = false;
         $this->baixaCaixaContaId = null;
+        $this->resetFinalizarCartaoCanhoto();
     }
 
     /**
@@ -400,10 +517,14 @@ trait ManagesContaReceberBaixaModal
         $this->baixaPercJuros = $this->percentualSobre($juros, $saldo);
         $this->baixaPercDesconto = '0,00';
         $this->baixaDesconto = '0,00';
+        $this->baixaPercAcrescimo = '0,00';
+        $this->baixaAcrescimo = '0,00';
+        $this->baixaAcrescimoEditado = false;
         $this->syncFormaBaixa();
         $this->baixaPlanosOptions = $this->planosCreditoBaixaOptions();
         $planosTitulo = $contas->map(fn (ContaReceber $conta): int => (int) ($conta->plano_conta_id ?? 0))->unique();
         $this->baixaPlanoContaId = $this->sugerirPlanoBaixa($planosTitulo->count() === 1 ? $contas->first() : null);
+        $this->ensureBaixaPlanoContaSelecionado();
         $this->recalcularBaixaReceber();
     }
 
@@ -515,6 +636,30 @@ trait ManagesContaReceberBaixaModal
         return ($sugerido > 0 && in_array($sugerido, $ids, true)) ? (string) $sugerido : '';
     }
 
+    /**
+     * Alinha Livewire ao que o <select> exibe (sem option vazia o browser mostra o 1º item
+     * sem disparar change — wire:model ficava '' e o OK falhava após o canhoto/skipRender).
+     */
+    protected function ensureBaixaPlanoContaSelecionado(): void
+    {
+        $ids = [];
+        foreach ($this->baixaPlanosOptions as $plano) {
+            $id = (int) ($plano['id'] ?? 0);
+            if ($id > 0) {
+                $ids[] = $id;
+            }
+        }
+
+        $atual = (int) $this->baixaPlanoContaId;
+        if ($atual > 0 && in_array($atual, $ids, true)) {
+            $this->baixaPlanoContaId = (string) $atual;
+
+            return;
+        }
+
+        $this->baixaPlanoContaId = $ids !== [] ? (string) $ids[0] : '';
+    }
+
     protected function percentualSobre(float $parte, float $base): string
     {
         if ($base <= 0) {
@@ -526,9 +671,16 @@ trait ManagesContaReceberBaixaModal
 
     public function confirmarBaixaConta(): void
     {
+        if ($this->baixaConfirmando) {
+            return;
+        }
+
         if (! $this->baixaModalOpen || $this->baixaContaIds === []) {
             return;
         }
+
+        // Re-sincroniza plano exibido no select (Alpine/DOM) antes da validação.
+        $this->ensureBaixaPlanoContaSelecionado();
 
         if (! $this->baixaFormaPagamentoId) {
             Notification::make()
@@ -548,10 +700,29 @@ trait ManagesContaReceberBaixaModal
             return;
         }
 
+        if ($this->baixaDeveAbrirCanhotoCartao()) {
+            if ($msg = $this->validaCartaoCanhotoFinalizar()) {
+                Notification::make()->title($msg)->warning()->send();
+                $this->ensureCartaoCanhoto();
+
+                return;
+            }
+
+            if (! $this->ensureCartaoCanhoto(abrirSeNecessario: true)) {
+                return;
+            }
+        }
+
+        $this->baixaConfirmando = true;
+        $contaIds = array_values(array_map(static fn ($id): int => (int) $id, $this->baixaContaIds));
+        $formaId = (int) $this->baixaFormaPagamentoId;
+
         $opcoes = [
             'juros' => ErpMoney::parseBr($this->baixaJuros),
             'multa' => ErpMoney::parseBr($this->baixaMulta),
             'desconto' => ErpMoney::parseBr($this->baixaDesconto),
+            'acrescimo' => ErpMoney::parseBr($this->baixaAcrescimo),
+            'perc_acrescimo' => ErpMoney::parseBr($this->baixaPercAcrescimo),
             'valor_recebido' => ErpMoney::parseBr($this->baixaValorRecebido),
             'recebido_em' => $this->baixaData,
             'numero_cheque' => $this->baixaCheque,
@@ -561,19 +732,27 @@ trait ManagesContaReceberBaixaModal
                 : null,
         ];
 
+        $canhoto = $this->baixaCartaoCanhotoPayloadParaService();
+        if (is_array($canhoto)) {
+            $opcoes['cartao_canhoto'] = $canhoto;
+            $opcoes['cartao_valor_cobrado'] = round(max(0, (float) $this->crCanhotoValorCobrado), 2);
+        }
+
         if (! $this->baixaUnica) {
             $opcoes['grupo'] = [
                 'juros_editado' => $this->baixaJurosEditado,
                 'multa_editada' => $this->baixaMultaEditada,
                 'desconto_editado' => $this->baixaDescontoEditado,
+                'acrescimo_editado' => $this->baixaAcrescimoEditado,
                 'valor_editado' => $this->baixaValorEditado,
             ];
         }
 
         try {
             $resultado = app(ContaReceberBaixaService::class)
-                ->baixarMuitas($this->baixaContaIds, (int) $this->baixaFormaPagamentoId, $opcoes);
+                ->baixarMuitas($contaIds, $formaId, $opcoes);
         } catch (InvalidArgumentException $e) {
+            $this->baixaConfirmando = false;
             Notification::make()
                 ->title($e->getMessage())
                 ->danger()
@@ -581,6 +760,7 @@ trait ManagesContaReceberBaixaModal
 
             return;
         } catch (\Throwable $e) {
+            $this->baixaConfirmando = false;
             report($e);
 
             Notification::make()
@@ -592,12 +772,8 @@ trait ManagesContaReceberBaixaModal
             return;
         }
 
-        $this->closeBaixaModal();
-        $this->selecionadosParaBaixa = [];
-        $this->clearListSelection();
-        $this->pushContaReceberListRefresh(skipPageRender: false);
-
         if ($resultado['ok'] < 1) {
+            $this->baixaConfirmando = false;
             Notification::make()
                 ->title('Nenhuma conta foi baixada.')
                 ->warning()
@@ -606,10 +782,43 @@ trait ManagesContaReceberBaixaModal
             return;
         }
 
-        $qtd = $resultado['ok'];
+        $this->finalizarBaixaComSucesso($resultado);
+    }
+
+    /**
+     * Fecha modal, limpa estado/canhoto, atualiza grade/totais e devolve o foco à listagem.
+     *
+     * @param  array{ok: int, total: float, parciais?: int}  $resultado
+     */
+    protected function finalizarBaixaComSucesso(array $resultado): void
+    {
+        $qtd = (int) ($resultado['ok'] ?? 0);
+        $total = (float) ($resultado['total'] ?? 0);
+
+        // Fecha antes de limpar demais campos — remorph remove o overlay.
+        $this->baixaModalOpen = false;
+        $this->closeBaixaModal();
+        $this->selecionadosParaBaixa = [];
+        $this->clearListSelection();
+        $this->pushContaReceberListRefresh(skipPageRender: false);
+
+        $this->dispatch('erp-receber-baixa-concluida');
+        $this->js(<<<'JS'
+(() => {
+    document.querySelectorAll('.erp-receber-baixa-modal').forEach((el) => el.remove());
+    const input = document.querySelector('.erp-receber-page .erp-receber__input, .erp-receber__input');
+    if (input) {
+        input.focus({ preventScroll: true });
+        return;
+    }
+    const row = document.querySelector('.erp-receber-page tbody tr, .erp-receber-page .fi-ta-row');
+    row?.focus?.({ preventScroll: true });
+})();
+JS);
+
         Notification::make()
             ->title($qtd === 1 ? 'Conta baixada.' : "{$qtd} contas baixadas.")
-            ->body('Total recebido: R$ '.ErpMoney::formatBr((float) $resultado['total']))
+            ->body('Total recebido: R$ '.ErpMoney::formatBr($total))
             ->success()
             ->send();
     }

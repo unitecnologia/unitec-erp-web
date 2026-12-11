@@ -23,14 +23,12 @@
                             <tr>
                                 <th style="width: 4.5rem">Cód.</th>
                                 <th>Tabela</th>
-                                <th class="erp-pdv__grid-col-num" style="width: 7.5rem">Preço</th>
                             </tr>
                         </thead>
                         <tbody>
                             @forelse ($this->tabelaPrecoResults as $index => $row)
                                 @php
                                     $selecionado = $this->selectedTabelaPrecoIndex === $index;
-                                    $preco = isset($row['preco']) ? number_format((float) $row['preco'], 2, ',', '.') : null;
                                 @endphp
                                 <tr
                                     wire:key="pdv-tab-preco-{{ $row['price_table_id'] ?? $index }}"
@@ -48,17 +46,10 @@
                                 >
                                     <td>{{ $row['codigo'] ?? '—' }}</td>
                                     <td class="erp-pdv__grid-col-descricao">{{ $row['descricao'] ?? ($row['label'] ?? '—') }}</td>
-                                    <td class="erp-pdv__grid-col-num erp-pdv-tabela-preco-preco">
-                                        @if ($preco !== null)
-                                            R$ {{ $preco }}
-                                        @else
-                                            —
-                                        @endif
-                                    </td>
                                 </tr>
                             @empty
                                 <tr class="erp-pdv__grid-empty">
-                                    <td colspan="3">Nenhuma tabela disponível.</td>
+                                    <td colspan="2">Nenhuma tabela disponível.</td>
                                 </tr>
                             @endforelse
                         </tbody>

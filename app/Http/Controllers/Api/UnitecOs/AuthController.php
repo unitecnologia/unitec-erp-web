@@ -158,7 +158,9 @@ class AuthController
      */
     private function userPayload(User $user): array
     {
-        $user->loadMissing('vendedor');
+        $user->loadMissing(['vendedor', 'empresa']);
+
+        $bloquearEstoqueNegativo = (bool) ($user->empresa?->param_geral_bloquear_estoque_negativo ?? false);
 
         return [
             'id' => $user->id,
@@ -166,6 +168,8 @@ class AuthController
             'empresa_id' => (int) $user->empresa_id,
             'vendedor_id' => $user->vendedor_id,
             'tecnico' => $user->vendedor?->nome ?? $user->name,
+            // Informativo para o app (alerta). Baixa de estoque só no faturamento ERP.
+            'bloquear_estoque_negativo' => $bloquearEstoqueNegativo,
         ];
     }
 }

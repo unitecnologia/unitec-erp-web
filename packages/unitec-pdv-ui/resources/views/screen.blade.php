@@ -23,7 +23,8 @@
 @includeWhen($this->fechamentoMoedasModalOpen ?? false, 'pdvui::modals.contar-moedas')
 @includeWhen($modal === 'vendas_espera', 'pdvui::modals.vendas-espera')
 @includeWhen($modal === 'suspender_venda', 'pdvui::modals.suspender-venda')
-@includeWhen($modal === 'acesso_rapido', 'pdvui::modals.acesso-rapido')
+{{-- Acesso Rápido (F3): sempre montado — abre/troca aba sem remorph do PDV --}}
+<livewire:erp.pdv-acesso-rapido-modal wire:key="erp-pdv-acesso-rapido-modal" />
 @includeWhen($modal === 'finalizar', 'pdvui::modals.finalizar')
 @include('pdvui::fiscal-progress')
 
@@ -88,6 +89,8 @@
 @includeWhen($modal === 'estorno_venda', 'pdvui::modals.estorno-venda')
 @includeWhen(filled($this->pdvFiscalOverlayTipo ?? null), 'pdvui::modals.fiscal-mensagem')
 @includeWhen($modal === 'tabela_preco', 'pdvui::modals.tabela-preco')
+@includeWhen($modal === 'status_vendedor', 'pdvui::modals.status-vendedor')
+@includeWhen($modal === 'status_estoque', 'pdvui::modals.status-estoque')
 @includeWhen($modal === 'bloqueio' || ($this->pdvBloqueado ?? false), 'pdvui::modals.bloqueio')
 {{-- Modal Sair: sempre no DOM (hidden) para abrir sem re-render do PDV. --}}
 @include('pdvui::modals.sair')

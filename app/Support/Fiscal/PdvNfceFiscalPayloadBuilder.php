@@ -36,6 +36,7 @@ final class PdvNfceFiscalPayloadBuilder
         ?int $serieNfce = null,
         ?\Carbon\CarbonInterface $dataEmissao = null,
     ): EmitirNfceRequest {
+        Icmssn500XmlHotfixPatch::applyIfNeeded();
         $this->validarPreRequisitos($empresa, $parametros, $operacao);
         $ufEmitente = FiscalEmitenteUf::resolve($empresa, $parametros);
 

@@ -160,7 +160,9 @@ class PdvVendaNfce extends Model
             self::TAB_GRAVADOS => 'Gravados',
             self::TAB_CONTINGENCIA => 'Contingência',
             self::TAB_CANCELADOS => 'Cancelados',
-            self::TAB_DENEGADO => 'Denegado',
+            // Rejeitadas (cStat 215/225/…) e uso denegado (110/301/302/303) compartilham a aba;
+            // o rótulo evita tratar rejeição (retransmitível) como denegação.
+            self::TAB_DENEGADO => 'Rejeitado',
         ];
     }
 

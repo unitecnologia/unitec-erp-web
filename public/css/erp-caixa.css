@@ -1475,6 +1475,53 @@ body:has(.erp-caixa-form-modal) [data-filament-notifications] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.erp-caixa-page .erp-caixa-view-modal__origem--cartao {
+    background: #f8fafc;
+}
+
+.erp-caixa-page .erp-caixa-view-modal__parcelas {
+    margin-top: 0.35rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+}
+
+.erp-caixa-page .erp-caixa-view-modal__parcelas-lista {
+    display: grid;
+    gap: 0.12rem;
+}
+
+.erp-caixa-page .erp-caixa-view-modal__parcela {
+    display: grid;
+    grid-template-columns: 3.2rem minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.45rem;
+    padding: 0.16rem 0.35rem;
+    border: 1px solid #e8eef6;
+    border-radius: 4px;
+    background: #fff;
+    font-size: 0.7rem;
+    line-height: 1.25;
+}
+
+.erp-caixa-page .erp-caixa-view-modal__parcela-n {
+    font-weight: 700;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+}
+
+.erp-caixa-page .erp-caixa-view-modal__parcela-valor {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.erp-caixa-page .erp-caixa-view-modal__parcela-venc {
+    white-space: nowrap;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+}
+
 .erp-caixa-page .erp-caixa-view-modal__value--money {
     text-align: right;
     font-variant-numeric: tabular-nums;

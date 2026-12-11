@@ -119,6 +119,8 @@ final class OsFaturamentoService
             }
             OsFinPerf::mark('svc.lancar_pagamentos');
 
+            // Consome reserva da OS (sai do estoque reservado) e baixa o físico.
+            app(OsEstoqueReservaService::class)->consumir($os);
             $this->baixarPecas($os, $documento, $empresaId);
             OsFinPerf::mark('svc.baixar_pecas');
 
@@ -153,8 +155,8 @@ final class OsFaturamentoService
     }
 
     /**
-     * @param  list<array{id: int, valor?: string, descricao?: string, forma?: string, tipo?: string, tipo_movimento?: string}>  $pagamentos
-     * @return array{forma: string, tipo: string, tipo_movimento: string}
+     * @param  list<array{id: int, valor?: string, descricao?: string, forma?: string, tipo?: string, tipo_movimento?: string, cartao_canhoto?: array<string, mixed>}>  $pagamentos
+     * @return array{forma: string, tipo: string, tipo_movimento: string, cartao_canhoto: array<string, mixed>|null}
      */
     private function metaPagamento(array $pagamentos, int $formaId): array
     {
@@ -163,14 +165,19 @@ final class OsFaturamentoService
                 continue;
             }
 
+            $canhoto = is_array($pagamento['cartao_canhoto'] ?? null)
+                ? $pagamento['cartao_canhoto']
+                : null;
+
             return [
                 'forma' => (string) ($pagamento['descricao'] ?? $pagamento['forma'] ?? ''),
                 'tipo' => (string) ($pagamento['tipo'] ?? ''),
                 'tipo_movimento' => (string) ($pagamento['tipo_movimento'] ?? ''),
+                'cartao_canhoto' => $canhoto,
             ];
         }
 
-        return ['forma' => '', 'tipo' => '', 'tipo_movimento' => ''];
+        return ['forma' => '', 'tipo' => '', 'tipo_movimento' => '', 'cartao_canhoto' => null];
     }
 
     /**
@@ -325,14 +332,20 @@ final class OsFaturamentoService
         ];
 
         $precisaParcelas = PdvFinalizarPagamentosHelper::precisaParcelasCarne($pdvMeta);
+        $canhoto = is_array($meta['cartao_canhoto'] ?? null) ? $meta['cartao_canhoto'] : null;
+        $canhotoDias = is_array($canhoto['dias'] ?? null) ? $canhoto['dias'] : null;
 
         if (! FormaPagamentoDestino::geraContasReceber($movimento) && ! $precisaParcelas) {
             return [];
         }
 
-        $dias = $precisaParcelas
-            ? $this->normalizarDias($tabelaPrazoDias)
-            : $this->diasPadraoForma($forma);
+        if (is_array($canhotoDias) && $canhotoDias !== []) {
+            $dias = $this->normalizarDias(array_map('intval', $canhotoDias));
+        } elseif ($precisaParcelas) {
+            $dias = $this->normalizarDias($tabelaPrazoDias);
+        } else {
+            $dias = $this->diasPadraoForma($forma);
+        }
 
         return $this->criarParcelasContaReceber(
             os: $os,
@@ -348,6 +361,7 @@ final class OsFaturamentoService
                 || mb_strtolower($pdvMeta['tipo'], 'UTF-8') === 'cheque'
                 ? ($chequeNumeros ?? [])
                 : null,
+            canhoto: $canhoto,
         );
     }
 
@@ -381,6 +395,9 @@ final class OsFaturamentoService
      * @param  list<string>|null  $chequeNumeros
      * @return list<ContaReceber>
      */
+    /**
+     * @param  array<string, mixed>|null  $canhoto
+     */
     private function criarParcelasContaReceber(
         OrdemServico $os,
         FormaPagamento $forma,
@@ -392,6 +409,7 @@ final class OsFaturamentoService
         ContaReceberBaixaService $baixa,
         ?int $planoContaId = null,
         ?array $chequeNumeros = null,
+        ?array $canhoto = null,
     ): array {
         $n = count($dias);
         $parcelaBase = floor($total / $n * 100) / 100;
@@ -399,6 +417,11 @@ final class OsFaturamentoService
         $emissao = Carbon::parse($hoje)->startOfDay();
         $criadas = [];
         $numeros = ContaReceber::nextNumeros($n);
+        $isCartao = PdvFinalizarPagamentosHelper::isFormaCartao([
+            'forma' => (string) ($forma->descricao ?? ''),
+            'tipo' => (string) ($forma->tipo ?? ''),
+            'tipo_movimento' => (string) ($forma->tipo_movimento ?? ''),
+        ]);
 
         foreach (array_values($dias) as $i => $dia) {
             $valor = $i === $n - 1
@@ -417,13 +440,39 @@ final class OsFaturamentoService
                 $historico .= ' CHQ '.$cheque;
             }
 
+            if ($isCartao && is_array($canhoto)) {
+                $extra = array_filter([
+                    trim((string) ($canhoto['maquininha'] ?? '')) !== '' ? 'POS '.$canhoto['maquininha'] : null,
+                    trim((string) ($canhoto['bandeira'] ?? '')) !== '' ? 'BANDEIRA '.$canhoto['bandeira'] : null,
+                    trim((string) ($canhoto['nsu'] ?? '')) !== '' ? 'NSU '.$canhoto['nsu'] : null,
+                    trim((string) ($canhoto['autorizacao'] ?? '')) !== '' ? 'AUT '.$canhoto['autorizacao'] : null,
+                ]);
+
+                $taxaSnap = is_array($canhoto['taxa'] ?? null) ? $canhoto['taxa'] : null;
+                if (is_array($taxaSnap) && ! empty($taxaSnap['cadastrada'])) {
+                    $pct = (float) ($taxaSnap['taxa_percentual'] ?? 0);
+                    $valorTaxa = (float) ($taxaSnap['valor_taxa'] ?? 0);
+                    $liquido = (float) ($taxaSnap['valor_liquido'] ?? 0);
+                    $extra[] = 'TAXA '.number_format($pct, 2, ',', '').'%';
+                    $extra[] = 'TX R$ '.number_format($valorTaxa, 2, ',', '.');
+                    $extra[] = 'LIQ R$ '.number_format($liquido, 2, ',', '.');
+                    if (! empty($taxaSnap['repassada'])) {
+                        $extra[] = 'REPASSE R$ '.number_format((float) ($taxaSnap['repasse_valor'] ?? $valorTaxa), 2, ',', '.');
+                    }
+                }
+
+                if ($extra !== []) {
+                    $historico .= ' | '.implode(' ', $extra);
+                }
+            }
+
             $formaConta = $baixa->mapFormaConta($forma);
 
             $payload = [
                 'empresa_id' => $empresaId,
                 'numero' => $numeros[$i],
                 'emissao' => $hoje,
-                'historico' => $historico,
+                'historico' => mb_substr($historico, 0, 500),
                 'documento' => $n > 1 ? $documentoBase.'-'.($i + 1) : $documentoBase,
                 'cliente_id' => (int) $os->cliente_id,
                 'vencimento' => $emissao->copy()->addDays(max(0, (int) $dia))->toDateString(),
@@ -431,6 +480,14 @@ final class OsFaturamentoService
                 'forma' => $formaConta,
                 ...ContaReceberJurosCarteira::atributosParaCreate($formaConta, $empresaId),
             ];
+
+            if ($isCartao && is_array($canhoto)) {
+                $payload['cartao_nsu'] = $canhoto['nsu'] ?? null;
+                $payload['cartao_autorizacao'] = $canhoto['autorizacao'] ?? null;
+                $payload['cartao_maquininha'] = $canhoto['maquininha'] ?? null;
+                $payload['cartao_bandeira'] = $canhoto['bandeira'] ?? null;
+                $payload['cartao_parcela'] = $parcelaLabel;
+            }
 
             if ($planoContaId) {
                 $payload['plano_conta_id'] = $planoContaId;
@@ -532,13 +589,31 @@ final class OsFaturamentoService
                 'parcelas' => null,
             ];
 
-            if (PdvFinalizarPagamentosHelper::precisaParcelasCarne($pdvMeta)) {
-                $dias = $this->normalizarDias($tabelaPrazoDias);
-                $n = count($dias);
+            $canhoto = is_array($meta['cartao_canhoto'] ?? null) ? $meta['cartao_canhoto'] : null;
+            if (is_array($canhoto)) {
+                $entry['cartao_canhoto'] = [
+                    'nsu' => (string) ($canhoto['nsu'] ?? ''),
+                    'autorizacao' => (string) ($canhoto['autorizacao'] ?? ''),
+                    'maquininha' => (string) ($canhoto['maquininha'] ?? ''),
+                    'bandeira' => (string) ($canhoto['bandeira'] ?? ''),
+                    'dias' => array_values(array_map('intval', is_array($canhoto['dias'] ?? null) ? $canhoto['dias'] : [])),
+                    'taxa' => is_array($canhoto['taxa'] ?? null) ? $canhoto['taxa'] : null,
+                ];
+            }
+
+            $diasSnapshot = null;
+            if (is_array($canhoto['dias'] ?? null) && $canhoto['dias'] !== []) {
+                $diasSnapshot = $this->normalizarDias(array_map('intval', $canhoto['dias']));
+            } elseif (PdvFinalizarPagamentosHelper::precisaParcelasCarne($pdvMeta)) {
+                $diasSnapshot = $this->normalizarDias($tabelaPrazoDias);
+            }
+
+            if (is_array($diasSnapshot)) {
+                $n = count($diasSnapshot);
                 $parcelaBase = floor($valor / $n * 100) / 100;
                 $parcelas = [];
 
-                foreach (array_values($dias) as $i => $dia) {
+                foreach (array_values($diasSnapshot) as $i => $dia) {
                     $valorParcela = $i === $n - 1
                         ? round($valor - $parcelaBase * ($n - 1), 2)
                         : $parcelaBase;

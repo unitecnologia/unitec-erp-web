@@ -4,7 +4,10 @@
     <meta charset="utf-8">
     <title>{{ $layout['titulo'] ?? 'DAV No. '.$layout['davNumero'] }}</title>
     <style>
-        @page { margin: 4mm; size: 80mm auto; }
+        @php
+            $bobinaMm = (int) ($bobinaMm ?? ((($layout['width'] ?? 48) <= 32) ? 58 : 80));
+        @endphp
+        @page { margin: 4mm; size: {{ $bobinaMm }}mm auto; }
         * { box-sizing: border-box; }
         body {
             font-family: 'Courier New', Courier, monospace;
@@ -12,7 +15,7 @@
             color: #111;
             margin: 0;
             padding: 8px;
-            max-width: 80mm;
+            max-width: {{ $bobinaMm }}mm;
             line-height: 1.3;
         }
         .cupom {
@@ -36,9 +39,7 @@
             font-size: 9px;
             letter-spacing: -0.02em;
             line-height: 1.22;
-            transform: scaleX(0.94);
-            transform-origin: left center;
-            width: 106.4%;
+            /* Sem transform: scaleX — em drivers térmicos a seção de itens saía em branco. */
         }
         .cupom .ln--big {
             font-size: 22px;

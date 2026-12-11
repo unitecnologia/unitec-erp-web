@@ -769,6 +769,7 @@ class ConfigFiscaisPage extends Page
         }
 
         $this->form = NfeFiscalConfig::toFormArray($params);
+        // Proxy: não reexibe após gravar. Senha do A1 permanece no formulário (mascarada) se já cadastrada.
         $this->form['proxy_senha'] = '';
         $this->loadNfseRegime(Empresa::query()->find($empresaId));
 
@@ -806,7 +807,7 @@ class ConfigFiscaisPage extends Page
             return;
         }
 
-        $senha = trim((string) ($this->form['senha_certificado'] ?? ''));
+        $senha = $this->resolveSenhaCertificadoFormOuBanco($empresaId);
 
         if ($senha === '') {
             Notification::make()->title('Informe a senha do certificado .pfx.')->warning()->send();
@@ -1004,7 +1005,7 @@ class ConfigFiscaisPage extends Page
         $params = VendasParametro::forEmpresa($empresaId);
 
         if ($this->certificadoUpload) {
-            $senha = trim((string) ($this->form['senha_certificado'] ?? ''));
+            $senha = $this->resolveSenhaCertificadoFormOuBanco($empresaId);
 
             if ($senha === '') {
                 Notification::make()->title('Informe a senha do certificado .pfx.')->warning()->send();
@@ -1032,9 +1033,10 @@ class ConfigFiscaisPage extends Page
             return;
         }
 
+        $senhaFormOuBanco = $this->resolveSenhaCertificadoFormOuBanco($empresaId);
         $result = NfeFiscalConfig::testCertificado(
             $params,
-            filled($this->form['senha_certificado'] ?? '') ? $this->form['senha_certificado'] : null,
+            $senhaFormOuBanco !== '' ? $senhaFormOuBanco : null,
         );
 
         if ($result['ok']) {
@@ -1048,6 +1050,20 @@ class ConfigFiscaisPage extends Page
         } else {
             $notification->danger()->send();
         }
+    }
+
+    /**
+     * Senha digitada no formulário; se vazia, usa a já gravada no banco (ex.: migração sem .pfx).
+     */
+    protected function resolveSenhaCertificadoFormOuBanco(int $empresaId): string
+    {
+        $senha = trim((string) ($this->form['senha_certificado'] ?? ''));
+
+        if ($senha !== '') {
+            return $senha;
+        }
+
+        return trim((string) (VendasParametro::forEmpresa($empresaId)->safeSenhaCertificado() ?? ''));
     }
 
     protected function refreshCertificadoInfo(): void

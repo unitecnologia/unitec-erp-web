@@ -18,6 +18,7 @@ use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Schema;
+use InvalidArgumentException;
 
 /**
  * Transfere o saldo da sessão PDV para o Livro Caixa no fechamento.
@@ -110,8 +111,18 @@ final class PdvCaixaFechamentoService
                 continue;
             }
 
-            if ($this->lancarNoLivroCaixa($sessao, $sessao->user) !== []) {
-                $criados++;
+            try {
+                if ($this->lancarNoLivroCaixa($sessao, $sessao->user) !== []) {
+                    $criados++;
+                }
+            } catch (InvalidArgumentException $e) {
+                // Backfill no mount da tela Caixa: F8 fechado não pode gerar 500
+                // (comum após migração). Repete quando o CAIXA GERAL estiver aberto.
+                if (str_contains($e->getMessage(), 'CAIXA FECHADO')) {
+                    break;
+                }
+
+                throw $e;
             }
         }
 

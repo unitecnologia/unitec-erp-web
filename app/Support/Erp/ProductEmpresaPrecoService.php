@@ -169,6 +169,41 @@ final class ProductEmpresaPrecoService
     }
 
     /**
+     * Hidrata empresaPrecos em lote (uma query) para resolve() sem N+1.
+     *
+     * @param  \Illuminate\Support\Collection<int, Product>  $produtos
+     */
+    public function hidratarLote($produtos, ?int $empresaId = null): void
+    {
+        if ($produtos->isEmpty()) {
+            return;
+        }
+
+        $empresaId = $empresaId ?: (int) (session('erp_empresa_id') ?? 0);
+
+        if ($empresaId <= 0) {
+            foreach ($produtos as $product) {
+                $product->setRelation('empresaPrecos', collect());
+            }
+
+            return;
+        }
+
+        $ids = $produtos->pluck('id')->map(fn ($id): int => (int) $id)->unique()->values()->all();
+
+        $rows = ProductEmpresaPreco::query()
+            ->where('empresa_id', $empresaId)
+            ->whereIn('product_id', $ids)
+            ->get()
+            ->groupBy('product_id');
+
+        foreach ($produtos as $product) {
+            $bucket = $rows->get($product->id) ?? $rows->get((string) $product->id);
+            $product->setRelation('empresaPrecos', $bucket instanceof \Illuminate\Support\Collection ? $bucket : collect());
+        }
+    }
+
+    /**
      * @return array<string, float>
      */
     protected function extractFromRow(ProductEmpresaPreco $row): array
