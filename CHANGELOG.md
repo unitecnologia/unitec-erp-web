@@ -1,11 +1,40 @@
 # Changelog — Unitec ERP
 
-## Próxima oficial (DEV — ainda não publicar)
+## Próxima oficial (DEV consolidado — aguardando autorização para publicar)
 
-Pendências já no código DEV para o próximo pacote `update` (quando autorizado):
+Base atual: **6.4.1.286** no canal `update`.  
+App OS **1.0.7+13** homologado (canal próprio `unitec-os-app`; não faz parte do ZIP do ERP).
 
-- Unitec OS API: filtros de histórico em `GET /api/v1/unitec-os/ordens` (`cliente_id`, `cliente`, `equipamento`, `placa`, `excluir_id`) e `cliente_id` no payload.
-- Migration de reservas OS `2026_12_10_140000_add_ordem_servico_to_estoque_reservas` **já foi** incluída em 6.4.1.286; clientes com essa versão já a aplicam. Próximas oficiais mantêm o arquivo no pacote FULL (pasta `database/migrations`).
+**Não publicar** pacote oficial / hotfix até autorização explícita. Não alterar App OS neste fechamento.
+
+### Delta novo desde 6.4.1.286 (entra na próxima oficial)
+
+- Unitec OS API — histórico: filtros em `GET /api/v1/unitec-os/ordens`
+  (`cliente_id`, `cliente`, `equipamento`, `placa`, `excluir_id`), sempre dentro do `scopedQuery` (empresa + técnico).
+- Payload OS: campo `cliente_id` em `OrdemServicoApiPayload`.
+- Commit de referência: `206ef08d`.
+
+### Já publicado em 6.4.1.286 (manter no pacote FULL; clientes com 286 já têm)
+
+- Reserva de peças de OS em `estoque_reservas` (`plataforma=os`) via `OsEstoqueReservaService`.
+- Migration `2026_12_10_140000_add_ordem_servico_to_estoque_reservas` (obrigatória se o cliente ainda não aplicou 286).
+- Bloqueio de status `Finalizada`/`Cancelada` sem fluxo oficial (`statusProibidoSemFluxoOficial`).
+- Sync de catálogo com ETag / `since` (`CatalogSyncService` + `SyncController`).
+- Auth/device: `EnsureUnitecOsDeviceUser`, flag `bloquear_estoque_negativo` no login.
+- Travas fiscais da OS na API (`OsFiscalLock`) e demais contratos `/api/v1/unitec-os`.
+
+### Escopo preservado (fora do App OS / sem regressão)
+
+- Faturamento, financeiro, NFC-e/NF-e/NFS-e, cancelar/reabrir OS: só ERP Filament.
+- Força de Vendas, Vendas Internas, Entregas e demais apps: canais/tabelas distintos; reservas compartilham a tabela com plataformas separadas (`mobile` vs `os`).
+
+### Checklist ao autorizar a próxima oficial
+
+1. Bump de `config/unitec.php` → `versao` (somente com autorização).
+2. Mover este bloco para a seção da nova versão no CHANGELOG.
+3. `scripts/criar-pacote-update.ps1` → `Unitec-ERP-Update.zip` + `.sha256`.
+4. `scripts/publicar-update-github.ps1` → release `update` (sem misturar hotfix).
+5. Confirmar no staging: migration de reservas presente; API Unitec OS com histórico.
 
 ## 6.4.1.286 (oficial — canal `update`)
 
