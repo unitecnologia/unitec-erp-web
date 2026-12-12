@@ -14,7 +14,7 @@ use App\Support\Erp\ProductEmpresaPrecoService;
 use App\Support\Erp\ProductEstoqueSaldoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Schema;
+use App\Support\Erp\ErpSchema;
 
 class ProdutoController
 {
@@ -33,7 +33,7 @@ class ProdutoController
 
         $query = Product::query()->where('ativo', true);
 
-        if (Schema::hasColumn('products', 'is_servico')) {
+        if (ErpSchema::hasColumnActual('products', 'is_servico')) {
             if ($tipo === 'servico') {
                 $query->where('is_servico', true);
             } elseif ($tipo !== 'todos') {
@@ -43,23 +43,23 @@ class ProdutoController
             }
         }
 
-        if ($grupo !== '' && Schema::hasColumn('products', 'grupo')) {
+        if ($grupo !== '' && ErpSchema::hasColumnActual('products', 'grupo')) {
             $query->where('grupo', $grupo);
         }
 
         OsProdutoBusca::aplicar($query, $term);
 
         $cols = ['id', 'codigo', 'codigo_barras', 'codigo_barras_caixa', 'descricao', 'unidade', 'preco_venda', 'estoque'];
-        if (Schema::hasColumn('products', 'is_servico')) {
+        if (ErpSchema::hasColumnActual('products', 'is_servico')) {
             $cols[] = 'is_servico';
         }
-        if (Schema::hasColumn('products', 'grupo')) {
+        if (ErpSchema::hasColumnActual('products', 'grupo')) {
             $cols[] = 'grupo';
         }
-        if (Schema::hasColumn('products', 'foto_path')) {
+        if (ErpSchema::hasColumnActual('products', 'foto_path')) {
             $cols[] = 'foto_path';
         }
-        if (Schema::hasColumn('products', 'updated_at')) {
+        if (ErpSchema::hasColumnActual('products', 'updated_at')) {
             $cols[] = 'updated_at';
         }
 
@@ -70,14 +70,24 @@ class ProdutoController
         $saldos = new ProductEstoqueSaldoService();
         $reservados = (new EstoqueReservaService())->totaisReservadosAtivos($estoqueId);
 
-        $itens = $query
-            ->limit(100)
-            ->get()
-            ->map(function (Product $p) use ($precos, $empresaId, $saldos, $reservados, $estoqueId): array {
+        $produtos = $query->limit(100)->get();
+
+        // Preço da empresa em lote (1 consulta, não 1 por produto).
+        $precos->hidratarLote($produtos, $empresaId);
+
+        // Saldo físico do depósito em lote (1 consulta para os 100 produtos, não 1 por produto).
+        $fisicos = $saldos->fisicoParaProdutos(
+            $produtos->pluck('id')->map(static fn ($id): int => (int) $id)->all(),
+            $estoqueId,
+            $produtos->mapWithKeys(static fn (Product $p): array => [(int) $p->id => (float) ($p->estoque ?? 0)])->all(),
+        );
+
+        $itens = $produtos
+            ->map(function (Product $p) use ($precos, $empresaId, $fisicos, $reservados): array {
                 $preco = $precos->resolvePrecoVenda($p, $empresaId);
                 $ean = trim((string) ($p->codigo_barras ?? ''));
                 $eanCaixa = trim((string) ($p->codigo_barras_caixa ?? ''));
-                $fisico = $saldos->fisico((int) $p->id, $estoqueId);
+                $fisico = (float) ($fisicos[(int) $p->id] ?? (float) ($p->estoque ?? 0));
                 $reservado = (float) ($reservados[$p->id] ?? 0);
                 $disponivel = $fisico - $reservado;
 
@@ -115,9 +125,9 @@ class ProdutoController
 
         $nomes = [];
 
-        if (Schema::hasTable('grupos')) {
+        if (ErpSchema::hasTable('grupos')) {
             $query = Grupo::query()->where('ativo', true);
-            if (Schema::hasColumn('grupos', 'mostrar_no_app')) {
+            if (ErpSchema::hasColumnActual('grupos', 'mostrar_no_app')) {
                 $query->where('mostrar_no_app', true);
             }
             $nomes = $query
@@ -129,13 +139,13 @@ class ProdutoController
                 ->all();
         }
 
-        if ($nomes === [] && Schema::hasColumn('products', 'grupo')) {
+        if ($nomes === [] && ErpSchema::hasColumnActual('products', 'grupo')) {
             $query = Product::query()
                 ->where('ativo', true)
                 ->whereNotNull('grupo')
                 ->where('grupo', '!=', '');
 
-            if (Schema::hasColumn('products', 'is_servico')) {
+            if (ErpSchema::hasColumnActual('products', 'is_servico')) {
                 $query->where(function ($q): void {
                     $q->where('is_servico', false)->orWhereNull('is_servico');
                 });

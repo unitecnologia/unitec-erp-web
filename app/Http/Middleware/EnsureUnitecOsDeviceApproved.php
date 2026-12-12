@@ -33,7 +33,10 @@ class EnsureUnitecOsDeviceApproved
             ], 403);
         }
 
-        $device->forceFill(['last_seen_at' => now()])->save();
+        // "Visto por último" não precisa de um UPDATE a cada requisição: no máximo 1 por minuto.
+        if ($device->last_seen_at === null || $device->last_seen_at->lt(now()->subMinute())) {
+            $device->forceFill(['last_seen_at' => now()])->save();
+        }
         $request->attributes->set('unitec_os_device', $device);
 
         return $next($request);

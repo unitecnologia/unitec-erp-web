@@ -78,6 +78,11 @@ final class OsEstoqueReservaService
                 ->get();
 
             $keptIds = [];
+            $empresa = \App\Models\Empresa::query()->find($travada->empresa_id);
+
+            // Ordem fixa por produto: duas OS simultâneas travam os mesmos produtos na mesma
+            // sequência (sem deadlock).
+            usort($desejadas, static fn (array $a, array $b): int => ((int) $a['product']->id) <=> ((int) $b['product']->id));
 
             foreach ($desejadas as $linha) {
                 /** @var Product $product */
@@ -89,20 +94,38 @@ final class OsEstoqueReservaService
                     continue;
                 }
 
-                $existente = $ativas->first(static function (EstoqueReserva $r) use ($itemId, $product): bool {
-                    return (int) $r->ordem_servico_item_id === $itemId
+                // Trava o produto ANTES de conferir o saldo: a verificação e a gravação da
+                // reserva passam a ser atômicas entre OS diferentes.
+                Product::query()->whereKey($product->id)->lockForUpdate()->first();
+
+                $existente = $ativas->first(static function (EstoqueReserva $r) use ($itemId, $product, $keptIds): bool {
+                    return ! in_array((int) $r->id, $keptIds, true)
+                        && (int) $r->ordem_servico_item_id === $itemId
                         && (int) $r->product_id === (int) $product->id;
                 });
 
+                // A API regrava os itens da OS (ids novos). A reserva do mesmo produto é
+                // reaproveitada em vez de liberada e recriada a cada sincronização.
+                if (! $existente instanceof EstoqueReserva) {
+                    $existente = $ativas->first(static function (EstoqueReserva $r) use ($product, $keptIds): bool {
+                        return ! in_array((int) $r->id, $keptIds, true)
+                            && (int) $r->product_id === (int) $product->id;
+                    });
+                }
+
                 if ($existente instanceof EstoqueReserva) {
                     $qtdAtual = round((float) $existente->quantidade, 3);
-                    if (abs($qtdAtual - $qtd) > 0.0005 || (int) ($existente->estoque_id ?? 0) !== (int) ($estoqueId ?? 0)) {
+                    $mudouQtd = abs($qtdAtual - $qtd) > 0.0005;
+                    $mudouEstoque = (int) ($existente->estoque_id ?? 0) !== (int) ($estoqueId ?? 0);
+                    $mudouItem = $itemId > 0 && (int) ($existente->ordem_servico_item_id ?? 0) !== $itemId;
+                    if ($mudouQtd || $mudouEstoque || $mudouItem) {
                         if ($qtd > $qtdAtual + 0.0005) {
-                            $this->assertDisponivelParaAumento($product, $qtd - $qtdAtual, $estoqueId, (int) $travada->id);
+                            $this->assertDisponivelParaAumento($product, $qtd - $qtdAtual, $estoqueId, (int) $travada->id, $empresa);
                         }
                         $existente->forceFill([
                             'quantidade' => $qtd,
                             'estoque_id' => $estoqueId,
+                            'ordem_servico_item_id' => $itemId > 0 ? $itemId : null,
                         ])->save();
                     }
                     $keptIds[] = (int) $existente->id;
@@ -110,9 +133,7 @@ final class OsEstoqueReservaService
                     continue;
                 }
 
-                $this->assertDisponivelParaAumento($product, $qtd, $estoqueId, (int) $travada->id);
-
-                Product::query()->whereKey($product->id)->lockForUpdate()->first();
+                $this->assertDisponivelParaAumento($product, $qtd, $estoqueId, (int) $travada->id, $empresa);
 
                 $criada = EstoqueReserva::query()->create([
                     'product_id' => $product->id,
@@ -299,13 +320,15 @@ final class OsEstoqueReservaService
         float $quantidadeExtra,
         ?int $estoqueId,
         int $ignorarOsId,
+        ?\App\Models\Empresa $empresa = null,
     ): void {
         if ($quantidadeExtra <= 0) {
             return;
         }
 
-        // Mesmo critério do FV: só bloqueia se parâmetro geral estiver ON.
-        if (! EstoqueNegativoPolicy::ativo()) {
+        // Mesmo critério do FV: só bloqueia se parâmetro geral estiver ON — na empresa da
+        // própria OS (a empresa "atual" da requisição da API pode ser outra/nenhuma).
+        if (! EstoqueNegativoPolicy::ativo($empresa)) {
             return;
         }
 

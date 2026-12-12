@@ -13,7 +13,7 @@ final class OrdemServicoApiPayload
     /**
      * @return array<string, mixed>
      */
-    public static function from(OrdemServico $os): array
+    public static function from(OrdemServico $os, ?array $imeisPorProduto = null): array
     {
         $os->loadMissing(['atendente', 'cliente', 'itens.product']);
 
@@ -21,7 +21,8 @@ final class OrdemServicoApiPayload
         $hora = $os->horaInicioExibicao();
         $dataHora = trim(($data ?? '').' '.($hora ?? ''));
 
-        $imeis = self::primeiroImeiPorProduto($os);
+        // Em listas, o chamador pré-carrega os IMEIs de todas as OS de uma vez (sem N+1).
+        $imeis = $imeisPorProduto ?? self::imeisParaOrdens([$os]);
 
         $pecas = $os->itens
             ->filter(static fn ($item): bool => ($item->tipo ?? 'P') === 'P')
@@ -146,31 +147,44 @@ final class OrdemServicoApiPayload
     }
 
     /**
+     * Primeiro IMEI de cada produto das OS informadas (1 consulta para o lote inteiro).
      * Só para exibir no app. Não entra no cálculo da OS.
      *
+     * @param  iterable<OrdemServico>  $ordens
      * @return array<int, string>
      */
-    private static function primeiroImeiPorProduto(OrdemServico $os): array
+    public static function imeisParaOrdens(iterable $ordens): array
     {
-        $ids = $os->itens
-            ->pluck('product_id')
-            ->filter()
-            ->map(static fn ($id): int => (int) $id)
-            ->unique()
-            ->values();
-        if ($ids->isEmpty()) {
+        $ids = [];
+        foreach ($ordens as $os) {
+            $os->loadMissing('itens');
+            foreach ($os->itens as $item) {
+                if ($item->product_id) {
+                    $ids[(int) $item->product_id] = true;
+                }
+            }
+        }
+        if ($ids === []) {
             return [];
         }
 
-        return ProductImei::query()
-            ->whereIn('product_id', $ids)
-            ->orderBy('id')
-            ->get(['product_id', 'imei'])
+        // Menor id por produto (primeiro IMEI cadastrado), sem trazer todos os IMEIs.
+        $primeiros = ProductImei::query()
+            ->whereIn('product_id', array_keys($ids))
             ->groupBy('product_id')
-            ->map(static fn ($rows): string => trim((string) ($rows->first()->imei ?? '')))
-            ->all();
-    }
+            ->selectRaw('MIN(id) as id')
+            ->pluck('id');
+        if ($primeiros->isEmpty()) {
+            return [];
+        }
 
+        $mapa = [];
+        foreach (ProductImei::query()->whereIn('id', $primeiros)->get(['product_id', 'imei']) as $row) {
+            $mapa[(int) $row->product_id] = trim((string) ($row->imei ?? ''));
+        }
+
+        return $mapa;
+    }
     public static function statusApp(OrdemServico $os): string
     {
         if ($os->aguardandoFaturamento()) {

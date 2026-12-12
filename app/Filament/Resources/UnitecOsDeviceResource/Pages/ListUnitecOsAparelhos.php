@@ -129,9 +129,15 @@ class ListUnitecOsAparelhos extends ListRecords
             return;
         }
 
-        if ($device->current_token_id) {
-            DB::table('personal_access_tokens')->where('id', $device->current_token_id)->delete();
-        }
+        // Revoga o token atual e qualquer outro emitido para este aparelho (nome unitec-os:{uuid}).
+        DB::table('personal_access_tokens')
+            ->where(function ($q) use ($device): void {
+                $q->where('name', 'unitec-os:'.$device->device_uuid);
+                if ($device->current_token_id) {
+                    $q->orWhere('id', $device->current_token_id);
+                }
+            })
+            ->delete();
 
         $device->forceFill([
             'status' => UnitecOsDevice::STATUS_REVOGADO,

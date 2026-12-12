@@ -7,7 +7,9 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * Login Unitec OS — Sanctum + senha_app_forca_vendas + aparelho aprovado.
@@ -29,6 +31,48 @@ class AuthController
             'app_version' => ['nullable', 'string', 'max:40'],
         ]);
 
+        // O aparelho validado pelo middleware (header X-OS-Device) é o único aceito:
+        // impede logar "como" outro aparelho e sobrescrever o vínculo dele.
+        $headerUuid = (string) $request->header('X-OS-Device', '');
+        if ($headerUuid === '' || ! hash_equals($headerUuid, (string) $data['device_uuid'])) {
+            return response()->json([
+                'message' => 'Aparelho do login não confere com o aparelho autorizado.',
+                'code' => 'os_device_mismatch',
+            ], 403);
+        }
+
+        // Limite de tentativas com falha por aparelho+usuário (e teto por aparelho).
+        $identificador = ! empty($data['user_id'])
+            ? 'id:'.(int) $data['user_id']
+            : 'nome:'.mb_strtolower(trim((string) ($data['usuario'] ?? $data['login'] ?? '')), 'UTF-8');
+        $chaveUsuario = 'unitec-os-login:'.sha1($headerUuid.'|'.$identificador);
+        $chaveAparelho = 'unitec-os-login-dev:'.sha1($headerUuid);
+        $maxUsuario = (int) config('unitec.os_login_max_attempts', 5);
+        $maxAparelho = $maxUsuario * 4;
+        $decay = (int) config('unitec.os_login_decay_seconds', 300);
+
+        foreach ([[$chaveUsuario, $maxUsuario], [$chaveAparelho, $maxAparelho]] as [$chave, $max]) {
+            if (RateLimiter::tooManyAttempts($chave, $max)) {
+                $espera = RateLimiter::availableIn($chave);
+
+                return response()->json([
+                    'message' => 'Muitas tentativas de login. Aguarde '.max(1, (int) ceil($espera / 60)).' min e tente novamente.',
+                    'code' => 'login_throttled',
+                    'retry_after' => $espera,
+                ], 429)->header('Retry-After', (string) $espera);
+            }
+        }
+
+        $falhaLogin = function () use ($chaveUsuario, $chaveAparelho, $decay): never {
+            RateLimiter::hit($chaveUsuario, $decay);
+            RateLimiter::hit($chaveAparelho, $decay);
+
+            // Mensagem única: não revela se o usuário existe, está inativo ou sem senha/acesso.
+            throw ValidationException::withMessages([
+                'senha' => 'Usuário ou senha inválidos.',
+            ]);
+        };
+
         $query = User::query()->where('ativo', true);
 
         if (! empty($data['user_id'])) {
@@ -48,12 +92,15 @@ class AuthController
 
         $user = $query->first();
 
-        if (! $user instanceof User) {
-            throw ValidationException::withMessages([
-                'usuario' => 'Usuário não encontrado ou inativo.',
-            ]);
+        // Usuário inexistente/inativo, sem senha do app ou senha errada: mesma resposta
+        // (e mesmo custo de comparação) para não permitir enumeração.
+        $senhaCadastrada = $user instanceof User ? (string) $user->senha_app_forca_vendas : '';
+        $senhaConfere = hash_equals($senhaCadastrada, (string) $data['senha']);
+        if (! $user instanceof User || $senhaCadastrada === '' || ! $senhaConfere) {
+            $falhaLogin();
         }
 
+        // A partir daqui a senha foi validada: mensagens específicas não vazam dados a terceiros.
         $empresaInformada = ! empty($data['empresa_id']) ? (int) $data['empresa_id'] : 0;
         $empresaUsuario = (int) ($user->empresa_id ?? 0);
 
@@ -73,33 +120,25 @@ class AuthController
             ]);
         }
 
-        if (blank($user->senha_app_forca_vendas)) {
-            throw ValidationException::withMessages([
-                'senha' => 'Usuário sem senha do app. Cadastre em Permissões → Cadastro → Senha do app.',
-            ]);
-        }
-
         if (! $user->podeAcessarApp(User::APP_UNITEC_OS)) {
             throw ValidationException::withMessages([
                 'senha' => 'Usuário sem acesso a este app.',
             ]);
         }
 
-        if (! hash_equals((string) $user->senha_app_forca_vendas, (string) $data['senha'])) {
-            throw ValidationException::withMessages([
-                'senha' => 'Senha do app inválida (não é a senha do ERP).',
-            ]);
-        }
+        RateLimiter::clear($chaveUsuario);
 
         $empresaId = $empresaUsuario;
 
         $tokenName = 'unitec-os:'.$data['device_uuid'];
 
-        DB::transaction(function () use ($user, $tokenName): void {
-            $user->tokens()->where('name', $tokenName)->delete();
+        // Um aparelho = um token ativo (de qualquer usuário): o login novo invalida o anterior.
+        DB::transaction(function () use ($tokenName): void {
+            PersonalAccessToken::query()->where('name', $tokenName)->delete();
         });
 
-        $token = $user->createToken($tokenName, ['unitec-os']);
+        $ttlDias = (int) config('unitec.os_token_ttl_days', 90);
+        $token = $user->createToken($tokenName, ['unitec-os'], now()->addDays($ttlDias));
 
         UnitecOsDevice::query()->updateOrCreate(
             ['device_uuid' => $data['device_uuid']],
@@ -117,6 +156,7 @@ class AuthController
 
         return response()->json([
             'token' => $token->plainTextToken,
+            'server_uid' => InfoController::serverUid(),
             'user' => $this->userPayload($user),
         ]);
     }
@@ -134,6 +174,7 @@ class AuthController
         }
 
         return response()->json([
+            'server_uid' => InfoController::serverUid(),
             'user' => $this->userPayload($user),
         ]);
     }

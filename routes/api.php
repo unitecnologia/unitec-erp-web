@@ -27,6 +27,7 @@ use App\Http\Controllers\Api\Mesas\MesaController as MesasMesaController;
 use App\Http\Controllers\Api\UnitecOs\AuthController as UnitecOsAuthController;
 use App\Http\Controllers\Api\UnitecOs\CepController as UnitecOsCepController;
 use App\Http\Controllers\Api\UnitecOs\ClienteController as UnitecOsClienteController;
+use App\Http\Controllers\Api\UnitecOs\ConsultaPlacaController as UnitecOsConsultaPlacaController;
 use App\Http\Controllers\Api\UnitecOs\DeviceController as UnitecOsDeviceController;
 use App\Http\Controllers\Api\UnitecOs\InfoController as UnitecOsInfoController;
 use App\Http\Controllers\Api\UnitecOs\OrdemServicoController as UnitecOsOrdemServicoController;
@@ -235,12 +236,15 @@ Route::prefix('v1/unitec-os')->group(function (): void {
         ->name('unitecos.produto.foto');
 
     Route::middleware('unitecos.device')->group(function (): void {
-        Route::get('info', [UnitecOsInfoController::class, 'index']);
-        Route::get('users', [UnitecOsInfoController::class, 'users']);
-        Route::post('auth/login', [UnitecOsAuthController::class, 'login']);
+        // Endpoints pré-login com limite de requisições (só Unitec OS; falhas de senha
+        // têm limite adicional por aparelho+usuário no AuthController).
+        Route::middleware('throttle:60,1')->get('info', [UnitecOsInfoController::class, 'index']);
+        Route::middleware('throttle:20,1')->post('auth/login', [UnitecOsAuthController::class, 'login']);
 
         // device.user reforça vínculo aparelho↔usuário/token (compatível com apps OS atuais).
         Route::middleware(['auth:sanctum', 'unitecos.device.user'])->group(function (): void {
+            // Lista de usuários só com sessão válida (antes era anônima: enumeração).
+            Route::get('users', [UnitecOsInfoController::class, 'users']);
             Route::get('auth/me', [UnitecOsAuthController::class, 'me']);
             Route::post('auth/logout', [UnitecOsAuthController::class, 'logout']);
             Route::get('clientes', [UnitecOsClienteController::class, 'index']);
@@ -251,10 +255,13 @@ Route::prefix('v1/unitec-os')->group(function (): void {
                 ->where('cnpj', '\d{14}');
             Route::get('cep/{cep}', [UnitecOsCepController::class, 'show'])
                 ->where('cep', '\d{8}');
+            Route::post('consulta-placa', [UnitecOsConsultaPlacaController::class, 'consultar']);
             Route::get('ordens', [UnitecOsOrdemServicoController::class, 'index']);
+            Route::get('ordens/ids', [UnitecOsOrdemServicoController::class, 'ids']);
             Route::post('ordens', [UnitecOsOrdemServicoController::class, 'store']);
             Route::put('ordens/{id}', [UnitecOsOrdemServicoController::class, 'update'])->whereNumber('id');
             Route::get('ordens/{id}', [UnitecOsOrdemServicoController::class, 'show'])->whereNumber('id');
+            Route::get('ordens/{id}/pdf', [UnitecOsOrdemServicoController::class, 'pdf'])->whereNumber('id');
             Route::get('ordens/{id}/midias', [UnitecOsOrdemServicoMidiaController::class, 'index'])->whereNumber('id');
             Route::post('ordens/{id}/fotos', [UnitecOsOrdemServicoMidiaController::class, 'storeFoto'])->whereNumber('id');
             Route::post('ordens/{id}/assinatura', [UnitecOsOrdemServicoMidiaController::class, 'storeAssinatura'])->whereNumber('id');

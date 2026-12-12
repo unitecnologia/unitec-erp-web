@@ -9,10 +9,28 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('ordens_servico', function (Blueprint $table) {
-            $table->uuid('app_local_uuid')->nullable()->after('codigo_legado');
-            $table->string('device_uuid', 120)->nullable()->after('app_local_uuid');
-            $table->unique(['empresa_id', 'app_local_uuid'], 'os_empresa_app_local_uuid_unique');
+            // Guardas: reexecutar (ou aplicar em base parcial) não falha.
+            if (! Schema::hasColumn('ordens_servico', 'app_local_uuid')) {
+                $table->uuid('app_local_uuid')->nullable()->after('codigo_legado');
+            }
+            if (! Schema::hasColumn('ordens_servico', 'device_uuid')) {
+                $table->string('device_uuid', 120)->nullable()->after('app_local_uuid');
+            }
         });
+
+        $existe = false;
+        foreach (Schema::getIndexes('ordens_servico') as $indice) {
+            if (($indice['name'] ?? '') === 'os_empresa_app_local_uuid_unique') {
+                $existe = true;
+                break;
+            }
+        }
+
+        if (! $existe) {
+            Schema::table('ordens_servico', function (Blueprint $table) {
+                $table->unique(['empresa_id', 'app_local_uuid'], 'os_empresa_app_local_uuid_unique');
+            });
+        }
     }
 
     public function down(): void

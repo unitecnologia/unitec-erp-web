@@ -57,6 +57,48 @@ class EnsureUnitecOsDeviceUser
             ], 403);
         }
 
+        // Usuário desativado ou sem acesso ao app: bloqueio confirmado (o app revoga as credenciais locais).
+        if (! (bool) $user->ativo || ! $user->podeAcessarApp(User::APP_UNITEC_OS)) {
+            return response()->json([
+                'message' => 'Usuário sem acesso ao Unitec OS.',
+                'code' => 'os_user_blocked',
+            ], 403);
+        }
+
+        // Token precisa ter sido emitido para ESTE aparelho e ser o token atual dele.
+        if ($token instanceof PersonalAccessToken) {
+            $nomeEsperado = 'unitec-os:'.$device->device_uuid;
+            $atualId = $device->current_token_id ? (int) $device->current_token_id : 0;
+            if ($token->name !== $nomeEsperado || $atualId <= 0 || $atualId !== (int) $token->getKey()) {
+                return response()->json([
+                    'message' => 'Sessão não pertence a este aparelho. Faça login novamente.',
+                    'code' => 'os_token_device_mismatch',
+                ], 403);
+            }
+
+            $this->renovarValidadeDoToken($token);
+        }
+
         return $next($request);
+    }
+
+    /**
+     * Validade deslizante só dos tokens do Unitec OS (não altera config/sanctum.php,
+     * compartilhado com os outros apps). Token legado sem validade passa a ter uma.
+     */
+    private function renovarValidadeDoToken(PersonalAccessToken $token): void
+    {
+        $ttl = max(7, (int) config('unitec.os_token_ttl_days', 90));
+        $expira = $token->expires_at;
+
+        if ($expira !== null && $expira->gt(now()->addDays((int) floor($ttl / 2)))) {
+            return;
+        }
+
+        try {
+            $token->forceFill(['expires_at' => now()->addDays($ttl)])->save();
+        } catch (\Throwable) {
+            // Renovação é best-effort; não derruba a requisição.
+        }
     }
 }

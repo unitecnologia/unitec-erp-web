@@ -34,8 +34,19 @@ class SyncController
             }
         }
 
-        $data = $catalog->pull($user, $since);
-        $pulledAt = now()->toIso8601String();
+        // Marca do início da leitura (menos 2 s): o que mudar durante a consulta entra no próximo pull.
+        $pulledAt = now()->subSeconds(2)->toIso8601String();
+
+        $limit = $request->query('limit') !== null
+            ? max(100, min(5000, (int) $request->query('limit')))
+            : null;
+        $data = $catalog->pull(
+            $user,
+            $since,
+            $limit,
+            max(0, (int) $request->query('clientes_apos', 0)),
+            max(0, (int) $request->query('produtos_apos', 0)),
+        );
 
         return response()->json([
             'data' => $data,

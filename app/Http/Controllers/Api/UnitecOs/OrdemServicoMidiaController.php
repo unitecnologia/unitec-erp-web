@@ -31,13 +31,19 @@ class OrdemServicoMidiaController
 
         /** @var \Illuminate\Http\UploadedFile $file */
         $file = $data['foto'];
-        $img = $service->storeFoto($os, $user, $file);
+        try {
+            [$img, $duplicada] = $service->storeFotoIdempotente($os, $user, $file);
+        } catch (DomainException $exception) {
+            // Foto simultânea na mesma OS: passageiro — o app tenta de novo no próximo ciclo.
+            abort(429, $exception->getMessage());
+        }
 
         return response()->json([
             'ok' => true,
-            'message' => 'Foto enviada.',
+            'message' => $duplicada ? 'Foto já estava na OS.' : 'Foto enviada.',
+            'duplicada' => $duplicada,
             'data' => $this->payload($img),
-        ], 201);
+        ], $duplicada ? 200 : 201);
     }
 
     public function storeAssinatura(
@@ -87,7 +93,15 @@ class OrdemServicoMidiaController
     {
         $url = null;
         if (filled($img->caminho) && Storage::disk('public')->exists((string) $img->caminho)) {
-            $url = Storage::disk('public')->url((string) $img->caminho);
+            // Caminho RELATIVO ao host: o app o resolve contra o endereço que ele próprio
+            // usa (rede local ou túnel). `Storage::url()` devolve o APP_URL (127.0.0.1 no DEV),
+            // que o celular não alcança.
+            $absoluta = Storage::disk('public')->url((string) $img->caminho);
+            $path = parse_url($absoluta, PHP_URL_PATH);
+            $query = parse_url($absoluta, PHP_URL_QUERY);
+            $url = is_string($path) && $path !== ''
+                ? '/'.ltrim($path, '/').(is_string($query) && $query !== '' ? '?'.$query : '')
+                : $absoluta;
         }
 
         return [

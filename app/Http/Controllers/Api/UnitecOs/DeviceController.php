@@ -45,9 +45,12 @@ class DeviceController
         $device->app_version = $data['app_version'] ?? $device->app_version;
         $device->last_seen_at = now();
 
-        // Dev local: libera na hora (evita reautorizar a cada flutter run).
-        $autoApprove = (bool) config('unitec.os_auto_approve_devices', false)
-            || app()->environment('local');
+        // Dev local: libera na hora (evita reautorizar a cada flutter run) — somente
+        // para requisição direta da LAN/loopback. Pelo túnel (Cloudflare/proxy) NUNCA
+        // auto-aprova: o DEV exposto exige autorização manual em Terminais → Aparelhos.
+        $autoApprove = ((bool) config('unitec.os_auto_approve_devices', false)
+            || app()->environment('local'))
+            && $this->requisicaoDiretaDaRedeLocal($request);
         if ($autoApprove && ! $device->isApproved()) {
             $device->status = UnitecOsDevice::STATUS_APROVADO;
             $device->revoked_at = null;
@@ -92,6 +95,36 @@ class DeviceController
             'pairing_code' => $device->pairing_code,
             'device_name' => $device->device_name,
         ]);
+    }
+
+    /**
+     * true só quando a conexão TCP vem de IP privado/loopback e não passou por proxy/túnel.
+     * Usa REMOTE_ADDR cru (não o IP resolvido por TrustProxies) e os cabeçalhos que
+     * Cloudflare/proxies sempre acrescentam e que o cliente externo não consegue omitir.
+     */
+    private function requisicaoDiretaDaRedeLocal(Request $request): bool
+    {
+        foreach ([
+            'CF-Connecting-IP', 'CF-Ray', 'CF-Visitor', 'True-Client-IP',
+            'X-Forwarded-For', 'X-Forwarded-Host', 'X-Forwarded-Proto',
+            'X-Real-IP', 'Forwarded', 'Via',
+        ] as $header) {
+            if ($request->headers->has($header)) {
+                return false;
+            }
+        }
+
+        $remote = (string) $request->server->get('REMOTE_ADDR', '');
+        if ($remote === '' || filter_var($remote, FILTER_VALIDATE_IP) === false) {
+            return false;
+        }
+
+        // Falha na validação "pública" = privado (10/172.16/192.168) ou reservado (127.0.0.1, ::1).
+        return filter_var(
+            $remote,
+            FILTER_VALIDATE_IP,
+            FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+        ) === false;
     }
 
     private function generateCode(): string

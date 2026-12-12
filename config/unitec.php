@@ -168,6 +168,18 @@ return [
     ),
 
     /*
+    | Unitec OS — validade do token do aparelho (dias sem uso). Deslizante: cada uso
+    | renova quando passou da metade. Só afeta tokens `unitec-os:*` (não muda o Sanctum global).
+    */
+    'os_token_ttl_days' => max(7, (int) env('UNITEC_OS_TOKEN_TTL_DAYS', 90)),
+
+    /*
+    | Unitec OS — tentativas de senha com falha por aparelho+usuário antes do bloqueio temporário.
+    */
+    'os_login_max_attempts' => max(3, (int) env('UNITEC_OS_LOGIN_MAX_ATTEMPTS', 5)),
+    'os_login_decay_seconds' => max(60, (int) env('UNITEC_OS_LOGIN_DECAY_SECONDS', 300)),
+
+    /*
     | Unitec Entregas — em local libera aparelho no register.
     | Produção: false (autorização manual em Terminais → Aparelhos).
     */

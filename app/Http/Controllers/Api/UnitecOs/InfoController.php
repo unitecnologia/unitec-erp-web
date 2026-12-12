@@ -9,11 +9,21 @@ use Illuminate\Http\Request;
 
 class InfoController
 {
+    /**
+     * Identificador estável (e não reversível) desta instalação do ERP.
+     * O app usa para separar dados locais por servidor, mesmo acessando por LAN ou túnel.
+     */
+    public static function serverUid(): string
+    {
+        return substr(hash_hmac('sha256', 'unitec-os-server-uid', (string) config('app.key')), 0, 16);
+    }
+
     public function ping(): JsonResponse
     {
         return response()->json([
             'ok' => true,
             'app' => 'unitec-os',
+            'server_uid' => self::serverUid(),
             'server_time' => now()->toIso8601String(),
         ]);
     }
@@ -40,11 +50,15 @@ class InfoController
 
     public function users(Request $request): JsonResponse
     {
-        $empresaId = $request->integer('empresa_id');
+        // Escopo fixo na empresa da sessão (ignora empresa_id da query).
+        $empresaId = (int) ($request->user()?->empresa_id ?? 0);
+        if ($empresaId <= 0) {
+            return response()->json(['users' => []]);
+        }
 
         $users = User::query()
             ->comAcessoApp(User::APP_UNITEC_OS)
-            ->when($empresaId > 0, fn ($q) => $q->where('empresa_id', $empresaId))
+            ->where('empresa_id', $empresaId)
             ->orderBy('name')
             ->get(['id', 'name', 'empresa_id', 'vendedor_id'])
             ->map(fn (User $u): array => [
