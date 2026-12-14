@@ -88,6 +88,10 @@ class EditEmpresa extends EditRecord
                 (int) $empresa->id,
                 $this->data[EmpresaParametros::COLUMN_FORCA_VENDAS_ALTERAR_PRECO_UNITARIO] ?? false,
             );
+            EmpresaParametros::gravarUnitecOsAlterarPrecoPeca(
+                (int) $empresa->id,
+                $this->data[EmpresaParametros::COLUMN_UNITEC_OS_ALTERAR_PRECO_PECA] ?? false,
+            );
             EmpresaParametros::gravarSolicitarVendedorCadaVenda(
                 (int) $empresa->id,
                 $this->data[EmpresaParametros::COLUMN_SOLICITAR_VENDEDOR_CADA_VENDA] ?? false,

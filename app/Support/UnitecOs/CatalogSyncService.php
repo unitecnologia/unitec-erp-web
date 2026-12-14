@@ -50,7 +50,10 @@ final class CatalogSyncService
             'grupos' => $this->grupos(),
             'full' => $full,
             // Parâmetros da empresa que o app precisa manter em dia (antes só vinham no login).
-            'config' => ['bloquear_estoque_negativo' => $this->bloqueiaEstoqueNegativo($user)],
+            'config' => [
+                'bloquear_estoque_negativo' => $this->bloqueiaEstoqueNegativo($user),
+                'alterar_preco_peca' => $this->permiteAlterarPrecoPeca($empresaId),
+            ],
             // Só presente na leitura paginada (app novo). Sem `limit` mantém o formato antigo.
             'paging' => $limit !== null ? $paginas : null,
         ];
@@ -71,6 +74,7 @@ final class CatalogSyncService
             'user:'.(int) $user->id,
             'estoque_user:'.$estoqueId,
             'bloqueio_neg:'.($this->bloqueiaEstoqueNegativo($user) ? 1 : 0),
+            'preco_peca:'.($this->permiteAlterarPrecoPeca($empresaId) ? 1 : 0),
         ];
 
         // Uma consulta (COUNT + MAX) por tabela; o COUNT pega exclusões, que não mudam o MAX.
@@ -285,6 +289,11 @@ final class CatalogSyncService
     /**
      * Mesmo parâmetro e mesma regra do ERP (EstoqueNegativoPolicy), na empresa do usuário.
      */
+    private function permiteAlterarPrecoPeca(int $empresaId): bool
+    {
+        return $empresaId > 0 && \App\Support\Erp\EmpresaParametros::unitecOsAlterarPrecoPeca($empresaId);
+    }
+
     private function bloqueiaEstoqueNegativo(User $user): bool
     {
         $empresa = $user->empresa;

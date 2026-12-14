@@ -34,6 +34,9 @@ final class EmpresaParametros
     /** App Força de Vendas: permitir alterar preço unitário na venda. Sem migration: JSON por empresa. */
     public const COLUMN_FORCA_VENDAS_ALTERAR_PRECO_UNITARIO = 'param_forca_vendas_alterar_preco_unitario';
 
+    /** App Unitec OS: permitir alterar o valor unitário das peças. Sem migration: JSON por empresa. */
+    public const COLUMN_UNITEC_OS_ALTERAR_PRECO_PECA = 'param_unitec_os_alterar_preco_peca';
+
     /** Financeiro: "Ignorar financeiro" — permitir faturar com débitos/pendências. */
     public const COLUMN_FINANCEIRO_AGUARDE = 'param_financeiro_aguarde';
 
@@ -221,6 +224,14 @@ final class EmpresaParametros
             self::COLUMN_FORCA_VENDAS_ALTERAR_PRECO_UNITARIO => [
                 'label' => 'Permitir alterar preço unitário na venda',
                 'hint' => 'Marcado: no App Força de Vendas o vendedor pode digitar o preço unitário do item (somente naquela venda). Desmarcado: o preço permanece só para visualização e a API rejeita valores diferentes do cadastro/tabela.',
+                'default' => false,
+                'json_fallback' => true,
+            ],
+
+            // Sem coluna no banco: UI Ordem de Serviço + JSON em storage (mesmo padrão do Força de Vendas).
+            self::COLUMN_UNITEC_OS_ALTERAR_PRECO_PECA => [
+                'label' => 'Permitir alterar o valor unitário das peças no App OS',
+                'hint' => 'Marcado: no App Unitec OS o técnico pode digitar o valor unitário da peça (somente naquela OS); o preço manual é preservado na sincronização e no faturamento. Desmarcado: o preço da peça fica bloqueado (valor do cadastro/tabela) e a API ignora valores diferentes.',
                 'default' => false,
                 'json_fallback' => true,
             ],
@@ -1720,6 +1731,7 @@ final class EmpresaParametros
             'financeiro' => 'Financeiro',
             'forca_vendas' => 'Força de Vendas',
             'vendas_internas' => 'Vendas Internas',
+            'ordem_servico' => 'Ordem de Serviço',
             'monitor_vendas' => 'Monitor de vendas',
             'orcamento' => 'Orçamento',
         ];
@@ -1973,6 +1985,26 @@ final class EmpresaParametros
         return $valor === null ? $default : (bool) $valor;
     }
 
+    /**
+     * App Unitec OS: permitir alterar o valor unitário das peças. Padrão: desabilitado.
+     */
+    public static function unitecOsAlterarPrecoPeca(?int $empresaId = null): bool
+    {
+        return self::lerPermissionBoolJson(
+            self::COLUMN_UNITEC_OS_ALTERAR_PRECO_PECA,
+            $empresaId,
+        );
+    }
+
+    public static function gravarUnitecOsAlterarPrecoPeca(int $empresaId, mixed $valor): bool
+    {
+        return self::gravarPermissionBoolJson(
+            self::COLUMN_UNITEC_OS_ALTERAR_PRECO_PECA,
+            $empresaId,
+            $valor,
+        );
+    }
+
     public static function gravarForcaVendasAlterarPrecoUnitario(int $empresaId, mixed $valor): bool
     {
         return self::gravarPermissionBoolJson(
@@ -2118,6 +2150,10 @@ final class EmpresaParametros
 
         if (str_starts_with($field, 'param_vendas_internas_')) {
             return 'vendas_internas';
+        }
+
+        if (str_starts_with($field, 'param_unitec_os_')) {
+            return 'ordem_servico';
         }
 
         if (str_starts_with($field, 'param_monitor_vendas_')) {

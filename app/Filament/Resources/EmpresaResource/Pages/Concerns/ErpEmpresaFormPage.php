@@ -789,6 +789,9 @@ trait ErpEmpresaFormPage
         $this->data[EmpresaParametros::COLUMN_FORCA_VENDAS_ALTERAR_PRECO_UNITARIO] = EmpresaParametros::forcaVendasAlterarPrecoUnitario(
             $empresaIdAtalho > 0 ? $empresaIdAtalho : null,
         );
+        $this->data[EmpresaParametros::COLUMN_UNITEC_OS_ALTERAR_PRECO_PECA] = EmpresaParametros::unitecOsAlterarPrecoPeca(
+            $empresaIdAtalho > 0 ? $empresaIdAtalho : null,
+        );
         $this->data[EmpresaParametros::COLUMN_SOLICITAR_VENDEDOR_CADA_VENDA] = EmpresaParametros::solicitarVendedorCadaVenda(
             $empresaIdAtalho > 0 ? $empresaIdAtalho : null,
         );

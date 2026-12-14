@@ -985,7 +985,7 @@ class OrdemServicoController
                     if (array_key_exists('pecas', $data)) {
                         $preservarPecas = self::camposDoErpPorItem($travada, 'P');
                         $travada->itens()->where('tipo', 'P')->delete();
-                        self::gravarItensCatalogo($travada, $user, $vendedorId, (array) $data['pecas'], 'P', permitirPrecoManual: false, preservar: $preservarPecas);
+                        self::gravarItensCatalogo($travada, $user, $vendedorId, (array) $data['pecas'], 'P', permitirPrecoManual: \App\Support\Erp\EmpresaParametros::unitecOsAlterarPrecoPeca((int) ($travada->empresa_id ?? $user->empresa_id ?? 0)), preservar: $preservarPecas);
                     }
 
                     if (array_key_exists('servicos', $data)) {
@@ -1147,15 +1147,14 @@ class OrdemServicoController
 
             $productIdInformado = $productId !== null && $productId > 0 ? $productId : null;
             $product = null;
+            $precoCadastro = null;
             if ($productIdInformado !== null) {
                 $product = \App\Models\Product::query()->whereKey($productIdInformado)->first();
                 if ($product) {
                     $nome = trim((string) ($product->descricao ?: $nome));
-                    if (! $precoInformado || ! $permitirPrecoManual) {
-                        $empresaId = (int) ($os->empresa_id ?? $user->empresa_id ?? 0);
-                        $preco = app(\App\Support\Erp\ProductEmpresaPrecoService::class)
-                            ->resolvePrecoVenda($product, $empresaId > 0 ? $empresaId : null);
-                    }
+                    $empresaId = (int) ($os->empresa_id ?? $user->empresa_id ?? 0);
+                    $precoCadastro = (float) app(\App\Support\Erp\ProductEmpresaPrecoService::class)
+                        ->resolvePrecoVenda($product, $empresaId > 0 ? $empresaId : null);
                 } else {
                     $productId = null;
                 }
@@ -1175,6 +1174,22 @@ class OrdemServicoController
             }
             $acrescimo = $doErp !== null ? max(0.0, (float) ($doErp['acrescimo'] ?? 0)) : 0.0;
 
+            // Preço do item com produto do catálogo:
+            //  - o valor informado vale quando a empresa permite preço manual (serviços sempre;
+            //    peças só com o parâmetro "Permitir alterar o valor unitário das peças no App OS");
+            //  - preço manual já gravado no ERP (preco_manual) e reenviado sem alteração é
+            //    preservado mesmo com o parâmetro desligado (não é revertido ao cadastro);
+            //  - nos demais casos vale o preço do cadastro/tabela da empresa.
+            if ($precoCadastro !== null) {
+                $manualDoErpPreservado = $doErp !== null
+                    && ($doErp['preco_manual'] ?? false)
+                    && $precoInformado
+                    && abs($preco - (float) ($doErp['preco'] ?? 0)) < 0.005;
+                if (! $precoInformado || (! $permitirPrecoManual && ! $manualDoErpPreservado)) {
+                    $preco = $precoCadastro;
+                }
+            }
+
             $bruto = round($preco * $qtd, 2);
 
             // Regras do ERP para item novo ou alterado (item idêntico ao que já estava na OS
@@ -1183,6 +1198,17 @@ class OrdemServicoController
                 && abs($qtd - (float) ($doErp['qtd'] ?? 0)) < 0.0005
                 && abs($preco - (float) ($doErp['preco'] ?? 0)) < 0.005
                 && abs($desconto - (float) ($doErp['desconto'] ?? 0)) < 0.005;
+
+            // Peça com preço diferente do cadastro fica marcada como manual (o ERP não a
+            // reprecifica na tabela nem no faturamento); voltou ao cadastro, deixa de ser.
+            $precoManualItem = (bool) ($doErp['preco_manual'] ?? false);
+            if ($tipo === 'P' && $precoCadastro !== null) {
+                if (abs($preco - $precoCadastro) > 0.004) {
+                    $precoManualItem = true;
+                } elseif ($permitirPrecoManual && $precoInformado && ! $inalterado) {
+                    $precoManualItem = false;
+                }
+            }
             if (! $inalterado) {
                 self::validarItemDoApp(
                     $os,
@@ -1204,7 +1230,7 @@ class OrdemServicoController
                 'empresa_id' => $os->empresa_id,
                 'usuario_id' => $user->id,
                 'funcionario_id' => ($doErp['funcionario_id'] ?? null) ?: $vendedorId,
-                'preco_manual' => (bool) ($doErp['preco_manual'] ?? false),
+                'preco_manual' => $precoManualItem,
                 'product_id' => $productId,
                 'tipo' => $tipo,
                 'discriminacao' => $nome,

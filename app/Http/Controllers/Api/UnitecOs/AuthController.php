@@ -227,6 +227,10 @@ class AuthController
             'estoque_nome' => $estoqueNome !== '' ? mb_strtoupper($estoqueNome, 'UTF-8') : null,
             // Informativo para o app (alerta). Baixa de estoque só no faturamento ERP.
             'bloquear_estoque_negativo' => $bloquearEstoqueNegativo,
+            // Parâmetro da empresa (Parâmetros → Ordem de Serviço). Padrão: desabilitado.
+            'alterar_preco_peca' => \App\Support\Erp\EmpresaParametros::unitecOsAlterarPrecoPeca(
+                (int) $user->empresa_id,
+            ),
         ];
     }
 }
