@@ -33,6 +33,9 @@ use Illuminate\Contracts\Support\Htmlable;
 
 trait ErpProductFormPage
 {
+    /** Dimensões da embalagem para envio (cm) — opcionais. */
+    private const DIMENSOES_EMBALAGEM = ['altura_cm', 'largura_cm', 'comprimento_cm'];
+
     use EmbedsInPdvOverlay;
     use InteractsWithErpFormReturnUrl;
     use ManagesCclassTribLookup;
@@ -496,6 +499,12 @@ trait ErpProductFormPage
         $data['estoque_minimo'] = $this->formatBrDecimal($data['estoque_minimo'] ?? 0, 0);
         $data['peso_kg'] = $this->formatBrDecimal($data['peso_kg'] ?? 0, 3);
 
+        // Dimensões da embalagem (opcionais): vazio quando não informado.
+        foreach (self::DIMENSOES_EMBALAGEM as $field) {
+            $dim = BrDecimal::tryParse($data[$field] ?? null, 2);
+            $data[$field] = $dim !== null && $dim > 0 ? $this->formatBrDecimal($dim, 2) : '';
+        }
+
         if (! empty($data['validade'])) {
             $data['validade'] = $this->formatIsoDateForInput($data['validade']);
         }
@@ -655,6 +664,11 @@ trait ErpProductFormPage
         $data['estoque'] = $this->parseBrDecimal($data['estoque'] ?? 0, 3);
         $data['estoque_minimo'] = $this->parseBrDecimal($data['estoque_minimo'] ?? 0, 0);
         $data['peso_kg'] = $this->parseBrDecimal($data['peso_kg'] ?? 0, 3);
+
+        foreach (self::DIMENSOES_EMBALAGEM as $field) {
+            $dim = BrDecimal::tryParse($data[$field] ?? null, 2);
+            $data[$field] = $dim !== null && $dim > 0 ? min(999999.99, $dim) : null;
+        }
 
         if (! ($data['is_grade'] ?? false)) {
             $data['contr_est_grade'] = false;
@@ -1013,6 +1027,9 @@ trait ErpProductFormPage
             'estoque' => 0,
             'estoque_minimo' => 1,
             'peso_kg' => 0,
+            'altura_cm' => '',
+            'largura_cm' => '',
+            'comprimento_cm' => '',
             'ativo' => true,
             'mostrar_no_app' => true,
             'is_restaurante' => false,

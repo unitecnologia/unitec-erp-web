@@ -47,6 +47,9 @@ class ContaReceber extends Model
 
     public const FORMA_PIX = 'pix';
 
+    /** Repasse previsto da TikTok Shop (título em nome da plataforma, não do comprador). */
+    public const FORMA_TIKTOK = 'tiktok';
+
     protected $table = 'contas_receber';
 
     /**
@@ -61,6 +64,7 @@ class ContaReceber extends Model
             self::FORMA_CARTAO => 'Cartão',
             self::FORMA_BOLETO => 'Boleto',
             self::FORMA_PIX => 'Pix',
+            self::FORMA_TIKTOK => 'TikTok Shop',
             'deposito' => 'Depósito',
         ];
     }

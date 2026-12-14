@@ -6,7 +6,9 @@ use App\Models\Compra;
 use App\Models\CompraItem;
 use App\Models\DevolucaoCompra;
 use App\Models\DevolucaoCompraItem;
+use App\Support\Erp\Compras\CompraDevolucaoIndicadorService;
 use App\Support\Erp\Compras\FinalizarDevolucaoCompraService;
+use App\Support\Erp\Compras\GravarDevolucaoCompraService;
 use App\Support\Erp\ErpAccess;
 use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpMoney;
@@ -14,18 +16,27 @@ use App\Support\Erp\ErpTimezone;
 use DomainException;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Locked;
 
 trait ManagesDevolucaoCompraModal
 {
+    /** Só o que a seleção/lookup de compras exibe (a compra tem colunas pesadas, como o rascunho). */
+    private const COLUNAS_SELECAO_COMPRA = [
+        'id', 'numero', 'numero_nota', 'data_entrada', 'data_emissao', 'fornecedor_id', 'total', 'status',
+    ];
+
     public bool $lancamentoModalOpen = false;
 
+    // Estado de negócio do lançamento: só o servidor altera (#[Locked] bloqueia adulteração pelo navegador).
+    #[Locked]
     public ?int $lancamentoId = null;
 
     public string $formCompraNumero = '';
 
+    #[Locked]
     public string $formEmpresa = '';
 
+    #[Locked]
     public string $formFornecedor = '';
 
     public string $formObservacoes = '';
@@ -34,11 +45,14 @@ trait ManagesDevolucaoCompraModal
 
     public string $formData = '';
 
+    #[Locked]
     public string $formSituacao = 'aberta';
 
     /** @var array<int, array<string, mixed>> */
+    #[Locked]
     public array $formItens = [];
 
+    #[Locked]
     public float $formTotal = 0.0;
 
     public string $compraSearch = '';
@@ -46,6 +60,7 @@ trait ManagesDevolucaoCompraModal
     public bool $compraLookupOpen = false;
 
     /** @var array<int, array<string, mixed>> */
+    #[Locked]
     public array $compraLookupResults = [];
 
     public bool $compraSelecionarModalOpen = false;
@@ -54,17 +69,27 @@ trait ManagesDevolucaoCompraModal
 
     public int $compraSelecionarPagina = 1;
 
+    #[Locked]
     public int $compraSelecionarTotal = 0;
 
+    /** Busca para a qual o total já foi contado (a página seguinte não conta de novo). */
+    #[Locked]
+    public ?string $compraSelecionarTermoContado = null;
+
+    #[Locked]
     public int $compraSelecionarPorPagina = 15;
 
     /** @var array<int, array<string, mixed>> */
+    #[Locked]
     public array $compraSelecionarResults = [];
 
+    #[Locked]
     public ?int $formCompraId = null;
 
+    #[Locked]
     public ?int $formFornecedorId = null;
 
+    #[Locked]
     public ?int $formEmpresaId = null;
 
     public ?int $selectedItemIndex = null;
@@ -93,6 +118,10 @@ trait ManagesDevolucaoCompraModal
 
         $devolucao = DevolucaoCompra::query()
             ->with(['itens.product', 'empresa', 'fornecedor', 'compra'])
+            ->when(
+                ErpContext::currentEmpresaId(),
+                fn ($query, int $empresaId) => $query->where('empresa_id', $empresaId),
+            )
             ->find($id);
 
         if (! $devolucao) {
@@ -149,8 +178,31 @@ trait ManagesDevolucaoCompraModal
         $this->lancamentoModalOpen = true;
     }
 
+    /**
+     * Lançamento aberto, devolução aberta e permissão de gravar (incluir/alterar).
+     * Vale para todo método que mexe no lançamento: o navegador pode chamar qualquer
+     * método público do Livewire, então a tela esconder o botão não basta.
+     */
+    protected function lancamentoEditavel(): bool
+    {
+        if (! $this->lancamentoModalOpen || $this->formSituacao !== DevolucaoCompra::SITUACAO_ABERTA) {
+            return false;
+        }
+
+        return ErpAccess::currentCan(
+            $this->lancamentoId ? 'devolucoes_compra.update' : 'devolucoes_compra.create'
+        );
+    }
+
     public function closeLancamentoModal(): void
     {
+        // Esc/Sair com a seleção de compra por cima: fecha só o modal superior.
+        if ($this->compraSelecionarModalOpen) {
+            $this->closeCompraSelecionarModal();
+
+            return;
+        }
+
         $this->lancamentoModalOpen = false;
         $this->resetLancamentoForm();
     }
@@ -163,7 +215,7 @@ trait ManagesDevolucaoCompraModal
 
     public function openCompraSelecionarModal(): void
     {
-        if ($this->formSituacao !== DevolucaoCompra::SITUACAO_ABERTA) {
+        if (! $this->lancamentoEditavel()) {
             return;
         }
 
@@ -171,6 +223,7 @@ trait ManagesDevolucaoCompraModal
         $this->compraLookupResults = [];
         $this->compraSelecionarBusca = '';
         $this->compraSelecionarPagina = 1;
+        $this->compraSelecionarTermoContado = null;
         $this->loadCompraSelecionarResults();
         $this->compraSelecionarModalOpen = true;
     }
@@ -178,6 +231,8 @@ trait ManagesDevolucaoCompraModal
     public function closeCompraSelecionarModal(): void
     {
         $this->compraSelecionarModalOpen = false;
+        // Não carrega a lista fechada no estado do componente a cada requisição.
+        $this->compraSelecionarResults = [];
     }
 
     public function updatedCompraSelecionarBusca(): void
@@ -216,17 +271,16 @@ trait ManagesDevolucaoCompraModal
 
     protected function loadCompraSelecionarResults(): void
     {
-        $term = trim($this->compraSelecionarBusca);
-        $empresaId = ErpContext::currentEmpresaId();
-        $indicadores = app(\App\Support\Erp\Compras\CompraDevolucaoIndicadorService::class);
-        $query = Compra::query()
-            ->with('fornecedor')
-            ->where('status', Compra::STATUS_FECHADA);
-        $indicadores->aplicarFiltroComQuantidadeDevolvivel($query);
+        if (! $this->lancamentoEditavel()) {
+            $this->compraSelecionarResults = [];
 
-        if ($empresaId) {
-            $query->where('empresa_id', $empresaId);
+            return;
         }
+
+        $term = trim($this->compraSelecionarBusca);
+        $query = app(CompraDevolucaoIndicadorService::class)
+            ->queryComprasElegiveis(ErpContext::currentEmpresaId())
+            ->with('fornecedor:id,nome_razao');
 
         if ($term !== '') {
             $like = '%'.mb_strtoupper($term, 'UTF-8').'%';
@@ -237,22 +291,42 @@ trait ManagesDevolucaoCompraModal
                     ->orWhere('chave_nfe', 'like', $like)
                     ->orWhereHas('fornecedor', fn ($fornecedor) => $fornecedor->where('nome_razao', 'like', $like));
 
-                if (is_numeric($term)) {
+                if (is_numeric($term) && ltrim($term, '0') !== '') {
                     $q->orWhere('numero', 'like', '%'.ltrim($term, '0').'%');
                 }
             });
         }
 
-        $this->compraSelecionarTotal = (int) $query->count();
-        $totalPages = max(1, (int) ceil($this->compraSelecionarTotal / $this->compraSelecionarPorPagina));
-        $this->compraSelecionarPagina = min(max(1, $this->compraSelecionarPagina), $totalPages);
+        $porPagina = $this->compraSelecionarPorPagina;
+        $this->compraSelecionarPagina = max(1, $this->compraSelecionarPagina);
 
-        $this->compraSelecionarResults = $query
+        $buscarPagina = fn () => (clone $query)
             ->orderByDesc('data_entrada')
             ->orderByDesc('data_emissao')
             ->orderByDesc('id')
-            ->forPage($this->compraSelecionarPagina, $this->compraSelecionarPorPagina)
-            ->get()
+            ->forPage($this->compraSelecionarPagina, $porPagina)
+            ->get(self::COLUNAS_SELECAO_COMPRA);
+
+        $linhas = $buscarPagina();
+
+        // A contagem é a parte cara (avalia a elegibilidade de todas as compras). Só é feita
+        // quando a página não permite saber o total: página cheia ou além do fim, e uma vez por busca.
+        if ($linhas->isNotEmpty() && $linhas->count() < $porPagina) {
+            $this->compraSelecionarTotal = ($this->compraSelecionarPagina - 1) * $porPagina + $linhas->count();
+        } elseif ($linhas->isEmpty() && $this->compraSelecionarPagina === 1) {
+            $this->compraSelecionarTotal = 0;
+        } elseif ($linhas->isEmpty() || $this->compraSelecionarTermoContado !== $term) {
+            $this->compraSelecionarTotal = (int) $query->count();
+            $this->compraSelecionarTermoContado = $term;
+            $totalPages = max(1, (int) ceil($this->compraSelecionarTotal / $porPagina));
+
+            if ($this->compraSelecionarPagina > $totalPages) {
+                $this->compraSelecionarPagina = $totalPages;
+                $linhas = $buscarPagina();
+            }
+        }
+
+        $this->compraSelecionarResults = $linhas
             ->map(fn (Compra $compra): array => [
                 'id' => (int) $compra->id,
                 'numero' => (string) $compra->numero,
@@ -269,6 +343,13 @@ trait ManagesDevolucaoCompraModal
 
     public function searchCompras(): void
     {
+        if (! $this->lancamentoEditavel()) {
+            $this->compraLookupResults = [];
+            $this->compraLookupOpen = false;
+
+            return;
+        }
+
         $term = trim($this->compraSearch !== '' ? $this->compraSearch : $this->formCompraNumero);
 
         if (mb_strlen($term) < 1) {
@@ -279,17 +360,13 @@ trait ManagesDevolucaoCompraModal
         }
 
         $like = '%'.mb_strtoupper($term, 'UTF-8').'%';
-        $empresaId = ErpContext::currentEmpresaId();
 
-        $indicadores = app(\App\Support\Erp\Compras\CompraDevolucaoIndicadorService::class);
-        $query = Compra::query()
-            ->with('fornecedor')
-            ->where('status', Compra::STATUS_FECHADA);
-        $indicadores->aplicarFiltroComQuantidadeDevolvivel($query);
-        $query
+        $query = app(CompraDevolucaoIndicadorService::class)
+            ->queryComprasElegiveis(ErpContext::currentEmpresaId())
+            ->with('fornecedor:id,nome_razao')
             ->where(function ($q) use ($like, $term): void {
                 $q->where('numero', 'like', $like);
-                if (is_numeric($term)) {
+                if (is_numeric($term) && ltrim($term, '0') !== '') {
                     $q->orWhere('numero', 'like', '%'.ltrim($term, '0').'%');
                 }
                 $q->orWhereHas('fornecedor', fn ($f) => $f->where('nome_razao', 'like', $like));
@@ -298,11 +375,7 @@ trait ManagesDevolucaoCompraModal
             ->orderByDesc('id')
             ->limit(20);
 
-        if ($empresaId) {
-            $query->where('empresa_id', $empresaId);
-        }
-
-        $this->compraLookupResults = $query->get()->map(fn (Compra $compra): array => [
+        $this->compraLookupResults = $query->get(self::COLUNAS_SELECAO_COMPRA)->map(fn (Compra $compra): array => [
             'id' => (int) $compra->id,
             'numero' => (string) $compra->numero,
             'data' => $compra->data_entrada?->format('d/m/Y')
@@ -310,8 +383,6 @@ trait ManagesDevolucaoCompraModal
                 ?? '',
             'fornecedor' => (string) ($compra->fornecedor?->nome_razao ?? '—'),
             'total' => ErpMoney::formatBr((float) $compra->total),
-            'label' => trim($compra->numero).' — '.($compra->fornecedor?->nome_razao ?? 'SEM FORNECEDOR')
-                .' — R$ '.ErpMoney::formatBr((float) $compra->total),
         ])->all();
 
         $this->compraLookupOpen = $this->compraLookupResults !== [];
@@ -319,46 +390,33 @@ trait ManagesDevolucaoCompraModal
 
     public function selectCompra(int $id): void
     {
-        $compra = Compra::query()
-            ->where('id', $id)
-            ->when(
-                ErpContext::currentEmpresaId(),
-                fn ($query, int $empresaId) => $query->where('empresa_id', $empresaId),
-            )
-            ->first();
-
-        if (! $compra) {
-            Notification::make()->title('Compra não encontrada.')->warning()->send();
-
-            return;
-        }
-
-        $this->formCompraNumero = (string) $compra->numero;
-        $this->compraSearch = (string) $compra->numero;
         $this->compraLookupOpen = false;
         $this->compraLookupResults = [];
         $this->closeCompraSelecionarModal();
+        // Empresa, status fechada e saldo devolvível são validados em importarCompra().
         $this->importarCompra($id);
     }
 
     public function importarCompra(?int $compraId = null): void
     {
+        if (! $this->lancamentoEditavel()) {
+            return;
+        }
+
+        // Única regra de elegibilidade (lista, pesquisa e Enter): empresa atual,
+        // compra finalizada e com saldo devolvível.
+        $query = app(CompraDevolucaoIndicadorService::class)
+            ->queryComprasElegiveis(ErpContext::currentEmpresaId())
+            ->with(['itens.product:id,codigo,descricao', 'itens.notaFornecedorItem', 'fornecedor:id,nome_razao', 'empresa']);
+
         $compra = null;
 
         if ($compraId) {
-            $compra = Compra::query()->with(['itens.product', 'itens.notaFornecedorItem', 'fornecedor', 'empresa'])->find($compraId);
-        }
-
-        if (! $compra && filled($this->formCompraNumero)) {
+            $compra = $query->whereKey($compraId)->first();
+        } elseif (filled($this->formCompraNumero)) {
             $numero = trim($this->formCompraNumero);
-            $empresaId = ErpContext::currentEmpresaId();
 
-            $indicadores = app(\App\Support\Erp\Compras\CompraDevolucaoIndicadorService::class);
-            $query = Compra::query()
-                ->with(['itens.product', 'itens.notaFornecedorItem', 'fornecedor', 'empresa'])
-                ->where('status', Compra::STATUS_FECHADA);
-            $indicadores->aplicarFiltroComQuantidadeDevolvivel($query);
-            $query
+            $compra = $query
                 ->where(function ($q) use ($numero): void {
                     $q->where('numero', $numero);
                     if (is_numeric($numero)) {
@@ -366,23 +424,16 @@ trait ManagesDevolucaoCompraModal
                             ->orWhere('numero', ltrim($numero, '0'));
                     }
                 })
-                ->orderByDesc('id');
-
-            if ($empresaId) {
-                $query->where('empresa_id', $empresaId);
-            }
-
-            $compra = $query->first();
+                ->orderByDesc('id')
+                ->first();
         }
 
         if (! $compra) {
-            Notification::make()->title('Compra não encontrada.')->warning()->send();
-
-            return;
-        }
-
-        if ($compra->status === Compra::STATUS_CANCELADA) {
-            Notification::make()->title('Não é possível devolver compra cancelada.')->warning()->send();
+            Notification::make()
+                ->title('Compra não encontrada ou não elegível para devolução.')
+                ->body('Somente compras finalizadas da empresa atual, com saldo a devolver.')
+                ->warning()
+                ->send();
 
             return;
         }
@@ -404,12 +455,19 @@ trait ManagesDevolucaoCompraModal
             );
         }
 
-        $this->formItens = $compra->itens->values()->map(function ($item) use ($fiscalDevolucao): ?array {
+        // Saldo já devolvido de todos os itens em 2 consultas (não 2 por item).
+        $jaDevolvidas = $fiscalDevolucao->quantidadesJaDevolvidas(
+            $compra->itens,
+            $this->lancamentoId ? (int) $this->lancamentoId : null,
+        );
+
+        $this->formItens = $compra->itens->values()->map(function ($item) use ($fiscalDevolucao, $jaDevolvidas): ?array {
             // qtd_original = nota_fornecedor_itens.quantidade quando houver vínculo
             $qtdOriginal = $fiscalDevolucao->quantidadeOriginal($item);
-            $disponivel = $fiscalDevolucao->quantidadeDisponivel(
+            $disponivel = $fiscalDevolucao->quantidadeDevolvivel(
                 $item,
                 $this->lancamentoId ? (int) $this->lancamentoId : null,
+                $jaDevolvidas[(int) $item->id] ?? 0.0,
             );
 
             if ($disponivel <= 0) {
@@ -460,7 +518,7 @@ trait ManagesDevolucaoCompraModal
 
     public function updateItemQtd(int $index, mixed $qtd): void
     {
-        if (! isset($this->formItens[$index])) {
+        if (! isset($this->formItens[$index]) || ! $this->lancamentoEditavel() || $this->compraSelecionarModalOpen) {
             return;
         }
 
@@ -476,7 +534,7 @@ trait ManagesDevolucaoCompraModal
 
             if ($compraItem) {
                 $max = app(\App\Support\Erp\NotaFornecedor\NotaFornecedorDevolucaoFiscalService::class)
-                    ->quantidadeDisponivel(
+                    ->quantidadeDevolvivel(
                         $compraItem,
                         $this->lancamentoId ? (int) $this->lancamentoId : null,
                     );
@@ -487,7 +545,18 @@ trait ManagesDevolucaoCompraModal
             $valor = 0;
         }
 
-        if ($max > 0 && $valor > $max) {
+        if (round($valor, 3) > $max) {
+            Notification::make()
+                ->title('Quantidade acima do saldo disponível.')
+                ->body(sprintf(
+                    '%s: informado %s, disponível %s. A quantidade foi ajustada para o saldo.',
+                    (string) ($this->formItens[$index]['produto_descricao'] ?? 'Item'),
+                    number_format($valor, 3, ',', '.'),
+                    number_format($max, 3, ',', '.'),
+                ))
+                ->warning()
+                ->send();
+
             $valor = $max;
         }
 
@@ -499,7 +568,7 @@ trait ManagesDevolucaoCompraModal
 
     public function removeItem(int $index): void
     {
-        if (! isset($this->formItens[$index])) {
+        if (! isset($this->formItens[$index]) || ! $this->lancamentoEditavel() || $this->compraSelecionarModalOpen) {
             return;
         }
 
@@ -542,6 +611,11 @@ trait ManagesDevolucaoCompraModal
 
     public function saveLancamento(bool $finalizar = false): void
     {
+        // Atalhos F2/F3 do lançamento não valem com a seleção de compra aberta por cima.
+        if ($this->compraSelecionarModalOpen || ! $this->lancamentoModalOpen) {
+            return;
+        }
+
         $permission = $this->lancamentoId
             ? 'devolucoes_compra.update'
             : 'devolucoes_compra.create';
@@ -565,142 +639,76 @@ trait ManagesDevolucaoCompraModal
             return;
         }
 
-        $itensValidos = collect($this->formItens)->filter(
-            fn (array $row): bool => (float) ($row['qtd'] ?? 0) > 0
-        );
+        // Do navegador só vale compra de origem + quantidades. Empresa, fornecedor, produto,
+        // preço, total e saldo são recalculados/validados no servidor (GravarDevolucaoCompraService).
+        $qtdPorItem = [];
+        foreach ($this->formItens as $row) {
+            $compraItemId = filled($row['compra_item_id'] ?? null) ? (int) $row['compra_item_id'] : 0;
+            $qtd = round((float) ($row['qtd'] ?? 0), 3);
 
-        if ($itensValidos->isEmpty()) {
+            if ($compraItemId <= 0 || $qtd <= 0) {
+                continue;
+            }
+
+            $qtdPorItem[$compraItemId] = round(($qtdPorItem[$compraItemId] ?? 0) + $qtd, 3);
+        }
+
+        if ($qtdPorItem === []) {
             Notification::make()->title('Informe ao menos um item com quantidade.')->warning()->send();
 
             return;
         }
 
-        $this->recalcularTotais();
-
-        $recordId = null;
-        $empresaId = $this->formEmpresaId ?: ErpContext::currentEmpresaId() ?: Auth::user()?->empresa_id;
-
         try {
-            DB::transaction(function () use ($empresaId, &$recordId): void {
-                $momento = ErpTimezone::toLocal();
-                $qtdPorItem = [];
-                foreach ($this->formItens as $row) {
-                    $compraItemId = filled($row['compra_item_id'] ?? null) ? (int) $row['compra_item_id'] : 0;
-                    $qtd = round((float) ($row['qtd'] ?? 0), 4);
-                    if ($compraItemId <= 0 || $qtd <= 0) {
-                        continue;
-                    }
-                    $qtdPorItem[$compraItemId] = round(($qtdPorItem[$compraItemId] ?? 0) + $qtd, 4);
-                }
-
-                $tipoDevolucao = app(\App\Support\Erp\Compras\CompraDevolucaoIndicadorService::class)
-                    ->classificarTipo(
-                        (int) $this->formCompraId,
-                        $qtdPorItem,
-                        $this->lancamentoId ? (int) $this->lancamentoId : null,
-                    );
-
-                $attributes = [
-                    'empresa_id' => $empresaId,
-                    'compra_id' => $this->formCompraId,
-                    'compra_numero' => $this->formCompraNumero ?: null,
-                    'fornecedor_id' => $this->formFornecedorId,
-                    'fornecedor_nome' => mb_strtoupper(trim($this->formFornecedor), 'UTF-8') ?: null,
-                    'usuario_id' => Auth::id(),
-                    'data' => $this->formData ?: $momento->format('Y-m-d'),
-                    'hora' => $momento->format('H:i:s'),
-                    'tipo_devolucao' => $tipoDevolucao,
-                    'observacoes' => trim($this->formObservacoes) ?: null,
+            $gravarService = app(GravarDevolucaoCompraService::class);
+            $record = $gravarService->gravar(
+                $this->lancamentoId ? (int) $this->lancamentoId : null,
+                (int) $this->formCompraId,
+                $qtdPorItem,
+                [
+                    'data' => $this->formData,
+                    'observacoes' => $this->formObservacoes,
                     'troca_em_garantia' => (bool) $this->formTrocaEmGarantia,
-                    'total' => $this->formTotal,
-                    'situacao' => DevolucaoCompra::SITUACAO_ABERTA,
-                ];
+                ],
+                ErpContext::currentEmpresaId(),
+                Auth::id() ? (int) Auth::id() : null,
+            );
+        } catch (DomainException $exception) {
+            Notification::make()
+                ->title('Não foi possível salvar a devolução.')
+                ->body($exception->getMessage())
+                ->warning()
+                ->send();
 
-                if ($this->lancamentoId) {
-                    $record = DevolucaoCompra::query()->findOrFail($this->lancamentoId);
-                    $record->update($attributes);
-                } else {
-                    $record = DevolucaoCompra::query()->create([
-                        'numero' => DevolucaoCompra::nextNumero(),
-                        ...$attributes,
-                    ]);
-                    $this->lancamentoId = (int) $record->id;
-                }
-
-                $recordId = (int) $record->id;
-                $keptIds = [];
-                $itemSeq = 0;
-                $fiscalDevolucao = app(\App\Support\Erp\NotaFornecedor\NotaFornecedorDevolucaoFiscalService::class);
-
-                foreach ($this->formItens as $index => $row) {
-                    $qtd = round((float) ($row['qtd'] ?? 0), 3);
-
-                    if ($qtd <= 0) {
-                        continue;
-                    }
-
-                    $compraItemId = filled($row['compra_item_id'] ?? null) ? (int) $row['compra_item_id'] : null;
-
-                    if ($compraItemId) {
-                        $compraItem = CompraItem::query()->with('notaFornecedorItem')->find($compraItemId);
-
-                        if ($compraItem) {
-                            $fiscalDevolucao->assertQuantidadePermitida(
-                                $compraItem,
-                                $qtd,
-                                (int) $record->id,
-                            );
-                        }
-                    }
-
-                    $itemSeq++;
-                    $itemData = [
-                        'item' => $itemSeq,
-                        'product_id' => filled($row['product_id'] ?? null) ? (int) $row['product_id'] : null,
-                        'compra_item_id' => $compraItemId,
-                        'produto_codigo' => (string) ($row['produto_codigo'] ?? '') ?: null,
-                        'produto_descricao' => mb_strtoupper((string) ($row['produto_descricao'] ?? ''), 'UTF-8') ?: null,
-                        'qtd' => $qtd,
-                        'qtd_comprada' => round((float) ($row['qtd_comprada'] ?? 0), 3),
-                        'preco' => round((float) ($row['preco'] ?? 0), 4),
-                        'total' => round((float) ($row['total'] ?? 0), 2),
-                    ];
-
-                    if (filled($row['id'] ?? null)) {
-                        $item = DevolucaoCompraItem::query()->find($row['id']);
-
-                        if ($item && (int) $item->devolucao_compra_id === $record->id) {
-                            $item->update($itemData);
-                            $keptIds[] = $item->id;
-                            $this->formItens[$index]['id'] = $item->id;
-
-                            continue;
-                        }
-                    }
-
-                    $item = $record->itens()->create($itemData);
-                    $keptIds[] = $item->id;
-                    $this->formItens[$index]['id'] = $item->id;
-                }
-
-                $record->itens()->whereNotIn('id', $keptIds)->delete();
-            });
+            return;
         } catch (\Throwable $exception) {
             report($exception);
 
             Notification::make()
                 ->title('Não foi possível salvar a devolução.')
-                ->body($exception->getMessage())
+                ->body('Erro inesperado. Verifique os dados e tente novamente.')
                 ->danger()
                 ->send();
 
             return;
         }
 
-        if ($finalizar && $recordId) {
+        foreach ($gravarService->avisos() as $aviso) {
+            Notification::make()
+                ->title('Atenção: outras devoluções abertas.')
+                ->body($aviso)
+                ->warning()
+                ->send();
+        }
+
+        $recordId = (int) $record->id;
+        $this->lancamentoId = $recordId;
+        $this->formTotal = round((float) $record->total, 2);
+
+        if ($finalizar) {
             try {
-                $record = DevolucaoCompra::query()->findOrFail($recordId);
-                (new FinalizarDevolucaoCompraService())->finalizar($record);
+                $finalizarService = new FinalizarDevolucaoCompraService();
+                $finalizarService->finalizar($record);
                 $this->formSituacao = DevolucaoCompra::SITUACAO_FINALIZADA;
             } catch (DomainException $exception) {
                 Notification::make()
@@ -717,7 +725,7 @@ trait ManagesDevolucaoCompraModal
 
                 Notification::make()
                     ->title('Devolução gravada, mas falhou ao finalizar.')
-                    ->body($exception->getMessage())
+                    ->body('Erro inesperado. Verifique o estoque e tente novamente.')
                     ->danger()
                     ->send();
 
@@ -728,7 +736,7 @@ trait ManagesDevolucaoCompraModal
 
             Notification::make()
                 ->title('Devolução finalizada.')
-                ->body('Estoque baixado com sucesso.')
+                ->body($finalizarService->descricaoResultado() ?: 'Devolução finalizada com sucesso.')
                 ->success()
                 ->send();
 
@@ -773,6 +781,7 @@ trait ManagesDevolucaoCompraModal
         $this->compraSelecionarBusca = '';
         $this->compraSelecionarPagina = 1;
         $this->compraSelecionarTotal = 0;
+        $this->compraSelecionarTermoContado = null;
         $this->compraSelecionarResults = [];
         $this->formCompraId = null;
         $this->formFornecedorId = null;

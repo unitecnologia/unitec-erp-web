@@ -157,6 +157,7 @@ class ErpPermissionCatalog
           'create' => 'Incluir',
           'update' => 'Alterar',
           'delete' => 'Excluir',
+          'tiktok' => 'Conectar TikTok Shop',
         ],
       ],
       'devolucoes_venda' => [
@@ -867,6 +868,7 @@ class ErpPermissionCatalog
               ['label' => 'Incluir', 'key' => 'lojas_virtuais.create'],
               ['label' => 'Alterar', 'key' => 'lojas_virtuais.update'],
               ['label' => 'Excluir', 'key' => 'lojas_virtuais.delete'],
+              ['label' => 'Conectar TikTok Shop', 'key' => 'lojas_virtuais.tiktok'],
             ],
           ],
           ['label' => 'PDV', 'module' => 'pdv', 'access' => 'pdv.access'],
@@ -1169,7 +1171,7 @@ class ErpPermissionCatalog
             'label' => 'Mercado Livre',
             'module' => 'mercado_livre',
             'actions' => [
-              ['label' => 'Conectar conta', 'key' => 'mercado_livre.config'],
+              ['label' => 'Conectar conta (Lojas Virtuais)', 'key' => 'mercado_livre.config'],
             ],
           ],
         ],

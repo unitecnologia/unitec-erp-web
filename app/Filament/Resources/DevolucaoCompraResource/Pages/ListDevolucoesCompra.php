@@ -9,6 +9,8 @@ use App\Filament\Resources\NfeResource;
 use App\Filament\Resources\PersonResource;
 use App\Models\DevolucaoCompra;
 use App\Models\Nfe;
+use App\Models\NotaFornecedor;
+use App\Support\Erp\Compras\CancelarDevolucaoCompraService;
 use App\Support\Erp\Compras\ReabrirDevolucaoCompraService;
 use App\Support\Erp\ErpAccess;
 use App\Support\Erp\ErpContext;
@@ -56,9 +58,22 @@ class ListDevolucoesCompra extends ListRecords
 
     public string $periodoAteApplied = '';
 
+    // Nota de entrada aberta para consulta (DANFE somente leitura); só o servidor define.
+    #[Locked]
+    public ?int $notaOriginalId = null;
+
+    // Estado das confirmações: só o servidor altera (o navegador não escolhe qual devolução confirmar).
+    #[Locked]
     public bool $reabrirConfirmOpen = false;
 
+    #[Locked]
     public ?int $reabrirConfirmId = null;
+
+    #[Locked]
+    public bool $cancelarConfirmOpen = false;
+
+    #[Locked]
+    public ?int $cancelarConfirmId = null;
 
     public bool $osClienteFiscalIncompletoOpen = false;
 
@@ -319,6 +334,7 @@ class ListDevolucoesCompra extends ListRecords
         $query = parent::getTableQuery()
             ->with([
                 'fornecedor',
+                'compra:id,numero_nota',
                 'nfe:id,devolucao_compra_id,numero,status',
             ]);
 
@@ -331,12 +347,13 @@ class ListDevolucoesCompra extends ListRecords
             $query->where('situacao', $this->statusFilter);
         }
 
+        // `data` é DATE: comparar direto mantém o índice (whereDate envolveria a coluna em DATE()).
         if ($de = $this->normalizePeriodDate($this->periodoDeApplied)) {
-            $query->whereDate('data', '>=', $de);
+            $query->where('data', '>=', $de);
         }
 
         if ($ate = $this->normalizePeriodDate($this->periodoAteApplied)) {
-            $query->whereDate('data', '<=', $ate);
+            $query->where('data', '<=', $ate);
         }
 
         if (filled($this->localSearch)) {
@@ -354,7 +371,7 @@ class ListDevolucoesCompra extends ListRecords
             return;
         }
 
-        $column = in_array($this->searchColumn, ['numero', 'fornecedor', 'compra'], true)
+        $column = in_array($this->searchColumn, ['numero', 'fornecedor', 'compra', 'nota'], true)
             ? $this->searchColumn
             : 'fornecedor';
 
@@ -372,7 +389,52 @@ class ListDevolucoesCompra extends ListRecords
                     ->orWhereHas('fornecedor', fn (Builder $c): Builder => $c->where('nome_razao', 'like', $like));
             }),
             'compra' => $query->where('compra_numero', 'like', $like),
+            'nota' => $query->whereHas('compra', fn (Builder $c): Builder => $c->where('numero_nota', 'like', $like)),
         };
+    }
+
+    /**
+     * Abre a NF-e de entrada da compra para consulta (mesmo DANFE somente leitura de Notas de Fornecedores).
+     * A nota é resolvida só no clique: a listagem não consulta a nota por linha.
+     */
+    public function openNotaOriginal(int $devolucaoId): void
+    {
+        $devolucao = DevolucaoCompraResource::getEloquentQuery()
+            ->with('compra:id,empresa_id,chave_nfe')
+            ->find($devolucaoId);
+
+        $compra = $devolucao?->compra;
+        $chave = preg_replace('/\D/', '', (string) ($compra?->chave_nfe ?? '')) ?? '';
+
+        $nota = $compra === null ? null : NotaFornecedor::query()
+            ->where(function (Builder $q) use ($compra, $chave): void {
+                $q->where('compra_id', $compra->id);
+
+                if ($chave !== '') {
+                    $q->orWhere('chave', $chave);
+                }
+            })
+            ->when(ErpContext::currentEmpresaId(), fn (Builder $q, int $empresaId): Builder => $q->where(
+                fn (Builder $e): Builder => $e->whereNull('empresa_id')->orWhere('empresa_id', $empresaId)
+            ))
+            ->orderByDesc('id')
+            ->first(['id', 'chave']);
+
+        if (! $nota || blank($nota->chave)) {
+            Notification::make()
+                ->title($nota ? 'Nota de entrada sem chave de acesso para gerar o DANFE.' : 'Nota de entrada original não localizada.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        $this->notaOriginalId = (int) $nota->id;
+    }
+
+    public function closeNotaOriginal(): void
+    {
+        $this->notaOriginalId = null;
     }
 
     #[Computed]
@@ -392,7 +454,9 @@ class ListDevolucoesCompra extends ListRecords
                 View::make('filament.components.erp.devolucoes-compra.action-bar'),
                 View::make('filament.components.erp.devolucoes-compra.lancamento-modal'),
                 View::make('filament.components.erp.devolucoes-compra.reabrir-confirm-modal'),
+                View::make('filament.components.erp.devolucoes-compra.cancelar-confirm-modal'),
                 View::make('filament.components.erp.devolucoes-compra.nfe-fornecedor-incompleto-modal'),
+                View::make('filament.components.erp.devolucoes-compra.nota-original-modal'),
             ]);
     }
 
@@ -517,9 +581,15 @@ class ListDevolucoesCompra extends ListRecords
             return;
         }
 
-        $record = DevolucaoCompra::query()->find($id);
+        $empresaId = ErpContext::currentEmpresaId();
+
+        $record = DevolucaoCompra::query()
+            ->when($empresaId, fn (Builder $query, int $eid) => $query->where('empresa_id', $eid))
+            ->find($id);
 
         if (! $record) {
+            Notification::make()->title('Devolução de compra não encontrada.')->warning()->send();
+
             return;
         }
 
@@ -547,9 +617,15 @@ class ListDevolucoesCompra extends ListRecords
             return;
         }
 
-        $record = DevolucaoCompra::query()->find($id);
+        $empresaId = ErpContext::currentEmpresaId();
+
+        $record = DevolucaoCompra::query()
+            ->when($empresaId, fn (Builder $query, int $eid) => $query->where('empresa_id', $eid))
+            ->find($id);
 
         if (! $record) {
+            Notification::make()->title('Devolução de compra não encontrada.')->warning()->send();
+
             return;
         }
 
@@ -562,14 +638,50 @@ class ListDevolucoesCompra extends ListRecords
         if ($record->situacao === DevolucaoCompra::SITUACAO_FINALIZADA) {
             Notification::make()
                 ->title('Não é possível cancelar uma devolução finalizada.')
-                ->body('Estoque já foi baixado. Use Reabrir (F8) para estornar e voltar à situação Aberta.')
+                ->body('Use Reabrir (F8) para estornar o estoque e voltar à situação Aberta.')
                 ->warning()
                 ->send();
 
             return;
         }
 
-        $record->update(['situacao' => DevolucaoCompra::SITUACAO_CANCELADA]);
+        // Cancelamento só acontece após confirmação (Sim/Não), no mesmo padrão do Reabrir.
+        $this->cancelarConfirmId = (int) $record->id;
+        $this->cancelarConfirmOpen = true;
+    }
+
+    public function cancelCancelarDevolucao(): void
+    {
+        $this->cancelarConfirmOpen = false;
+        $this->cancelarConfirmId = null;
+    }
+
+    public function confirmCancelarDevolucao(): void
+    {
+        $id = $this->cancelarConfirmId;
+        $this->cancelCancelarDevolucao();
+
+        if (! $id) {
+            return;
+        }
+
+        if (! ErpAccess::authorizeOrNotify(Auth::user(), 'devolucoes_compra.update')) {
+            return;
+        }
+
+        try {
+            app(CancelarDevolucaoCompraService::class)->cancelar((int) $id);
+        } catch (DomainException $exception) {
+            Notification::make()->title($exception->getMessage())->warning()->send();
+
+            return;
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            Notification::make()->title('Não foi possível cancelar a devolução.')->danger()->send();
+
+            return;
+        }
 
         $this->clearListSelection();
         $this->resetTable();
@@ -670,7 +782,8 @@ class ListDevolucoesCompra extends ListRecords
         }
 
         try {
-            (new ReabrirDevolucaoCompraService())->reabrir($record);
+            $reabrirService = new ReabrirDevolucaoCompraService();
+            $reabrirService->reabrir($record);
         } catch (DomainException $exception) {
             Notification::make()
                 ->title($exception->getMessage())
@@ -695,7 +808,7 @@ class ListDevolucoesCompra extends ListRecords
 
         Notification::make()
             ->title('Devolução reaberta')
-            ->body('O estoque baixado na finalização foi estornado. Use Alterar (F3) para editar.')
+            ->body(trim($reabrirService->descricaoResultado().' Use Alterar (F3) para editar.'))
             ->success()
             ->send();
     }

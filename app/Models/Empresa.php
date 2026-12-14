@@ -129,7 +129,6 @@ class Empresa extends Model
             ...EmpresaParametros::licencaApiBooleanFields(),
             ...EmpresaParametros::whatsAppBooleanFields(),
             ...EmpresaParametros::portalContadorBooleanFields(),
-            ...EmpresaParametros::mercadoLivreBooleanFields(),
             ...EmpresaParametros::ifoodBooleanFields(),
             ...EmpresaParametros::sistemaBooleanFields(),
         ] as $field => $meta) {
@@ -149,8 +148,6 @@ class Empresa extends Model
         $casts['param_portal_contador_timeout'] = 'integer';
         $casts['param_portal_contador_contador_id'] = 'integer';
         $casts['param_portal_contador_vinculado_em'] = 'datetime';
-        $casts['param_meli_token_expires_at'] = 'datetime';
-        $casts['param_meli_vinculado_em'] = 'datetime';
         $casts['param_backup_intervalo_horas'] = 'integer';
         $casts['param_balanca_etiqueta_modelo'] = 'integer';
         $casts['param_balanca_digitos'] = 'integer';

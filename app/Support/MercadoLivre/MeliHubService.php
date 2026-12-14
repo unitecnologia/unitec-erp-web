@@ -2,7 +2,8 @@
 
 namespace App\Support\MercadoLivre;
 
-use App\Models\Empresa;
+use App\Models\LojaVirtual;
+use App\Models\LojaVirtualMeli;
 use App\Models\MeliHubPair;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -10,14 +11,14 @@ use Illuminate\Support\Str;
 
 final class MeliHubService
 {
-    public function hubBaseUrl(?Empresa $context = null): string
+    public function hubBaseUrl(?LojaVirtualMeli $context = null): string
     {
-        return MeliEmpresaConfig::hubUrl(MeliEmpresaConfig::hubEmpresa($context));
+        return MeliConfig::hubUrl(MeliConfig::hubMeli($context));
     }
 
-    public function isSelfHub(?Empresa $context = null): bool
+    public function isSelfHub(?LojaVirtualMeli $context = null): bool
     {
-        return MeliEmpresaConfig::isSelfHub($context);
+        return MeliConfig::isSelfHub($context);
     }
 
     public function isLocalBrowser(): bool
@@ -25,20 +26,20 @@ final class MeliHubService
         return in_array(strtolower((string) request()->getHost()), ['127.0.0.1', 'localhost', '::1'], true);
     }
 
-    public function hubRedirectUri(?Empresa $hub = null): string
+    public function hubRedirectUri(?LojaVirtualMeli $hub = null): string
     {
-        return MeliEmpresaConfig::hubRedirectUri($hub ?? MeliEmpresaConfig::hubEmpresa());
+        return MeliConfig::hubRedirectUri($hub ?? MeliConfig::hubMeli());
     }
 
     /**
-     * Credenciais do app ML no hub (cadastro da empresa hub).
+     * Credenciais do app ML no hub (loja Mercado Livre marcada como hub).
      *
      * @return array{client_id: string, client_secret: string, redirect_uri: string}
      */
-    public function hubAppCredentials(?Empresa $hub = null): array
+    public function hubAppCredentials(?LojaVirtualMeli $hub = null): array
     {
-        $hub ??= MeliEmpresaConfig::hubEmpresa();
-        $credentials = MeliEmpresaConfig::forEmpresa($hub);
+        $hub ??= MeliConfig::hubMeli();
+        $credentials = MeliConfig::forMeli($hub);
 
         return [
             'client_id' => $credentials['client_id'],
@@ -93,7 +94,7 @@ final class MeliHubService
         if ($credentials['client_id'] === '' || $credentials['client_secret'] === '') {
             return [
                 'ok' => false,
-                'message' => 'Hub sem Client ID / Client Secret. Preencha na aba Mercado Livre da empresa hub e grave (F5).',
+                'message' => 'Hub sem Client ID / Client Secret. Preencha na configuração avançada da loja Mercado Livre do hub e salve.',
             ];
         }
 
@@ -241,30 +242,35 @@ final class MeliHubService
      *
      * @return array{ok: bool, message: string, data?: array<string, mixed>}
      */
-    public function createRemotePair(Empresa $empresa): array
+    public function createRemotePair(LojaVirtual $loja): array
     {
-        if ($this->isSelfHub($empresa)) {
-            return $this->createPair((int) $empresa->getKey(), (string) ($empresa->fantasia ?: $empresa->razao_social));
+        $meli = $loja->meli;
+        $empresa = $loja->empresa;
+        $empresaId = (int) $loja->empresa_id;
+        $rotulo = (string) ($empresa?->fantasia ?: $empresa?->razao_social ?: $loja->nome);
+
+        if ($this->isSelfHub($meli)) {
+            return $this->createPair($empresaId, $rotulo);
         }
 
         $response = Http::acceptJson()
             ->timeout(20)
-            ->post($this->hubBaseUrl($empresa).'/api/meli/hub/pair', [
-                'empresa_id' => $empresa->getKey(),
-                'client_label' => (string) ($empresa->fantasia ?: $empresa->razao_social),
+            ->post($this->hubBaseUrl($meli).'/api/meli/hub/pair', [
+                'empresa_id' => $empresaId,
+                'client_label' => $rotulo,
             ]);
 
         if ($response->status() === 404) {
             return [
                 'ok' => false,
-                'message' => 'Hub Unitec ainda sem a atualização do Mercado Livre. Publique o ERP em '.$this->hubBaseUrl($empresa).' e rode php artisan migrate.',
+                'message' => 'Hub Unitec ainda sem a atualização do Mercado Livre. Publique o ERP em '.$this->hubBaseUrl($meli).' e rode php artisan migrate.',
             ];
         }
 
         if (! $response->successful()) {
             return [
                 'ok' => false,
-                'message' => 'Não foi possível falar com o hub Unitec ('.$this->hubBaseUrl($empresa).'). Status HTTP '.$response->status().'.',
+                'message' => 'Não foi possível falar com o hub Unitec ('.$this->hubBaseUrl($meli).'). Status HTTP '.$response->status().'.',
             ];
         }
 
@@ -287,15 +293,15 @@ final class MeliHubService
     /**
      * @return array{ok: bool, message: string, data?: array<string, mixed>}
      */
-    public function fetchRemotePairStatus(string $uuid): array
+    public function fetchRemotePairStatus(string $uuid, ?LojaVirtualMeli $context = null): array
     {
-        if ($this->isSelfHub()) {
+        if ($this->isSelfHub($context)) {
             return $this->pairStatus($uuid);
         }
 
         $response = Http::acceptJson()
             ->timeout(15)
-            ->get($this->hubBaseUrl().'/api/meli/hub/pair/'.$uuid);
+            ->get($this->hubBaseUrl($context).'/api/meli/hub/pair/'.$uuid);
 
         if (! $response->successful()) {
             return ['ok' => false, 'message' => 'Falha ao consultar status no hub.'];

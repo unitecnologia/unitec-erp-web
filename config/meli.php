@@ -2,7 +2,7 @@
 
 return [
 
-    // Credenciais OAuth ficam no cadastro da empresa (param_meli_*). URLs fixas da API abaixo.
+    // Credenciais OAuth ficam na Loja Virtual (plataforma Mercado Livre, tabela loja_virtual_meli). URLs fixas da API abaixo.
 
     'auth_url' => env('MELI_AUTH_URL', 'https://auth.mercadolivre.com.br/authorization'),
 

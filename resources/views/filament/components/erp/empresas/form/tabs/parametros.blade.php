@@ -7,7 +7,7 @@
     $subTabs = EmpresaParametros::parametrosSubTabs();
     $densityOptions = EmpresaParametros::sistemaUiDensityOptions();
 
-    $subTabsSemNumericos = ['imposto', 'difal', 'pix', 'boleto', 'api_servicos', 'whatsapp', 'email', 'portal_contador', 'mercado_livre', 'ifood', 'estoques', 'sistema'];
+    $subTabsSemNumericos = ['imposto', 'difal', 'pix', 'boleto', 'api_servicos', 'whatsapp', 'email', 'portal_contador', 'ifood', 'estoques', 'sistema'];
     $mostrarNumericos = ! in_array($this->activeParametrosSubTab, $subTabsSemNumericos, true);
 
     $boletoBancoForm = preg_replace('/\D/', '', (string) (($this->boletoContaForm['banco'] ?? '') ?: '')) ?: '';
@@ -164,8 +164,6 @@
             @include('filament.components.erp.empresas.form.tabs.parametros-email')
         @elseif ($this->activeParametrosSubTab === 'portal_contador')
             @include('filament.components.erp.empresas.form.tabs.parametros-portal-contador')
-        @elseif ($this->activeParametrosSubTab === 'mercado_livre')
-            @include('filament.components.erp.empresas.form.tabs.parametros-mercado-livre')
         @elseif ($this->activeParametrosSubTab === 'ifood')
             @include('filament.components.erp.empresas.form.tabs.parametros-ifood')
         @elseif ($this->activeParametrosSubTab === 'estoques')

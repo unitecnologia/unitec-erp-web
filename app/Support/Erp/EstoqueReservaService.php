@@ -2,6 +2,7 @@
 
 namespace App\Support\Erp;
 
+use App\Models\Empresa;
 use App\Models\EstoqueReserva;
 use App\Models\ForcaVendasOrder;
 use App\Models\Pedido;
@@ -108,8 +109,13 @@ final class EstoqueReservaService
     /**
      * Cria reservas para todos os itens de um pedido importado (tipo pedido).
      */
-    public function reservarPedido(ForcaVendasOrder $order, Pedido $pedido, User $user): void
-    {
+    public function reservarPedido(
+        ForcaVendasOrder $order,
+        Pedido $pedido,
+        User $user,
+        ?int $estoqueIdForcado = null,
+        ?Empresa $empresaPolitica = null,
+    ): void {
         if ($order->tipo !== ForcaVendasOrder::TIPO_PEDIDO) {
             return;
         }
@@ -120,7 +126,10 @@ final class EstoqueReservaService
 
         $pedido->loadMissing('itens.product', 'cliente');
         $vendedor = $order->vendedor_id ? Vendedor::query()->find($order->vendedor_id) : null;
-        $estoqueId = $vendedor?->estoque_id ? (int) $vendedor->estoque_id : null;
+        // Depósito informado (ex.: Loja Virtual de marketplace) tem prioridade sobre o do vendedor.
+        $estoqueId = $estoqueIdForcado !== null && $estoqueIdForcado > 0
+            ? $estoqueIdForcado
+            : ($vendedor?->estoque_id ? (int) $vendedor->estoque_id : null);
         $clienteNome = $pedido->cliente?->nome_razao
             ?? ($order->payload['cliente_nome'] ?? null);
 
@@ -140,6 +149,7 @@ final class EstoqueReservaService
                     $quantidade,
                     $item->product_grade_id ? (int) $item->product_grade_id : null,
                     $estoqueId,
+                    $empresaPolitica,
                 );
 
                 if ($erro !== null) {
@@ -285,6 +295,7 @@ final class EstoqueReservaService
         float $quantidade,
         ?int $productGradeId,
         ?int $estoqueId = null,
+        ?Empresa $empresaPolitica = null,
     ): ?string {
         $erroGrade = $this->stock->validaEstoqueGrade($product, $productGradeId, $quantidade);
 
@@ -293,14 +304,14 @@ final class EstoqueReservaService
         }
 
         if ($product->is_composicao) {
-            $erro = $this->stock->validaEstoqueComposicao($product, $quantidade, $estoqueId);
+            $erro = $this->stock->validaEstoqueComposicao($product, $quantidade, $estoqueId, [], null, $empresaPolitica);
 
             return $erro !== null ? $erro : null;
         }
 
         // Produto simples: só bloqueia reserva se o parâmetro geral estiver ON
-        // (mesmo critério do PDV).
-        if (! EstoqueNegativoPolicy::ativo()) {
+        // (mesmo critério do PDV). Sem empresa informada, vale a da sessão (comportamento de sempre).
+        if (! EstoqueNegativoPolicy::ativo($empresaPolitica)) {
             return null;
         }
 

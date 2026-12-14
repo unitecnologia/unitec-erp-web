@@ -16,6 +16,9 @@ use Illuminate\Support\Facades\DB;
  */
 final class CompraDevolucaoIndicadorService
 {
+    /** Menor quantidade devolvível (3 casas, como devolução e estoque). */
+    public const SALDO_MINIMO = 0.001;
+
     public function __construct(
         private readonly NotaFornecedorDevolucaoFiscalService $fiscal = new NotaFornecedorDevolucaoFiscalService(),
     ) {}
@@ -51,6 +54,8 @@ final class CompraDevolucaoIndicadorService
             $ja = round((float) ($jaPorItem[$itemId] ?? 0), 4);
             $adicionar = round((float) ($qtdPorCompraItemId[$itemId] ?? 0), 4);
             $restante = round(max(0, $original - $ja - $adicionar), 4);
+            // Resíduo < 0,001 não é devolvível (devolução/estoque usam 3 casas): conta como zerado.
+            $restante = $restante < self::SALDO_MINIMO ? 0.0 : $restante;
             $restanteTotal = round($restanteTotal + $restante, 4);
             $movimentado = round($movimentado + $ja + $adicionar, 4);
         }
@@ -84,12 +89,29 @@ final class CompraDevolucaoIndicadorService
             $original = $this->fiscal->quantidadeOriginal($item);
             $ja = round((float) ($jaPorItem[(int) $item->id] ?? 0), 4);
 
-            if (($original - $ja) > 0.00005) {
+            if (($original - $ja) > self::SALDO_MINIMO - 0.00001) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Única porta de entrada para "compras elegíveis para devolução":
+     * da empresa informada, finalizadas (fechadas) e com saldo devolvível.
+     *
+     * @return Builder<Compra>
+     */
+    public function queryComprasElegiveis(?int $empresaId): Builder
+    {
+        $query = Compra::query()->where('status', Compra::STATUS_FECHADA);
+
+        if ($empresaId) {
+            $query->where('empresa_id', $empresaId);
+        }
+
+        return $this->aplicarFiltroComQuantidadeDevolvivel($query);
     }
 
     /**
@@ -107,22 +129,28 @@ final class CompraDevolucaoIndicadorService
         $devItemTable = $prefix.(new DevolucaoCompraItem)->getTable();
         $devTable = $prefix.(new DevolucaoCompra)->getTable();
 
+        // O Query Builder também prefixa aliases (ci -> unitec_ci); no raw é preciso repetir o prefixo.
+        $ciAlias = $prefix.'ci';
+        $nfiAlias = $prefix.'nfi';
+
         return $query->whereExists(function ($exists) use (
             $compraTable,
             $itemTable,
             $devItemTable,
             $devTable,
+            $ciAlias,
+            $nfiAlias,
         ): void {
             $exists->selectRaw('1')
                 ->from("{$itemTable} as ci")
                 ->leftJoin('nota_fornecedor_itens as nfi', 'nfi.id', '=', 'ci.nota_fornecedor_item_id')
                 ->whereColumn('ci.compra_id', "{$compraTable}.id")
                 ->whereRaw(
-                    '(COALESCE(nfi.quantidade, ci.quantidade, 0) - COALESCE(('
+                    "(COALESCE({$nfiAlias}.quantidade, {$ciAlias}.quantidade, 0) - COALESCE(("
                     .'SELECT SUM(dci.qtd) FROM '.$devItemTable.' AS dci '
                     .'INNER JOIN '.$devTable.' AS d ON d.id = dci.devolucao_compra_id '
-                    .'WHERE dci.compra_item_id = ci.id AND d.situacao = ?'
-                    .'), 0)) > 0.00005',
+                    ."WHERE dci.compra_item_id = {$ciAlias}.id AND d.situacao = ?"
+                    .'), 0)) > '.(self::SALDO_MINIMO - 0.00001),
                     [DevolucaoCompra::SITUACAO_FINALIZADA],
                 );
         });

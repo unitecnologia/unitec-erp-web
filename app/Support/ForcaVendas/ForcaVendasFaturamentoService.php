@@ -37,6 +37,8 @@ use App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper;
 use App\Support\Erp\Pdv\PdvStockService;
 use App\Support\Erp\ProductEstoqueSaldoService;
 use App\Support\Logistica\LogisticaVendaHookService;
+use App\Support\TikTokShop\TiktokCompradorService;
+use App\Support\TikTokShop\TiktokFinanceiroCadastro;
 use App\Support\VendasInternas\VendasInternasMonitorHookService;
 use Illuminate\Database\Eloquent\Builder;
 use App\Support\Erp\ErpSchema;
@@ -87,6 +89,20 @@ class ForcaVendasFaturamentoService
 
         if (! $order instanceof ForcaVendasOrder) {
             throw new \RuntimeException('Pedido não encontrado.');
+        }
+
+        // TikTok Shop: se o cadastro do comprador estava incompleto, reavalia agora (o usuário pode tê-lo completado).
+        if ($this->ehPedidoTiktok($order) && $order->tiktokDadosCompradorPendentes() !== null) {
+            app(TiktokCompradorService::class)->reavaliar($order);
+            $order->refresh();
+        }
+
+        // TikTok Shop: em espera (ON_HOLD), com reserva pendente, sem vínculo de SKU ou sem dados do comprador para
+        // a NF-e exigida não fatura. Outras origens: null.
+        $bloqueioTiktok = $order->bloqueioFaturamentoTiktok();
+
+        if ($bloqueioTiktok !== null) {
+            throw new \RuntimeException($bloqueioTiktok);
         }
 
         // Isolamento multiempresa (acesso): não fatura pedido de outra empresa da sessão.
@@ -162,7 +178,11 @@ class ForcaVendasFaturamentoService
             throw new \RuntimeException('Pedido sem forma de pagamento.');
         }
 
-        if ($pixPago === null) {
+        if ($this->ehPedidoTiktok($order)) {
+            // O título é da TikTok Shop (repasse), não do comprador: sem fallback para Carteira nem para o CF.
+            // Falha cedo, antes de baixar estoque, se o cadastro financeiro não puder ser garantido.
+            app(TiktokFinanceiroCadastro::class)->garantir();
+        } elseif ($pixPago === null) {
             $payloadGuard = is_array($order->payload) ? $order->payload : [];
             $clienteGuard = Person::query()->find((int) $pedido->cliente_id);
             $linhasGuard = $this->resolverLinhasPagamentoPayload($payloadGuard);
@@ -988,6 +1008,11 @@ class ForcaVendasFaturamentoService
             return [];
         }
 
+        // TikTok Shop: repasse da plataforma em Contas a Receber em nome da TikTok Shop (comprador fica na venda/NF-e).
+        if ($this->ehPedidoTiktok($order)) {
+            return $this->gerarContasReceberTiktok($order, $total);
+        }
+
         $payload = is_array($order->payload) ? $order->payload : [];
         $clienteId = (int) $pedido->cliente_id;
         $diasTabelaCliente = $this->diasTabelaPrazoCliente($clienteId);
@@ -1116,6 +1141,53 @@ class ForcaVendasFaturamentoService
         }
 
         return $criadas;
+    }
+
+    /** Pedido importado da TikTok Shop (tiktok_order_id preenchido). Qualquer outra origem: false. */
+    private function ehPedidoTiktok(ForcaVendasOrder $order): bool
+    {
+        return filled($order->tiktok_order_id);
+    }
+
+    /**
+     * Pedido TikTok Shop: um único Contas a Receber em nome da TikTok Shop com o valor bruto previsto (total da venda,
+     * que já inclui o desconto financiado pela plataforma). Sem taxas, comissões ou frete: a conciliação do repasse
+     * é outra etapa. Nunca cai em Carteira e nunca usa o comprador/Consumidor Final como devedor.
+     *
+     * @return list<ContaReceber>
+     */
+    private function gerarContasReceberTiktok(ForcaVendasOrder $order, float $total): array
+    {
+        $cadastro = app(TiktokFinanceiroCadastro::class)->garantir();
+        $pessoa = $cadastro['pessoa'];
+
+        if (ConsumidorFinalGuard::isCadastro($pessoa)) {
+            throw new \RuntimeException('O título do repasse TikTok Shop não pode ficar em nome do Consumidor Final.');
+        }
+
+        $hoje = ErpTimezone::toLocal()->startOfDay();
+        $empresaId = $order->empresa_id ? (int) $order->empresa_id : ErpContext::currentEmpresaId();
+        $planoVenda = EmpresaParametros::planoVendaLancamento($empresaId);
+
+        $payload = [
+            'empresa_id' => $empresaId,
+            'numero' => ContaReceber::nextNumero(),
+            'emissao' => $hoje,
+            'historico' => 'PEDIDO TIKTOK SHOP',
+            // Mesmo documento base dos demais pedidos do Monitor: estorno/cancelamento encontram o título por ele.
+            'documento' => $this->documentoBase($order),
+            'cliente_id' => (int) $pessoa->id,
+            'vencimento' => $hoje->copy()->addDays(max(0, (int) config('tiktok.repasse_dias', 0))),
+            'valor' => round($total, 2),
+            'forma' => ContaReceber::FORMA_TIKTOK,
+            ...ContaReceberJurosCarteira::atributosParaCreate(ContaReceber::FORMA_TIKTOK, $empresaId),
+        ];
+
+        if (! empty($planoVenda['id'])) {
+            $payload['plano_conta_id'] = (int) $planoVenda['id'];
+        }
+
+        return [ContaReceber::query()->create($payload)];
     }
 
     /**

@@ -236,10 +236,18 @@
     max-width: 5.5rem;
 }
 
-.erp-devolucao-compra-page .fi-ta-header-cell-fornecedor-nome,
-.erp-devolucao-compra-page .fi-ta-cell-fornecedor-nome,
+.erp-devolucao-compra-page .fi-ta-header-cell-nota-compra,
+.erp-devolucao-compra-page .fi-ta-cell-nota-compra,
 .erp-devolucao-compra-page .fi-ta-header-cell:nth-child(4),
 .erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(4) {
+    width: 7.5rem;
+    max-width: 7.5rem;
+}
+
+.erp-devolucao-compra-page .fi-ta-header-cell-fornecedor-nome,
+.erp-devolucao-compra-page .fi-ta-cell-fornecedor-nome,
+.erp-devolucao-compra-page .fi-ta-header-cell:nth-child(5),
+.erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(5) {
     width: auto !important;
     min-width: 12rem;
     max-width: none;
@@ -247,37 +255,38 @@
 
 .erp-devolucao-compra-page .fi-ta-header-cell-troca-em-garantia,
 .erp-devolucao-compra-page .fi-ta-cell-troca-em-garantia,
-.erp-devolucao-compra-page .fi-ta-header-cell:nth-child(5),
-.erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(5) {
+.erp-devolucao-compra-page .fi-ta-header-cell:nth-child(6),
+.erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(6) {
     width: 5.25rem;
     max-width: 5.25rem;
 }
 
 .erp-devolucao-compra-page .fi-ta-header-cell-nfe-numero,
 .erp-devolucao-compra-page .fi-ta-cell-nfe-numero,
-.erp-devolucao-compra-page .fi-ta-header-cell:nth-child(6),
-.erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(6) {
+.erp-devolucao-compra-page .fi-ta-header-cell:nth-child(7),
+.erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(7) {
     width: 5.5rem;
     max-width: 5.5rem;
 }
 
 .erp-devolucao-compra-page .fi-ta-header-cell-situacao,
 .erp-devolucao-compra-page .fi-ta-cell-situacao,
-.erp-devolucao-compra-page .fi-ta-header-cell:nth-child(7),
-.erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(7) {
+.erp-devolucao-compra-page .fi-ta-header-cell:nth-child(8),
+.erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(8) {
     width: 6.5rem;
     max-width: 6.5rem;
 }
 
 .erp-devolucao-compra-page .fi-ta-header-cell-total,
 .erp-devolucao-compra-page .fi-ta-cell-total,
-.erp-devolucao-compra-page .fi-ta-header-cell:nth-child(8),
-.erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(8) {
+.erp-devolucao-compra-page .fi-ta-header-cell:nth-child(9),
+.erp-devolucao-compra-page .fi-ta-row .fi-ta-cell:nth-child(9) {
     width: 7.5rem;
     max-width: 7.5rem;
 }
 
 .erp-devolucao-compra-page .fi-ta-cell-troca-em-garantia .fi-ta-col,
+.erp-devolucao-compra-page .fi-ta-cell-nota-compra .fi-ta-col,
 .erp-devolucao-compra-page .fi-ta-cell-nfe-numero .fi-ta-col,
 .erp-devolucao-compra-page .fi-ta-cell-situacao .fi-ta-col {
     justify-content: center !important;
@@ -302,6 +311,42 @@
     color: #94a3b8;
     font-size: 0.75rem;
     font-weight: 600;
+}
+
+/* Nº Nota Compra: número + olho abrem a nota de entrada para consulta */
+.erp-devolucao-compra-page .erp-devcompra__nota-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--erp-brand-primary, #1e5a9e);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.erp-devolucao-compra-page .erp-devcompra__nota-link:hover {
+    text-decoration: underline;
+}
+
+.erp-devolucao-compra-page .erp-devcompra-nota-modal .erp-devcompra-lancamento-modal__window {
+    width: min(1000px, calc(100vw - 1.5rem));
+    height: 90vh;
+}
+
+.erp-devolucao-compra-page .erp-devcompra-nota-modal__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    background: #fff;
+}
+
+.erp-devolucao-compra-page .erp-devcompra-nota-modal__frame {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
 }
 
 .erp-devolucao-compra-page .erp-devcompra__status-chip {
@@ -340,6 +385,12 @@
 
 .fi-body:has(.erp-devcompra-lancamento-modal) {
     overflow: hidden;
+}
+
+/* Notificações Filament acima dos modais da tela (lançamento 400, selecionar compra 430) */
+.fi-body:has(.erp-devcompra-lancamento-modal) .fi-no,
+.fi-body:has(.erp-devcompra-selecionar-compra-modal) .fi-no {
+    z-index: 700 !important;
 }
 
 .erp-devolucao-compra-page .erp-lookup-modal.erp-devcompra-lancamento-modal {

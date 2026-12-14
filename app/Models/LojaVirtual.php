@@ -6,10 +6,23 @@ use App\Casts\SafeEncryptedString;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Str;
 
 class LojaVirtual extends Model
 {
+    public const PLATAFORMA_SITE = 'site';
+
+    public const PLATAFORMA_TIKTOK_SHOP = 'tiktok_shop';
+
+    public const PLATAFORMA_MERCADO_LIVRE = 'mercado_livre';
+
+    /** URL fixa exibida para lojas TikTok Shop (a coluna url é obrigatória no schema). */
+    public const TIKTOK_URL_PADRAO = 'https://seller-br.tiktok.com';
+
+    /** URL fixa exibida para lojas Mercado Livre (a coluna url é obrigatória no schema). */
+    public const MERCADO_LIVRE_URL_PADRAO = 'https://www.mercadolivre.com.br';
+
     protected $table = 'lojas_virtuais';
 
     /**
@@ -30,6 +43,7 @@ class LojaVirtual extends Model
         'price_table_id',
         'estoque_id',
         'ativo',
+        'plataforma',
         'catalogo_sincronizado_em',
         'catalogo_assinatura',
     ];
@@ -75,5 +89,31 @@ class LojaVirtual extends Model
     public function produtosAtivos(): HasMany
     {
         return $this->produtos()->where('ativo', true);
+    }
+
+    public function tiktok(): HasOne
+    {
+        return $this->hasOne(LojaVirtualTiktok::class, 'loja_virtual_id');
+    }
+
+    public function meli(): HasOne
+    {
+        return $this->hasOne(LojaVirtualMeli::class, 'loja_virtual_id');
+    }
+
+    public function ehTiktokShop(): bool
+    {
+        return $this->plataforma === self::PLATAFORMA_TIKTOK_SHOP;
+    }
+
+    public function ehMercadoLivre(): bool
+    {
+        return $this->plataforma === self::PLATAFORMA_MERCADO_LIVRE;
+    }
+
+    /** Loja de marketplace: sem URL/credencial de site, conectada por OAuth. */
+    public function ehMarketplace(): bool
+    {
+        return $this->ehTiktokShop() || $this->ehMercadoLivre();
     }
 }

@@ -4,7 +4,6 @@ namespace App\Support\Erp\Compras;
 
 use App\Models\DevolucaoCompra;
 use App\Models\Empresa;
-use App\Models\Estoque;
 use App\Models\EstoqueMovimentacao;
 use App\Models\Product;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
@@ -12,6 +11,7 @@ use App\Support\Erp\ErpContext;
 use App\Support\Erp\EstoqueMovimentacaoContext;
 use App\Support\Erp\EstoqueMovimentacaoDocumento;
 use App\Support\Erp\Nfe\NfeDevolucaoCompraService;
+use App\Support\Erp\Nfe\NfeDevolucaoRascunhoDescarteService;
 use App\Support\Erp\ProductEstoqueSaldoService;
 use App\Support\Erp\ProductLoteService;
 use DomainException;
@@ -26,81 +26,169 @@ final class ReabrirDevolucaoCompraService
 {
     public const OPERACAO = 'REABRIR_DEVOLUCAO_COMPRA';
 
+    /** @var array{estoque_estornado: bool, revertido: float, descartadas: list<string>}|null */
+    private ?array $ultimoResumo = null;
+
     public function __construct(
         private readonly ProductEstoqueSaldoService $saldos = new ProductEstoqueSaldoService(),
         private readonly ProductLoteService $lotes = new ProductLoteService(),
         private readonly NfeDevolucaoCompraService $nfeDevolucao = new NfeDevolucaoCompraService(),
         private readonly ErpOperacaoLogService $operacaoLog = new ErpOperacaoLogService(),
+        private readonly DevolucaoCompraEstoquePolicy $politica = new DevolucaoCompraEstoquePolicy(),
+        private readonly DevolucaoCompraFinanceiroService $financeiro = new DevolucaoCompraFinanceiroService(),
+        private readonly NfeDevolucaoRascunhoDescarteService $descarteRascunhos = new NfeDevolucaoRascunhoDescarteService(),
     ) {}
+
+    /**
+     * Texto curto do que a última reabertura fez, para a notificação.
+     */
+    public function descricaoResultado(): string
+    {
+        $r = $this->ultimoResumo;
+
+        if ($r === null) {
+            return '';
+        }
+
+        $texto = $r['estoque_estornado']
+            ? 'O estoque baixado na finalização foi estornado.'
+            : 'Esta devolução não havia movimentado estoque.';
+
+        if ($r['revertido'] > 0) {
+            $texto .= ' Abatimento revertido nas contas a pagar: R$ '.number_format($r['revertido'], 2, ',', '.').'.';
+        }
+
+        if (($r['descartadas'] ?? []) !== []) {
+            $texto .= ' NF-e em rascunho (nº '.implode(', ', $r['descartadas'])
+                .') descartada e desvinculada da devolução. O número não foi transmitido: inutilize-o depois (F5 em NF-e).';
+        }
+
+        return $texto;
+    }
 
     /**
      * @throws DomainException
      */
     public function reabrir(DevolucaoCompra $devolucao): DevolucaoCompra
     {
-        $devolucao->loadMissing(['itens.product', 'compra']);
+        $devolucaoId = (int) $devolucao->id;
+        $empresaContexto = ErpContext::currentEmpresaId();
 
-        if ($devolucao->situacao === DevolucaoCompra::SITUACAO_CANCELADA) {
-            throw new DomainException('Devolução cancelada não pode ser reaberta.');
-        }
+        // Lock + releitura da situação dentro da transação: duas reaberturas concorrentes
+        // (ou reabrir x finalizar) não estornam estoque em duplicidade.
+        /** @var array{0: DevolucaoCompra, 1: ?int, 2: float} $resultado */
+        $resultado = DB::transaction(function () use ($devolucaoId, $empresaContexto): array {
+            $locked = DevolucaoCompra::query()
+                ->whereKey($devolucaoId)
+                ->when($empresaContexto, fn ($q, int $eid) => $q->where('empresa_id', $eid))
+                ->lockForUpdate()
+                ->first();
 
-        if ($devolucao->situacao !== DevolucaoCompra::SITUACAO_FINALIZADA) {
-            throw new DomainException('Só é possível reabrir devolução finalizada.');
-        }
+            if (! $locked) {
+                throw new DomainException('Devolução de compra não encontrada.');
+            }
 
-        if ($this->nfeDevolucao->temNfeAtiva($devolucao)) {
-            throw new DomainException('Esta devolução possui NF-e vinculada. Cancele a NF-e antes de reabrir.');
-        }
+            if ($locked->situacao === DevolucaoCompra::SITUACAO_CANCELADA) {
+                throw new DomainException('Devolução cancelada não pode ser reaberta.');
+            }
 
-        $empresaId = $devolucao->empresa_id
-            ? (int) $devolucao->empresa_id
-            : ($devolucao->compra?->empresa_id ? (int) $devolucao->compra->empresa_id : ErpContext::currentEmpresaId());
-        $estoqueId = $this->resolveEstoqueId($empresaId);
-        $total = round((float) $devolucao->total, 2);
+            if ($locked->situacao !== DevolucaoCompra::SITUACAO_FINALIZADA) {
+                throw new DomainException('Só é possível reabrir devolução finalizada.');
+            }
 
-        DB::transaction(function () use ($devolucao, $estoqueId, $empresaId): void {
-            $this->estornarEstoque($devolucao, $estoqueId, $empresaId);
+            // NF-e autorizada, em contingência ou com transmissão pendente bloqueia a reabertura.
+            // Rascunho comprovadamente nunca transmitido não bloqueia: é descartado localmente abaixo.
+            $bloqueio = $this->descarteRascunhos->motivoBloqueioReabertura($locked);
 
-            $devolucao->update([
+            if ($bloqueio !== null) {
+                throw new DomainException($bloqueio);
+            }
+
+            $rascunhos = $this->nfeDevolucao->rascunhos($locked);
+
+            $locked->load(['itens.product', 'compra']);
+
+            $empresaId = $locked->empresa_id
+                ? (int) $locked->empresa_id
+                : ($locked->compra?->empresa_id ? (int) $locked->compra->empresa_id : $empresaContexto);
+
+            // Estorna exatamente o que as movimentações da devolução deixaram (mesmo depósito).
+            // Sem histórico (migrada do legado) bloqueia; sem movimento comprovado, reabre sem tocar no saldo.
+            $plano = $this->politica->planejarEstorno($locked);
+
+            // Financeiro primeiro (valida títulos); qualquer bloqueio desfaz tudo na transação.
+            $financeiro = $this->financeiro->reverter($locked);
+
+            $this->estornarEstoque($locked, $plano, $empresaId);
+
+            // Descarte 100% local (sem SEFAZ/certificado), na mesma transação do estorno.
+            $descartadas = $rascunhos === [] ? [] : $this->descarteRascunhos->descartar($locked);
+
+            $locked->update([
                 'situacao' => DevolucaoCompra::SITUACAO_ABERTA,
             ]);
+
+            return [$locked, $empresaId, round((float) $locked->total, 2), $plano, $financeiro, $descartadas];
         });
+
+        [$locked, $empresaId, $total, $plano, $financeiro, $descartadas] = $resultado;
+
+        $this->ultimoResumo = [
+            'estoque_estornado' => $plano['movimenta'],
+            'revertido' => $financeiro['revertido'],
+            'descartadas' => array_map(fn (array $r): string => $r['numero'], $descartadas),
+        ];
 
         $this->operacaoLog->registrar(
             operacao: self::OPERACAO,
-            resumo: 'Devolução compra #'.$devolucao->numero.' reaberta (estorno de estoque).',
+            resumo: 'Devolução compra #'.$locked->numero.' reaberta ('
+                .($plano['movimenta'] ? 'estorno de estoque' : 'sem movimentação de estoque')
+                .($financeiro['revertido'] > 0
+                    ? '; revertido R$ '.number_format($financeiro['revertido'], 2, ',', '.').' em contas a pagar'
+                    : '')
+                .').',
             origem: 'devolucao_compra',
             documentoTipo: 'devolucao_compra',
-            documentoId: (int) $devolucao->id,
-            documentoNumero: (string) $devolucao->numero,
+            documentoId: (int) $locked->id,
+            documentoNumero: (string) $locked->numero,
             detalhes: [
-                'compra_id' => $devolucao->compra_id,
-                'compra_numero' => $devolucao->compra_numero,
+                'compra_id' => $locked->compra_id,
+                'compra_numero' => $locked->compra_numero,
                 'total' => $total,
+                'estoque' => [
+                    'movimentou' => $plano['movimenta'],
+                    'motivo' => $plano['motivo'],
+                    'estornos' => $plano['estornos'],
+                ],
+                'financeiro' => $financeiro,
+                'nfe_descartadas' => $descartadas,
             ],
             empresaId: $empresaId,
         );
 
-        return $devolucao->fresh(['itens', 'compra']) ?? $devolucao;
+        return $locked->fresh(['itens', 'compra']) ?? $locked;
     }
 
-    private function estornarEstoque(DevolucaoCompra $devolucao, ?int $estoqueId, ?int $empresaId = null): void
+    /**
+     * @param  array{movimenta: bool, motivo: string, estornos: list<array{product_id: int, estoque_id: int|null, quantidade: float}>}  $plano
+     */
+    private function estornarEstoque(DevolucaoCompra $devolucao, array $plano, ?int $empresaId = null): void
     {
+        if (! $plano['movimenta'] || $plano['estornos'] === []) {
+            return;
+        }
+
         $empresa = $empresaId ? Empresa::query()->find($empresaId) : null;
+        $doc = EstoqueMovimentacaoDocumento::fromDevolucaoCompra($devolucao);
+        $produtosEstornados = [];
 
-        foreach ($devolucao->itens as $item) {
-            if (! $item->product_id) {
+        foreach ($plano['estornos'] as $estorno) {
+            $product = Product::query()->find($estorno['product_id']);
+
+            if (! $product) {
                 continue;
             }
 
-            $product = $item->product ?? Product::query()->find($item->product_id);
-
-            if (! $product || $product->is_servico) {
-                continue;
-            }
-
-            $doc = EstoqueMovimentacaoDocumento::fromDevolucaoCompra($devolucao);
-            $qtd = (float) $item->qtd;
             $ctx = EstoqueMovimentacaoContext::make(
                 EstoqueMovimentacao::TIPO_CANCELAMENTO_ESTORNO,
                 empresaId: $empresaId,
@@ -112,43 +200,39 @@ final class ReabrirDevolucaoCompraService
             );
 
             try {
-                DB::transaction(function () use ($product, $qtd, $estoqueId, $empresa, $ctx, $item): void {
-                    $this->saldos->incrementar(
-                        (int) $product->id,
-                        $qtd,
-                        $estoqueId,
-                        $empresa,
-                        $ctx,
-                    );
+                $this->saldos->incrementar(
+                    (int) $product->id,
+                    (float) $estorno['quantidade'],
+                    $estorno['estoque_id'],
+                    $empresa,
+                    $ctx,
+                );
+            } catch (RuntimeException $e) {
+                throw new DomainException($e->getMessage(), 0, $e);
+            }
 
-                    if ($product->controla_lote_validade) {
-                        // Com rastro: restitui ao lote original. Sem rastro (legado): não inventa lote.
-                        $this->lotes->estornarPorOrigem(
-                            $product,
-                            'devolucao_compra_item',
-                            (int) $item->id,
-                            $qtd,
-                        );
-                    }
-                });
+            $produtosEstornados[(int) $product->id] = $product;
+        }
+
+        // Lotes: só dos produtos que tiveram baixa estornada. Com rastro, restitui ao lote
+        // original; sem rastro (legado) não inventa lote.
+        foreach ($devolucao->itens as $item) {
+            $product = $produtosEstornados[(int) $item->product_id] ?? null;
+
+            if (! $product || ! $product->controla_lote_validade) {
+                continue;
+            }
+
+            try {
+                $this->lotes->estornarPorOrigem(
+                    $product,
+                    'devolucao_compra_item',
+                    (int) $item->id,
+                    (float) $item->qtd,
+                );
             } catch (RuntimeException $e) {
                 throw new DomainException($e->getMessage(), 0, $e);
             }
         }
-    }
-
-    private function resolveEstoqueId(?int $empresaId): ?int
-    {
-        if (! $empresaId) {
-            return null;
-        }
-
-        $id = Estoque::query()
-            ->where('empresa_id', $empresaId)
-            ->where('ativo', true)
-            ->orderBy('codigo')
-            ->value('id');
-
-        return $id ? (int) $id : null;
     }
 }

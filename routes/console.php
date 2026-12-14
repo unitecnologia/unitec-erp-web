@@ -39,3 +39,11 @@ Schedule::command('contador-cloud:retry --limit=100')
 Schedule::command('unitec:hotfix --agendado')
     ->everyFiveMinutes()
     ->appendOutputTo(storage_path('logs/erp-hotfix-run.log'));
+
+// TikTok Shop: a cada minuto, só preço/estoque que mudou (sem alteração = nenhuma requisição à TikTok).
+// Exclusão mútua pelo lock da própria sincronização.
+// Sem loja TikTok ativa e conectada, o processo do comando nem é iniciado (uma consulta local leve).
+Schedule::command('tiktok:sync-produtos')
+    ->everyMinute()
+    ->when(static fn (): bool => \App\Console\Commands\TiktokSyncProdutosCommand::lojasConectadasIds(null, 1) !== [])
+    ->appendOutputTo(storage_path('logs/tiktok-sync-produtos.log'));

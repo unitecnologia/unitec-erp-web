@@ -1353,16 +1353,28 @@ html:has(.erp-produtos-form-page.erp-pdv-embed) {
     grid-column: 2 / 3;
 }
 
-.erp-produtos-form__grid--r5 .erp-produtos-form__cell--ncm {
+.erp-produtos-form__grid--r5 .erp-produtos-form__cell--dim-altura {
     grid-column: 3 / 4;
 }
 
+.erp-produtos-form__grid--r5 .erp-produtos-form__cell--dim-largura {
+    grid-column: 4 / 5;
+}
+
+.erp-produtos-form__grid--r5 .erp-produtos-form__cell--dim-comprimento {
+    grid-column: 5 / 6;
+}
+
+.erp-produtos-form__grid--r5 .erp-produtos-form__cell--ncm {
+    grid-column: 6 / 7;
+}
+
 .erp-produtos-form__grid--r5 .erp-produtos-form__cell--ncm-desc {
-    grid-column: 4 / 11;
+    grid-column: 7 / 12;
 }
 
 .erp-produtos-form__grid--r5 .erp-produtos-form__cell--cest {
-    grid-column: 11 / 13;
+    grid-column: 12 / 13;
 }
 
 .erp-produtos-form__input--readonly {

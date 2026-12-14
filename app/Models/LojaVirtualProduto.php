@@ -21,6 +21,10 @@ class LojaVirtualProduto extends Model
         return [
             'ativo' => 'boolean',
             'ordem' => 'integer',
+            'sync_preco' => 'decimal:2',
+            'sync_estoque' => 'integer',
+            'sync_em' => 'datetime',
+            'sync_erro_em' => 'datetime',
         ];
     }
 
@@ -32,5 +36,11 @@ class LojaVirtualProduto extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    /** Vinculado a um SKU da plataforma externa (TikTok Shop). */
+    public function estaVinculadoExterno(): bool
+    {
+        return filled($this->externo_produto_id) && filled($this->externo_sku_id);
     }
 }

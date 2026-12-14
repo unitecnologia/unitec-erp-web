@@ -138,7 +138,10 @@ final class NfeInutilizacaoService
         $serieNormalizada = (string) (int) ltrim((string) $serie, '0') ?: 1;
         $atualizadas = 0;
 
+        // Inclui rascunhos descartados ao reabrir devolução de compra (ocultos nas demais consultas):
+        // o número deles passa a constar como inutilizado quando a faixa é inutilizada.
         $candidatas = Nfe::query()
+            ->withoutGlobalScope(Nfe::ESCOPO_SEM_DESCARTADAS)
             ->where('empresa_id', $empresa->id)
             ->get();
 
@@ -147,7 +150,7 @@ final class NfeInutilizacaoService
                 continue;
             }
 
-            if ($nfe->status !== Nfe::STATUS_ABERTA) {
+            if (! in_array($nfe->status, [Nfe::STATUS_ABERTA, Nfe::STATUS_DESCARTADA], true)) {
                 continue;
             }
 

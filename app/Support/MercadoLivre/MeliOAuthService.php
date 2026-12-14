@@ -2,7 +2,8 @@
 
 namespace App\Support\MercadoLivre;
 
-use App\Models\Empresa;
+use App\Models\LojaVirtual;
+use App\Models\LojaVirtualMeli;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -12,21 +13,21 @@ final class MeliOAuthService
     /**
      * @return array{ok: bool, message: string, data?: array<string, mixed>}
      */
-    public function beginAuthorization(Empresa $empresa, int $userId): array
+    public function beginAuthorization(LojaVirtual $loja, int $userId): array
     {
-        $credentials = $this->resolveCredentials($empresa);
+        $credentials = $this->resolveCredentials($loja->meli);
 
         if ($credentials['client_id'] === '' || $credentials['redirect_uri'] === '') {
             return [
                 'ok' => false,
-                'message' => 'Preencha Client ID e URI de redirect na aba Mercado Livre antes de conectar.',
+                'message' => 'Preencha Client ID e URI de redirect na configuração avançada da loja Mercado Livre antes de conectar.',
             ];
         }
 
         if ($credentials['client_secret'] === '') {
             return [
                 'ok' => false,
-                'message' => 'Preencha o Client Secret na aba Mercado Livre antes de conectar.',
+                'message' => 'Preencha o Client Secret na configuração avançada da loja Mercado Livre antes de conectar.',
             ];
         }
 
@@ -34,7 +35,7 @@ final class MeliOAuthService
         $state = Str::random(40);
 
         Cache::put($this->stateCacheKey($state), [
-            'empresa_id' => (int) $empresa->getKey(),
+            'loja_virtual_id' => (int) $loja->getKey(),
             'user_id' => $userId,
             'code_verifier' => $pkce['verifier'],
         ], now()->addMinutes((int) config('meli.oauth_state_ttl_minutes', 15)));
@@ -76,29 +77,29 @@ final class MeliOAuthService
             return [
                 'ok' => false,
                 'message' => 'Usuário da sessão não confere com o login atual.',
-                'data' => ['empresa_id' => (int) ($cached['empresa_id'] ?? 0)],
+                'data' => ['loja_virtual_id' => (int) ($cached['loja_virtual_id'] ?? 0)],
             ];
         }
 
-        $empresaId = (int) ($cached['empresa_id'] ?? 0);
-        $empresa = Empresa::query()->find($empresaId);
+        $lojaId = (int) ($cached['loja_virtual_id'] ?? 0);
+        $loja = LojaVirtual::query()->with('meli')->find($lojaId);
 
-        if (! $empresa) {
+        if (! $loja || ! $loja->meli) {
             return [
                 'ok' => false,
-                'message' => 'Empresa não encontrada para concluir a autorização.',
+                'message' => 'Loja Mercado Livre não encontrada para concluir a autorização.',
             ];
         }
 
         $tokenResult = $this->exchangeAuthorizationCode(
-            $empresa,
+            $loja->meli,
             $code,
             (string) ($cached['code_verifier'] ?? ''),
         );
 
         if (! $tokenResult['ok'] || ! is_array($tokenResult['data'])) {
             return array_merge($tokenResult, [
-                'data' => ['empresa_id' => $empresaId],
+                'data' => ['loja_virtual_id' => $lojaId],
             ]);
         }
 
@@ -108,7 +109,7 @@ final class MeliOAuthService
             return [
                 'ok' => false,
                 'message' => 'Mercado Livre não retornou access token.',
-                'data' => ['empresa_id' => $empresaId],
+                'data' => ['loja_virtual_id' => $lojaId],
             ];
         }
 
@@ -118,7 +119,7 @@ final class MeliOAuthService
             return [
                 'ok' => false,
                 'message' => $userResult['message'] ?: 'Não foi possível ler os dados da conta Mercado Livre.',
-                'data' => ['empresa_id' => $empresaId],
+                'data' => ['loja_virtual_id' => $lojaId],
             ];
         }
 
@@ -128,7 +129,7 @@ final class MeliOAuthService
             'ok' => true,
             'message' => 'Conta Mercado Livre conectada com sucesso.',
             'data' => [
-                'empresa_id' => $empresaId,
+                'loja_virtual_id' => $lojaId,
                 'access_token' => $accessToken,
                 'refresh_token' => trim((string) ($tokenResult['data']['refresh_token'] ?? '')),
                 'expires_at' => $expiresIn > 0 ? now()->addSeconds($expiresIn) : null,
@@ -141,23 +142,23 @@ final class MeliOAuthService
     /**
      * @return array{ok: bool, message: string, data?: array<string, mixed>}
      */
-    public function refreshAccessToken(Empresa $empresa): array
+    public function refreshAccessToken(LojaVirtualMeli $meli): array
     {
-        $refreshToken = trim((string) $empresa->param_meli_refresh_token);
+        $refreshToken = trim((string) $meli->refresh_token);
 
         if ($refreshToken === '') {
             return [
                 'ok' => false,
-                'message' => 'Empresa sem refresh token do Mercado Livre.',
+                'message' => 'Loja sem refresh token do Mercado Livre.',
             ];
         }
 
-        $credentials = $this->resolveCredentials($empresa);
+        $credentials = $this->resolveCredentials($meli);
 
         if ($credentials['client_id'] === '' || $credentials['client_secret'] === '') {
             return [
                 'ok' => false,
-                'message' => 'Client ID / Secret do Mercado Livre não configurados na empresa.',
+                'message' => 'Client ID / Secret do Mercado Livre não configurados na loja.',
             ];
         }
 
@@ -201,13 +202,13 @@ final class MeliOAuthService
     }
 
     /**
-     * Credenciais do app ML — somente cadastro da empresa (banco).
+     * Credenciais do app ML — somente cadastro da loja virtual (banco).
      *
      * @return array{client_id: string, client_secret: string, redirect_uri: string}
      */
-    public function resolveCredentials(?Empresa $empresa = null): array
+    public function resolveCredentials(?LojaVirtualMeli $meli = null): array
     {
-        $config = MeliEmpresaConfig::forEmpresa($empresa);
+        $config = MeliConfig::forMeli($meli);
 
         return [
             'client_id' => $config['client_id'],
@@ -233,7 +234,7 @@ final class MeliOAuthService
     /**
      * @return array{ok: bool, message: string, data?: array<string, mixed>}
      */
-    private function exchangeAuthorizationCode(Empresa $empresa, string $code, string $codeVerifier): array
+    private function exchangeAuthorizationCode(LojaVirtualMeli $meli, string $code, string $codeVerifier): array
     {
         if ($codeVerifier === '') {
             return [
@@ -242,7 +243,7 @@ final class MeliOAuthService
             ];
         }
 
-        $credentials = $this->resolveCredentials($empresa);
+        $credentials = $this->resolveCredentials($meli);
 
         $response = Http::asForm()
             ->acceptJson()

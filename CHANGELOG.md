@@ -1,21 +1,29 @@
 # Changelog — Unitec ERP
 
-## Próxima oficial (DEV consolidado — aguardando autorização para publicar)
+## 6.4.1.287 (oficial — canal `update`)
 
-Base atual: **6.4.1.286** no canal `update`.  
-App OS **1.0.7+13** homologado (canal próprio `unitec-os-app`; não faz parte do ZIP do ERP).
+Publicação oficial completa com o DEV consolidado (base 6.4.1.286). Hotfixes anteriores preservados (canal próprio).
+App OS (canal próprio `unitec-os-app`) não faz parte do ZIP do ERP.
 
-**Não publicar** pacote oficial / hotfix até autorização explícita. Não alterar App OS neste fechamento.
+### Devolução de Compra (auditoria completa)
+- Segurança, permissões e integridade: gravação/finalização/cancelamento/reabertura sob lock e releitura de situação; numeração própria; log de operações (`ErpOperacaoLog`).
+- Estoque: baixa e estorno exatos por depósito/lote (política de estorno); sem estorno inventado em devolução migrada sem movimento.
+- Financeiro: abatimento nas contas a pagar e reversão exata na reabertura; base da operação a partir da nota original.
+- NF-e de devolução: valores a partir do snapshot/XML da nota original (sem contar IPI/ST/desconto em duplicidade, proporcional em devolução parcial); bloqueio de transmissão de rascunho desatualizado ou sem conferência (fail-closed, tolerâncias de arredondamento).
+- Reabrir (F8) e Cancelar (F4): NF-e em rascunho nunca transmitido é descartada localmente (sem SEFAZ/certificado), desvinculada e oculta (status interno `descartada`); o número fica guardado e é marcado como inutilizado pela rotina de inutilização por faixa (F5). NF-e autorizada, em contingência ou com transmissão pendente bloqueia a operação.
+- Listagem: coluna "Nº Nota Compra" com visualizador da nota original (somente leitura), busca por Nº Nota Compra, alinhamento de colunas e desempenho (sem consulta por linha).
 
-### Delta novo desde 6.4.1.286 (entra na próxima oficial)
+### Lojas Virtuais / Marketplaces / Expedição
+- Mercado Livre movido para Lojas Virtuais; integração TikTok Shop direta (publicação de produtos, mídias, pedidos, NF-e, pacotes/expedição e repasses); coluna/ações de plataforma na Expedição.
+- Produtos: dimensões de embalagem. Novas migrations (aplicadas no login após confirmar a atualização).
 
-- Unitec OS API — histórico: filtros em `GET /api/v1/unitec-os/ordens`
+### Unitec OS API (já na base anterior ao fechamento)
+- Histórico: filtros em `GET /api/v1/unitec-os/ordens`
   (`cliente_id`, `cliente`, `equipamento`, `placa`, `excluir_id`), sempre dentro do `scopedQuery` (empresa + técnico).
 - Payload OS: campo `cliente_id` em `OrdemServicoApiPayload`.
 - Auth `/auth/login` e `/auth/me`: `empresa_nome`, `estoque_id`, `estoque_nome` para o cabeçalho do App OS.
-- Commit de referência: `206ef08d` (+ auth header fields).
 
-### Já publicado em 6.4.1.286 (manter no pacote FULL; clientes com 286 já têm)
+### Já publicado em 6.4.1.286 (mantido no pacote FULL; clientes com 286 já têm)
 
 - Reserva de peças de OS em `estoque_reservas` (`plataforma=os`) via `OsEstoqueReservaService`.
 - Migration `2026_12_10_140000_add_ordem_servico_to_estoque_reservas` (obrigatória se o cliente ainda não aplicou 286).
@@ -28,14 +36,6 @@ App OS **1.0.7+13** homologado (canal próprio `unitec-os-app`; não faz parte d
 
 - Faturamento, financeiro, NFC-e/NF-e/NFS-e, cancelar/reabrir OS: só ERP Filament.
 - Força de Vendas, Vendas Internas, Entregas e demais apps: canais/tabelas distintos; reservas compartilham a tabela com plataformas separadas (`mobile` vs `os`).
-
-### Checklist ao autorizar a próxima oficial
-
-1. Bump de `config/unitec.php` → `versao` (somente com autorização).
-2. Mover este bloco para a seção da nova versão no CHANGELOG.
-3. `scripts/criar-pacote-update.ps1` → `Unitec-ERP-Update.zip` + `.sha256`.
-4. `scripts/publicar-update-github.ps1` → release `update` (sem misturar hotfix).
-5. Confirmar no staging: migration de reservas presente; API Unitec OS com histórico.
 
 ## 6.4.1.286 (oficial — canal `update`)
 

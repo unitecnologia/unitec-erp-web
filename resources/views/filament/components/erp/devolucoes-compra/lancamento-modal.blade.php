@@ -13,10 +13,11 @@
 @if ($this->lancamentoModalOpen)
     <div
         class="erp-lookup-modal erp-devcompra-lancamento-modal"
-        wire:keydown.escape.window="closeLancamentoModal"
+        @if (! $this->compraSelecionarModalOpen) wire:keydown.escape.window="closeLancamentoModal" @endif
         x-data
         x-on:keydown.window="
             if (! $wire.lancamentoModalOpen) return;
+            if ($wire.compraSelecionarModalOpen) return;
             if (event.key === 'F2') { event.preventDefault(); $wire.saveLancamento(false); }
             if (event.key === 'F3') { event.preventDefault(); $wire.finalizeLancamento(); }
             if (event.ctrlKey && (event.key === 'Delete' || event.key === 'Del')) {

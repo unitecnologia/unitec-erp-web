@@ -314,6 +314,18 @@
                 <label for="pprod-peso">Peso (KG)</label>
                 <input id="pprod-peso" type="text" wire:model="data.peso_kg" data-mask="decimal3" data-erp-prod-enter class="erp-pcad-form__input erp-produtos-form__input--num">
             </div>
+            <div class="erp-produtos-form__cell erp-produtos-form__cell--dim-altura">
+                <label for="pprod-altura">Altura (CM)</label>
+                <input id="pprod-altura" type="text" wire:model="data.altura_cm" data-mask="money" inputmode="decimal" data-erp-prod-enter class="erp-pcad-form__input erp-produtos-form__input--num">
+            </div>
+            <div class="erp-produtos-form__cell erp-produtos-form__cell--dim-largura">
+                <label for="pprod-largura">Largura (CM)</label>
+                <input id="pprod-largura" type="text" wire:model="data.largura_cm" data-mask="money" inputmode="decimal" data-erp-prod-enter class="erp-pcad-form__input erp-produtos-form__input--num">
+            </div>
+            <div class="erp-produtos-form__cell erp-produtos-form__cell--dim-comprimento">
+                <label for="pprod-comprimento">Comprimento (CM)</label>
+                <input id="pprod-comprimento" type="text" wire:model="data.comprimento_cm" data-mask="money" inputmode="decimal" data-erp-prod-enter class="erp-pcad-form__input erp-produtos-form__input--num">
+            </div>
             <div class="erp-produtos-form__cell erp-produtos-form__cell--ncm">
                 <label for="pprod-ncm">NCM</label>
                 <input id="pprod-ncm" type="text" wire:model="data.ncm" wire:blur="syncNcmDescricaoFromCodigo" data-mask="digits" data-max-digits="8" maxlength="8" data-erp-prod-enter class="erp-pcad-form__input erp-produtos-form__input--ncm">

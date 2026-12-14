@@ -4,6 +4,7 @@ namespace App\Support\MercadoLivre;
 
 use App\Models\Empresa;
 use App\Models\ForcaVendasOrder;
+use App\Models\LojaVirtual;
 use App\Models\Pedido;
 use App\Models\PedidoItem;
 use App\Models\Person;
@@ -35,23 +36,23 @@ final class MeliOrderIngestService
      */
     public function ingestNotification(string $topic, string $resource, string $meliUserId): array
     {
-        $empresa = $this->resolveEmpresaByMeliUserId($meliUserId);
+        $loja = $this->resolveLojaByMeliUserId($meliUserId);
 
-        if (! $empresa) {
+        if (! $loja) {
             return [
                 'ok' => false,
-                'message' => 'Nenhuma empresa conectada ao usuário ML '.$meliUserId.'.',
+                'message' => 'Nenhuma loja Mercado Livre conectada ao usuário ML '.$meliUserId.'.',
             ];
         }
 
-        if (! $empresa->param_meli_habilitar) {
+        if (! $loja->ativo) {
             return [
                 'ok' => false,
-                'message' => 'Integração Mercado Livre desabilitada para a empresa.',
+                'message' => 'Integração Mercado Livre desabilitada para a loja.',
             ];
         }
 
-        $orderId = $this->resolveOrderIdFromNotification($topic, $resource, $empresa);
+        $orderId = $this->resolveOrderIdFromNotification($topic, $resource, $loja);
 
         if ($orderId === null) {
             return [
@@ -60,14 +61,25 @@ final class MeliOrderIngestService
             ];
         }
 
-        return $this->ingestOrder($empresa, $orderId);
+        return $this->ingestOrder($loja, $orderId);
     }
 
     /**
+     * Importa um pedido ML para a empresa dona da loja virtual conectada.
+     *
      * @return array{ok: bool, message: string, data?: array<string, mixed>}
      */
-    public function ingestOrder(Empresa $empresa, string|int $orderId): array
+    public function ingestOrder(LojaVirtual $loja, string|int $orderId): array
     {
+        $empresa = $loja->empresa;
+
+        if (! $empresa || ! $loja->meli) {
+            return [
+                'ok' => false,
+                'message' => 'Loja Mercado Livre sem empresa ou sem conexão.',
+            ];
+        }
+
         $meliOrderId = trim((string) $orderId);
 
         if ($meliOrderId === '') {
@@ -96,12 +108,12 @@ final class MeliOrderIngestService
             $existing->delete();
         }
 
-        $accessToken = $this->apiClient->accessTokenForEmpresa($empresa);
+        $accessToken = $this->apiClient->accessTokenFor($loja->meli);
 
         if ($accessToken === null) {
             return [
                 'ok' => false,
-                'message' => 'Token Mercado Livre indisponível para a empresa.',
+                'message' => 'Token Mercado Livre indisponível para a loja.',
             ];
         }
 
@@ -300,7 +312,7 @@ final class MeliOrderIngestService
             'message' => 'Pedido ML importado.',
             'data' => [
                 'forca_vendas_order_id' => $fvOrder->id,
-                'orcamento_id' => $orcamento->id,
+                'pedido_id' => $pedido->id,
                 'meli_order_id' => $meliOrderId,
                 'pending_items' => count($pendingItems),
             ],
@@ -423,7 +435,10 @@ final class MeliOrderIngestService
         ]);
     }
 
-    private function resolveEmpresaByMeliUserId(string $meliUserId): ?Empresa
+    /**
+     * Loja Mercado Livre conectada à conta ML (prefere a ativa quando houver mais de uma).
+     */
+    private function resolveLojaByMeliUserId(string $meliUserId): ?LojaVirtual
     {
         $meliUserId = trim($meliUserId);
 
@@ -431,13 +446,16 @@ final class MeliOrderIngestService
             return null;
         }
 
-        return Empresa::query()
-            ->where('param_meli_habilitar', true)
-            ->where('param_meli_user_id', $meliUserId)
+        return LojaVirtual::query()
+            ->where('plataforma', LojaVirtual::PLATAFORMA_MERCADO_LIVRE)
+            ->whereHas('meli', static fn ($q) => $q->where('user_id', $meliUserId)->whereNotNull('access_token'))
+            ->with(['meli', 'empresa'])
+            ->orderByDesc('ativo')
+            ->orderBy('id')
             ->first();
     }
 
-    private function resolveOrderIdFromNotification(string $topic, string $resource, Empresa $empresa): ?string
+    private function resolveOrderIdFromNotification(string $topic, string $resource, LojaVirtual $loja): ?string
     {
         $topic = strtolower(trim($topic));
         $resource = trim($resource);
@@ -457,7 +475,7 @@ final class MeliOrderIngestService
                 return null;
             }
 
-            $token = $this->apiClient->accessTokenForEmpresa($empresa);
+            $token = $loja->meli ? $this->apiClient->accessTokenFor($loja->meli) : null;
 
             if ($token === null) {
                 return null;

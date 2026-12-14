@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 #[Fillable([
     'empresa_id',
@@ -94,14 +95,52 @@ class DevolucaoCompra extends Model
         return $this->situacao === self::SITUACAO_ABERTA;
     }
 
+    /** Chave da sequência em venda_numero_sequencias (numeração global, como sempre foi). */
+    public const SEQUENCIA_CHAVE = 'devolucao_compra';
+
+    /**
+     * Próximo número (global, sem zeros à esquerda: max + 1, como antes).
+     *
+     * Reserva pela linha da sequência com lock (mesmo padrão de CargaNumeroService):
+     * gravações simultâneas esperam o commit da anterior e não repetem o número.
+     * O MAX é uma única agregação no banco — não carrega os registros.
+     * Quando chamado dentro de uma transação (gravação), o lock vale até o commit.
+     */
     public static function nextNumero(): string
     {
-        $max = static::query()
-            ->pluck('numero')
-            ->map(fn (?string $numero): int => (int) preg_replace('/\D/', '', (string) $numero))
-            ->max();
+        return DB::transaction(function (): string {
+            $agora = now();
 
-        return (string) (($max ?? 0) + 1);
+            DB::table('venda_numero_sequencias')->insertOrIgnore([
+                'chave' => self::SEQUENCIA_CHAVE,
+                'ultimo_numero' => 0,
+                'created_at' => $agora,
+                'updated_at' => $agora,
+            ]);
+
+            $sequencia = DB::table('venda_numero_sequencias')
+                ->where('chave', self::SEQUENCIA_CHAVE)
+                ->lockForUpdate()
+                ->first();
+
+            // Nunca abaixo do maior número já gravado (inclui importados/legado e canceladas).
+            $proximo = max((int) ($sequencia->ultimo_numero ?? 0), static::maxNumeroExistente()) + 1;
+
+            DB::table('venda_numero_sequencias')
+                ->where('chave', self::SEQUENCIA_CHAVE)
+                ->update(['ultimo_numero' => $proximo, 'updated_at' => now()]);
+
+            return (string) $proximo;
+        });
+    }
+
+    public static function maxNumeroExistente(): int
+    {
+        $expr = DB::connection()->getDriverName() === 'sqlite'
+            ? 'MAX(CAST(numero AS INTEGER))'
+            : 'MAX(CAST(numero AS UNSIGNED))';
+
+        return max(0, (int) (static::query()->toBase()->selectRaw("{$expr} as max_numero")->value('max_numero') ?? 0));
     }
 
     public function empresa(): BelongsTo

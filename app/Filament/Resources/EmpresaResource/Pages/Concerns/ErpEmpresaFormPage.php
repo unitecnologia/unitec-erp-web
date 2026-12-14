@@ -44,7 +44,6 @@ trait ErpEmpresaFormPage
     use ManagesEmpresaLookup;
     use ManagesEmpresaPortalContadorLog;
     use ManagesEmpresaPortalContadorVinculo;
-    use ManagesEmpresaMercadoLivreVinculo;
     use NormalizesErpUppercaseFormData;
 
     public function getHeading(): string | Htmlable | null
@@ -324,13 +323,9 @@ trait ErpEmpresaFormPage
         $merged = $this->normalizeEmpresaConsultaPlacaFormData($merged);
         $merged = $this->normalizeEmpresaPixSecretsFormData($merged);
         $merged = $this->normalizeEmpresaDocumentFormData($merged);
-        $merged = $this->normalizeEmpresaMercadoLivreFormData($merged);
 
-        // Alias legado meli_env_* (se ainda vier do front) e parâmetros fiscais removidos.
+        // Parâmetros fiscais removidos. (Mercado Livre agora vive em Lojas Virtuais.)
         unset(
-            $merged['meli_env_is_hub'],
-            $merged['meli_env_app_url'],
-            $merged['meli_env_hub_url'],
             $merged['param_fiscal_enviar_email_nfe'],
             $merged['param_fiscal_usar_credito_icms'],
             $merged['param_fiscal_recolhe_fcp'],
@@ -385,65 +380,6 @@ trait ErpEmpresaFormPage
         }
 
         return $digits;
-    }
-
-    /**
-     * Normaliza config ML para gravar no banco (empresas).
-     *
-     * @param  array<string, mixed>  $data
-     * @return array<string, mixed>
-     */
-    protected function normalizeEmpresaMercadoLivreFormData(array $data): array
-    {
-        // Compat: UI meli_env_* → colunas param_meli_* (banco).
-        if (array_key_exists('meli_env_is_hub', $data)) {
-            $data['param_meli_is_hub'] = filter_var($data['meli_env_is_hub'], FILTER_VALIDATE_BOOL);
-        }
-
-        if (array_key_exists('meli_env_app_url', $data)) {
-            $data['param_meli_app_url'] = rtrim(trim((string) ($data['meli_env_app_url'] ?? '')), '/') ?: null;
-        } elseif (array_key_exists('param_meli_app_url', $data)) {
-            $data['param_meli_app_url'] = rtrim(trim((string) ($data['param_meli_app_url'] ?? '')), '/') ?: null;
-        }
-
-        if (array_key_exists('meli_env_hub_url', $data)) {
-            $data['param_meli_hub_url'] = rtrim(trim((string) ($data['meli_env_hub_url'] ?? '')), '/') ?: null;
-        } elseif (array_key_exists('param_meli_hub_url', $data)) {
-            $data['param_meli_hub_url'] = rtrim(trim((string) ($data['param_meli_hub_url'] ?? '')), '/') ?: null;
-        }
-
-        foreach (['param_meli_client_id', 'param_meli_redirect_uri'] as $field) {
-            if (array_key_exists($field, $data)) {
-                $data[$field] = trim((string) ($data[$field] ?? '')) ?: null;
-            }
-        }
-
-        // Não apagar segredos/tokens se o formulário veio em branco.
-        $record = property_exists($this, 'record') && $this->record instanceof Empresa
-            ? $this->record
-            : null;
-
-        foreach ([
-            'param_meli_client_secret',
-            'param_meli_access_token',
-            'param_meli_refresh_token',
-        ] as $secretField) {
-            if (! array_key_exists($secretField, $data)) {
-                continue;
-            }
-
-            if (filled($data[$secretField])) {
-                continue;
-            }
-
-            if ($record && filled($record->{$secretField} ?? null)) {
-                unset($data[$secretField]);
-            } else {
-                $data[$secretField] = null;
-            }
-        }
-
-        return $data;
     }
 
     /**

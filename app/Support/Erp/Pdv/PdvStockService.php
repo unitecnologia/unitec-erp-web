@@ -121,6 +121,7 @@ final class PdvStockService
         ?int $estoqueId = null,
         array $visited = [],
         ?PdvComposicaoSelecao $composicaoSelecao = null,
+        ?\App\Models\Empresa $empresaPolitica = null,
     ): ?string {
         if (! $product->is_composicao) {
             return null;
@@ -160,6 +161,7 @@ final class PdvStockService
                     $estoqueId,
                     $visited,
                     PdvComposicaoSelecao::vazia(),
+                    $empresaPolitica,
                 );
 
                 if ($erro) {
@@ -169,7 +171,7 @@ final class PdvStockService
                 continue;
             }
 
-            if (EstoqueNegativoPolicy::ativo()
+            if (EstoqueNegativoPolicy::ativo($empresaPolitica)
                 && $this->saldos->fisico((int) $comp->id, $estoqueId) < $qtdNecessaria
             ) {
                 return 'Estoque insuficiente do componente: ' . $comp->descricao;
@@ -180,7 +182,7 @@ final class PdvStockService
                 if (! $lotes->possuiLotes($comp)) {
                     return 'Componente "'.$comp->descricao.'" controla lote/validade sem lotes cadastrados.';
                 }
-                if (EstoqueNegativoPolicy::ativo()) {
+                if (EstoqueNegativoPolicy::ativo($empresaPolitica)) {
                     $saldoLotes = $lotes->saldoDisponivel($comp);
                     if ($saldoLotes + 0.0005 < $qtdNecessaria) {
                         return 'Estoque por lote insuficiente do componente: '.$comp->descricao

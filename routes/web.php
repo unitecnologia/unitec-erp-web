@@ -3,6 +3,8 @@
 use App\Http\Controllers\Erp\AjusteEstoqueListagemReportController;
 use App\Http\Controllers\Erp\BoletoPdfReportController;
 use App\Http\Controllers\Erp\AtualizacaoProgressController;
+use App\Http\Controllers\Erp\TiktokMidiaUploadController;
+use App\Http\Controllers\Erp\TiktokMidiaVisualizarController;
 use App\Http\Controllers\Erp\ComissaoVendedoresReportController;
 use App\Http\Controllers\Erp\CompraDanfeReportController;
 use App\Http\Controllers\Erp\NotaFornecedorDanfeReportController;
@@ -69,6 +71,7 @@ use App\Http\Controllers\Erp\VendasGeralFiltrosController;
 use App\Http\Controllers\Erp\VendaListagemReportController;
 use App\Http\Controllers\Erp\PublicStorageFileController;
 use App\Http\Controllers\OAuth\MeliHubOAuthController;
+use App\Http\Controllers\OAuth\TiktokOAuthController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -87,6 +90,11 @@ Route::middleware('web')->group(function (): void {
         ->name('meli.hub.oauth.callback');
 });
 
+// TikTok Shop: Redirect URL do app do cliente (Partner Center) → {URL do ERP}/integracoes/tiktok/callback.
+// Sem login: o `state` (aleatório, uso único, 30 min) criado ao clicar em Conectar é a prova de posse.
+Route::middleware(['web', 'throttle:30,1'])->get('/integracoes/tiktok/callback', [TiktokOAuthController::class, 'callback'])
+    ->name('tiktok.oauth.callback');
+
 // Pulso do painel de Mesas do PDV: sem sessão (credencial HMAC) para não regravar o cupom em paralelo.
 Route::match(['get', 'post'], '/admin/erp/pdv-mesas/pulso', PdvMesasPulsoController::class)
     ->withoutMiddleware([
@@ -97,6 +105,17 @@ Route::match(['get', 'post'], '/admin/erp/pdv-mesas/pulso', PdvMesasPulsoControl
     ->name('erp.pdv.mesas.pulso');
 
 Route::middleware(['web', 'auth'])->group(function (): void {
+    // TikTok Shop: fotos/vídeo extras do computador, em blocos, só como arquivo temporário (publicação de produtos).
+    Route::post('/admin/erp/tiktok/midia', TiktokMidiaUploadController::class)
+        ->middleware('throttle:600,1')
+        ->name('erp.tiktok.midia');
+    // Visualização (miniatura ou arquivo completo sob demanda) e capa do vídeo.
+    Route::get('/admin/erp/tiktok/midia/ver', [TiktokMidiaVisualizarController::class, 'ver'])
+        ->middleware('throttle:300,1')
+        ->name('erp.tiktok.midia.ver');
+    Route::post('/admin/erp/tiktok/midia/capa', [TiktokMidiaVisualizarController::class, 'capa'])
+        ->middleware('throttle:60,1')
+        ->name('erp.tiktok.midia.capa');
     Route::get('/admin/erp/atualizacao-progress', AtualizacaoProgressController::class)
         ->name('erp.atualizacao.progress');
     Route::get('/admin/erp/warm-urls', ErpWarmUrlsController::class)
@@ -304,6 +323,9 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::get('/admin/reports/expedicao-retirada/{entrega}', ExpedicaoRetiradaReportController::class)
         ->middleware('erp.permission:logistica.print')
         ->name('erp.reports.expedicao-retirada');
+    Route::get('/admin/expedicao/tiktok/etiqueta/{token}', \App\Http\Controllers\Erp\ExpedicaoTiktokEtiquetaController::class)
+        ->middleware('erp.permission:logistica.print')
+        ->name('erp.expedicao.tiktok-etiqueta');
     Route::get('/admin/reports/carga-romaneio/{carga}', CargaRomaneioReportController::class)
         ->middleware('erp.permission:cargas.print')
         ->name('erp.reports.carga-romaneio');

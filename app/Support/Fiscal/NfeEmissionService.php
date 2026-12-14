@@ -7,6 +7,7 @@ use App\Models\Nfe;
 use App\Models\NfeEvento;
 use App\Models\VendasParametro;
 use App\Support\ContadorCloud\ContadorCloudPortalHookService;
+use App\Support\Erp\Nfe\NfeDevolucaoCompraService;
 use App\Support\Erp\Nfe\NfeEstoqueService;
 use App\Support\Erp\Nfe\NfeEventoLogger;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
@@ -26,6 +27,16 @@ final class NfeEmissionService
      */
     public function transmitir(Nfe $nfe, Empresa $empresa, ?callable $onProgress = null): Nfe
     {
+        // NF-e de devolução de compra: só transmite se o rascunho ainda confere com a devolução
+        // finalizada (vale para qualquer tela/lote que chegue aqui, não só o modal da NF-e).
+        if ((int) ($nfe->devolucao_compra_id ?? 0) > 0) {
+            $motivo = app(NfeDevolucaoCompraService::class)->motivoBloqueioTransmissao($nfe);
+
+            if ($motivo !== null) {
+                throw new FiscalEngineException($motivo);
+            }
+        }
+
         $vendaId = (int) ($nfe->venda_id ?? 0);
 
         if ($vendaId <= 0) {

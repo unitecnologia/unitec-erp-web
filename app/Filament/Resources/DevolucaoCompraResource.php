@@ -5,7 +5,9 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\DevolucaoCompraResource\Pages;
 use App\Models\DevolucaoCompra;
 use App\Support\Erp\ErpAccess;
+use App\Support\Erp\ErpContext;
 use BackedEnum;
+use Illuminate\Database\Eloquent\Builder;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -34,6 +36,17 @@ class DevolucaoCompraResource extends Resource
     public static function canAccess(): bool
     {
         return ErpAccess::currentCan('devolucoes_compra.access');
+    }
+
+    /**
+     * Isolamento por empresa em qualquer consulta do resource (lista, ações, registros).
+     */
+    public static function getEloquentQuery(): Builder
+    {
+        $query = parent::getEloquentQuery();
+        $empresaId = ErpContext::currentEmpresaId();
+
+        return $empresaId ? $query->where('empresa_id', $empresaId) : $query;
     }
 
     public static function form(Schema $schema): Schema
@@ -71,6 +84,11 @@ class DevolucaoCompraResource extends Resource
                     ->placeholder('—')
                     ->alignCenter()
                     ->weight(FontWeight::SemiBold),
+                ViewColumn::make('nota_compra')
+                    ->label('Nº Nota Compra')
+                    ->view('filament.components.erp.devolucoes-compra.columns.nota-compra')
+                    ->alignCenter()
+                    ->disabledClick(),
                 TextColumn::make('fornecedor_nome')
                     ->label('Fornecedor')
                     ->state(fn (DevolucaoCompra $record): string => mb_strtoupper($record->fornecedorNome(), 'UTF-8'))

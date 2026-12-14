@@ -26,8 +26,6 @@ final class ErpOperacaoAuditoria
         'resp_tecnico_csrt',
         'param_consulta_placa_token',
         'param_tef_supertef_softhouse_token',
-        'param_meli_access_token',
-        'param_meli_refresh_token',
         'cliente_chave',
         'softhouse_token',
         'tef_extra',

@@ -6,6 +6,9 @@ use App\Filament\Concerns\InteractsWithErpListPage;
 use App\Filament\Concerns\InteractsWithErpSimpleListPage;
 use App\Filament\Resources\LojaVirtualResource;
 use App\Filament\Resources\LojaVirtualResource\Pages\Concerns\ManagesLojaVirtualFormModal;
+use App\Filament\Resources\LojaVirtualResource\Pages\Concerns\ManagesLojaVirtualMercadoLivre;
+use App\Filament\Resources\LojaVirtualResource\Pages\Concerns\ManagesLojaVirtualTiktok;
+use App\Filament\Resources\LojaVirtualResource\Pages\Concerns\ManagesLojaVirtualTiktokPublicacao;
 use App\Support\Erp\ErpScreen;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\EmbeddedTable;
@@ -20,6 +23,9 @@ class ListLojasVirtuais extends ListRecords
     use InteractsWithErpListPage;
     use InteractsWithErpSimpleListPage;
     use ManagesLojaVirtualFormModal;
+    use ManagesLojaVirtualMercadoLivre;
+    use ManagesLojaVirtualTiktok;
+    use ManagesLojaVirtualTiktokPublicacao;
 
     protected static string $resource = LojaVirtualResource::class;
 
@@ -36,6 +42,7 @@ class ListLojasVirtuais extends ListRecords
         parent::mount();
 
         ErpScreen::set('Lojas Virtuais');
+        $this->notificarRetornoOAuthMeli();
     }
 
     protected static function erpListPageClass(): string

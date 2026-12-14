@@ -291,11 +291,49 @@ class ListNfes extends ListRecords
             if ($nfe) {
                 $this->loadNfeIntoModal($nfe);
 
-                Notification::make()
-                    ->title('NF-e de devolução reaberta.')
-                    ->body('Já existia um rascunho aberto. Revise os dados e transmita a nota.')
-                    ->success()
-                    ->send();
+                $finalizada = $devolucao->situacao === DevolucaoCompra::SITUACAO_FINALIZADA;
+                $confere = ! $finalizada || $service->motivoDesatualizado($nfe, $devolucao) === null;
+
+                if (! $finalizada) {
+                    Notification::make()
+                        ->title('Devolução não finalizada.')
+                        ->body('O rascunho segue vinculado, mas só poderá ser transmitido depois de finalizar a devolução novamente.')
+                        ->warning()
+                        ->send();
+                } elseif (! $confere) {
+                    // Rascunho ficou defasado (devolução reaberta e alterada): usa os itens atuais da devolução.
+                    try {
+                        $payload = $service->montarPayload($devolucao);
+                        $this->nfeModalRows = $payload['rows'];
+                        // Tipo (troca em garantia) muda finalidade/CFOP/natureza; observação refaz a origem.
+                        $this->nfeForm['finalidade'] = $payload['finalidade'];
+                        $this->nfeForm['natureza_operacao'] = $payload['natureza_operacao'];
+                        $this->nfeForm['obs_contribuinte'] = mb_strtoupper((string) $payload['obs_contribuinte'], 'UTF-8');
+                        $this->recalculateNfeTotais();
+
+                        Notification::make()
+                            ->title('Itens do rascunho atualizados.')
+                            ->body('A devolução foi alterada depois que o rascunho foi criado. Os itens foram refeitos conforme a devolução atual; revise antes de transmitir.')
+                            ->warning()
+                            ->send();
+                    } catch (\Throwable $exception) {
+                        $this->closeNfeModal();
+
+                        Notification::make()
+                            ->title('Rascunho divergente da devolução.')
+                            ->body($exception->getMessage())
+                            ->warning()
+                            ->send();
+
+                        return;
+                    }
+                } else {
+                    Notification::make()
+                        ->title('NF-e de devolução reaberta.')
+                        ->body('Já existia um rascunho aberto. Revise os dados e transmita a nota.')
+                        ->success()
+                        ->send();
+                }
 
                 $this->dispatch('erp-nfe-focus-item-codigo');
 

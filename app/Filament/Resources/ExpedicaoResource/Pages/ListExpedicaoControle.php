@@ -12,7 +12,11 @@ use App\Support\Erp\ErpScreen;
 use App\Support\Erp\ErpTimezone;
 use App\Support\Erp\Expedicao\ExpedicaoConfig;
 use App\Support\Logistica\ExpedicaoService;
+use App\Support\TikTokShop\TiktokExpedicaoService;
 use Filament\Notifications\Notification;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Auth;
+use App\Support\Erp\Expedicao\ExpedicaoPlataformas;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\EmbeddedTable;
 use Filament\Schemas\Components\View;
@@ -53,6 +57,23 @@ class ListExpedicaoControle extends ListRecords
     public int $limitePedidosAvisoMax = 0;
 
     public ?string $selecionadoLimitePendente = null;
+
+    /** Entrega cujo modal de ações da plataforma está aberto (null = fechado). */
+    public ?int $acoesEntregaId = null;
+
+    /** Escolha do método de envio/coleta TikTok, dentro do modal de ações. */
+    public bool $tiktokEnvioModalAberto = false;
+
+    /**
+     * Histórico de rastreamento do pedido aberto no modal (consulta sob demanda; zera ao abrir/fechar o modal).
+     *
+     * @var list<array{data: string, hora: string, descricao: string}>
+     */
+    public array $rastreioEventos = [];
+
+    public ?string $rastreioMensagem = null;
+
+    public bool $rastreioConsultado = false;
 
     public function mount(): void
     {
@@ -171,6 +192,7 @@ class ListExpedicaoControle extends ListRecords
                 View::make('filament.components.erp.expedicao.controle-screen'),
                 EmbeddedTable::make()->columnSpanFull(),
                 View::make('filament.components.erp.expedicao.controle-footer'),
+                View::make('filament.components.erp.expedicao.acoes-modal'),
             ]);
     }
 
@@ -271,6 +293,274 @@ class ListExpedicaoControle extends ListRecords
         (new ExpedicaoService())->iniciarSessao($ids);
 
         $this->redirect(ExpedicaoBipagemPage::getUrl(['ids' => implode(',', $ids)]));
+    }
+
+    // ---- TikTok Shop (só pedidos dessa plataforma; as demais vendas não passam por aqui) ----------------------------
+
+    // ---- Plataformas (coluna Plataforma + modal de ações; a grade só identifica, o detalhe carrega ao abrir) ----------
+
+    /**
+     * Plataforma de cada linha da página (entrega => chave), em uma consulta curta. Não lê NF-e, pacotes nem payload.
+     *
+     * @return array<int, string>
+     */
+    #[Computed]
+    public function plataformasDaPagina(): array
+    {
+        return app(ExpedicaoPlataformas::class)->identificar($this->getTableRecords());
+    }
+
+    /**
+     * Decide se as colunas Plataforma/Ações existem. Não pode usar `plataformasDaPagina` (lê as linhas da tabela):
+     * a coluna é avaliada durante a montagem da tabela e causaria acesso recursivo à propriedade computada.
+     */
+    public function temPlataformaNaPagina(): bool
+    {
+        return ExpedicaoPlataformas::existeNoErp();
+    }
+
+    public function abrirAcoesPlataforma(int $entregaId): void
+    {
+        $entrega = ExpedicaoResource::getEloquentQuery()->whereKey($entregaId)->first(['id', 'venda_id']);
+
+        if (! $entrega instanceof Entrega || ! isset(app(ExpedicaoPlataformas::class)->identificar([$entrega])[$entrega->id])) {
+            return;
+        }
+
+        $this->tiktokEnvioModalAberto = false;
+        $this->limparRastreio();
+        $this->acoesEntregaId = (int) $entrega->id;
+        unset($this->tiktokAcao, $this->acoesEntrega);
+    }
+
+    public function fecharAcoesPlataforma(): void
+    {
+        $this->acoesEntregaId = null;
+        $this->tiktokEnvioModalAberto = false;
+        $this->limparRastreio();
+        unset($this->tiktokAcao, $this->acoesEntrega);
+    }
+
+    private function limparRastreio(): void
+    {
+        $this->rastreioEventos = [];
+        $this->rastreioMensagem = null;
+        $this->rastreioConsultado = false;
+    }
+
+    /** Histórico de rastreamento do pedido aberto no modal: 1 consulta por clique, sem gravar nem agendar nada. */
+    public function consultarRastreioTiktok(): void
+    {
+        $entrega = $this->entregasTiktokMarcadas()->first();
+
+        if (! $entrega instanceof Entrega) {
+            $this->rastreioMensagem = 'Abra as ações de um pedido TikTok.';
+            $this->rastreioConsultado = true;
+
+            return;
+        }
+
+        try {
+            $r = app(TiktokExpedicaoService::class)->historicoRastreamento($entrega);
+        } catch (\Throwable) {
+            $r = ['ok' => false, 'message' => 'Falha inesperada ao consultar o rastreamento.'];
+        }
+
+        $this->rastreioEventos = $r['ok'] ? ($r['eventos'] ?? []) : [];
+        $this->rastreioMensagem = $r['message'];
+        $this->rastreioConsultado = true;
+    }
+
+    /**
+     * Contexto TikTok (NF-e, pacote, transportadora, rastreio) do pedido aberto no modal. Só é consultado com o modal
+     * aberto (a vista lê esta propriedade apenas dentro do modal); as operações abaixo agem sobre esta única entrega.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    #[Computed]
+    public function tiktokAcao(): array
+    {
+        if ($this->acoesEntregaId === null) {
+            return [];
+        }
+
+        return app(TiktokExpedicaoService::class)->contextos(Entrega::query()->whereKey($this->acoesEntregaId)->get(['id', 'venda_id']));
+    }
+
+    /** Cabeçalho do modal (número e cliente), lido só com o modal aberto. */
+    #[Computed]
+    public function acoesEntrega(): ?Entrega
+    {
+        return $this->acoesEntregaId === null
+            ? null
+            : Entrega::query()->with('venda:id,numero')->whereKey($this->acoesEntregaId)->first(['id', 'venda_id', 'cliente_nome', 'status']);
+    }
+
+    /** @return Collection<int, Entrega> */
+    private function entregasTiktokMarcadas(): Collection
+    {
+        $ids = array_keys($this->tiktokAcao);
+
+        return $ids === [] ? new Collection : Entrega::query()->whereIn('id', $ids)->orderBy('id')->get();
+    }
+
+    public function pedirEnvioTiktok(): void
+    {
+        if (! ErpAccess::currentCan('logistica.update')) {
+            Notification::make()->title('Sem permissão.')->danger()->send();
+
+            return;
+        }
+
+        if ($this->tiktokAcao === []) {
+            Notification::make()->title('Abra as ações de um pedido TikTok.')->warning()->send();
+
+            return;
+        }
+
+        $this->tiktokEnvioModalAberto = true;
+    }
+
+    public function fecharEnvioTiktok(): void
+    {
+        $this->tiktokEnvioModalAberto = false;
+    }
+
+    /** @param string $metodo PICKUP (coleta) ou DROP_OFF (entrega na agência) */
+    public function solicitarEnvioTiktok(string $metodo): void
+    {
+        $this->tiktokEnvioModalAberto = false;
+
+        if (! ErpAccess::currentCan('logistica.update')) {
+            Notification::make()->title('Sem permissão.')->danger()->send();
+
+            return;
+        }
+
+        $servico = app(TiktokExpedicaoService::class);
+        $ok = [];
+        $falhas = [];
+
+        foreach ($this->entregasTiktokMarcadas() as $entrega) {
+            try {
+                $r = $servico->solicitarEnvio($entrega, $metodo);
+            } catch (\Throwable) {
+                $r = ['ok' => false, 'message' => 'Pedido '.$entrega->numero.': falha inesperada ao solicitar o envio.'];
+            }
+
+            $r['ok'] ? $ok[] = $r['message'] : $falhas[] = $r['message'];
+        }
+
+        $this->notificarLote($ok, $falhas);
+    }
+
+    public function imprimirEtiquetaTiktok(): void
+    {
+        if (! ErpAccess::currentCan('logistica.print')) {
+            Notification::make()->title('Sem permissão para imprimir.')->danger()->send();
+
+            return;
+        }
+
+        // Mesma regra do botão: etiqueta só depois do envio/coleta solicitado (use Atualizar se foi pedido fora do ERP).
+        if (! collect($this->tiktokAcao)->contains(fn (array $c): bool => (bool) ($c['etiqueta_apta'] ?? false))) {
+            Notification::make()->title('A etiqueta só fica disponível depois de solicitar o envio ou a coleta.')->warning()->send();
+
+            return;
+        }
+
+        $servico = app(TiktokExpedicaoService::class);
+        $entregas = $this->entregasTiktokMarcadas()->take(5);
+        $ok = [];
+        $falhas = [];
+        $urls = [];
+
+        foreach ($entregas as $entrega) {
+            try {
+                $r = $servico->etiqueta($entrega, (int) Auth::id());
+            } catch (\Throwable) {
+                $r = ['ok' => false, 'message' => 'Pedido '.$entrega->numero.': falha inesperada ao obter a etiqueta.'];
+            }
+
+            if ($r['ok'] && isset($r['token'])) {
+                $urls[] = route('erp.expedicao.tiktok-etiqueta', ['token' => $r['token']]);
+                $ok[] = $r['message'];
+            } else {
+                $falhas[] = $r['message'];
+            }
+        }
+
+        foreach ($urls as $url) {
+            $this->js('window.open('.\Illuminate\Support\Js::from($url).", '_blank')");
+        }
+
+        $this->notificarLote($urls === [] ? [] : [count($urls) === 1 ? 'Etiqueta aberta para impressão.' : count($urls).' etiquetas abertas para impressão.'], $falhas);
+        unset($this->plataformasDaPagina, $this->tiktokAcao);
+    }
+
+    public function atualizarTiktok(): void
+    {
+        $r = app(TiktokExpedicaoService::class)->atualizar($this->entregasTiktokMarcadas());
+
+        unset($this->plataformasDaPagina, $this->tiktokAcao);
+        $r['ok'] ? $this->notificarLote([$r['message']], []) : $this->notificarLote([], [$r['message']]);
+    }
+
+    public function reenviarNfeTiktok(): void
+    {
+        if (! ErpAccess::currentCan('logistica.update')) {
+            Notification::make()->title('Sem permissão.')->danger()->send();
+
+            return;
+        }
+
+        $servico = app(TiktokExpedicaoService::class);
+        $ok = [];
+        $falhas = [];
+        $tentou = false;
+
+        foreach ($this->entregasTiktokMarcadas() as $entrega) {
+            $codigo = $this->tiktokAcao[(int) $entrega->getKey()]['nfe']['codigo'] ?? '';
+
+            if (! in_array($codigo, ['rejeitada', 'erro'], true)) {
+                continue;
+            }
+
+            $tentou = true;
+
+            try {
+                $r = $servico->reenviarNfe($entrega);
+            } catch (\Throwable) {
+                $r = ['ok' => false, 'message' => 'Pedido '.$entrega->numero.': falha inesperada ao reenviar a NF-e.'];
+            }
+
+            $r['ok'] ? $ok[] = $r['message'] : $falhas[] = $r['message'];
+        }
+
+        if (! $tentou) {
+            $falhas[] = 'Nenhum pedido selecionado com NF-e rejeitada ou com erro.';
+        }
+
+        unset($this->plataformasDaPagina, $this->tiktokAcao);
+        $this->notificarLote($ok, $falhas);
+    }
+
+    /**
+     * @param  list<string>  $ok
+     * @param  list<string>  $falhas
+     */
+    private function notificarLote(array $ok, array $falhas): void
+    {
+        if ($ok !== []) {
+            Notification::make()->title(implode(' | ', array_slice($ok, 0, 3)))->success()->send();
+        }
+
+        if ($falhas !== []) {
+            Notification::make()->title(implode(' | ', array_slice($falhas, 0, 3)))->warning()->send();
+        }
+
+        unset($this->plataformasDaPagina, $this->tiktokAcao);
+        $this->resetTable();
     }
 
     public function refreshTable(): void

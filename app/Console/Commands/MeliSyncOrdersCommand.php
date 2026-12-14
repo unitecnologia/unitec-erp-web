@@ -2,7 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Empresa;
+use App\Models\LojaVirtual;
 use App\Support\MercadoLivre\MeliApiClient;
 use App\Support\MercadoLivre\MeliOrderIngestService;
 use Illuminate\Console\Command;
@@ -13,42 +13,44 @@ class MeliSyncOrdersCommand extends Command
 {
     protected $signature = 'erp:meli-sync-orders {--empresa= : ID da empresa} {--limit=30}';
 
-    protected $description = 'Busca pedidos recentes do Mercado Livre (útil para clientes sem webhook público)';
+    protected $description = 'Busca pedidos recentes do Mercado Livre das lojas virtuais conectadas (útil para clientes sem webhook público)';
 
     public function handle(MeliApiClient $api, MeliOrderIngestService $ingest): int
     {
         $empresaId = $this->option('empresa');
         $limit = max(1, min(50, (int) $this->option('limit')));
 
-        $query = Empresa::query()
-            ->where('param_meli_habilitar', true)
-            ->whereNotNull('param_meli_access_token')
-            ->where('param_meli_access_token', '!=', '');
+        $query = LojaVirtual::query()
+            ->where('plataforma', LojaVirtual::PLATAFORMA_MERCADO_LIVRE)
+            ->where('ativo', true)
+            ->whereHas('meli', static fn ($q) => $q->whereNotNull('access_token'))
+            ->with(['meli', 'empresa']);
 
         if (filled($empresaId)) {
-            $query->whereKey((int) $empresaId);
+            $query->where('empresa_id', (int) $empresaId);
         }
 
-        $empresas = $query->get();
+        $lojas = $query->get();
 
-        if ($empresas->isEmpty()) {
-            $this->warn('Nenhuma empresa com Mercado Livre conectado.');
+        if ($lojas->isEmpty()) {
+            $this->warn('Nenhuma loja virtual com Mercado Livre conectado.');
 
             return self::SUCCESS;
         }
 
         $imported = 0;
 
-        foreach ($empresas as $empresa) {
-            $token = $api->accessTokenForEmpresa($empresa);
+        foreach ($lojas as $loja) {
+            $meli = $loja->meli;
+            $token = $api->accessTokenFor($meli);
 
             if ($token === null) {
-                $this->warn("Empresa {$empresa->id}: token indisponível.");
+                $this->warn("Loja {$loja->id} (empresa {$loja->empresa_id}): token indisponível.");
 
                 continue;
             }
 
-            $sellerId = trim((string) $empresa->param_meli_user_id);
+            $sellerId = trim((string) $meli->user_id);
 
             if ($sellerId === '') {
                 $me = $api->getMe($token);
@@ -56,7 +58,7 @@ class MeliSyncOrdersCommand extends Command
             }
 
             if ($sellerId === '') {
-                $this->warn("Empresa {$empresa->id}: sem user_id ML.");
+                $this->warn("Loja {$loja->id}: sem user_id ML.");
 
                 continue;
             }
@@ -71,9 +73,10 @@ class MeliSyncOrdersCommand extends Command
                 ]);
 
             if (! $response->successful()) {
-                $this->error("Empresa {$empresa->id}: falha na busca de pedidos.");
+                $this->error("Loja {$loja->id}: falha na busca de pedidos.");
                 Log::warning('meli.sync.search_failed', [
-                    'empresa_id' => $empresa->id,
+                    'loja_virtual_id' => $loja->id,
+                    'empresa_id' => $loja->empresa_id,
                     'body' => $response->json(),
                 ]);
 
@@ -93,9 +96,10 @@ class MeliSyncOrdersCommand extends Command
                     continue;
                 }
 
-                $result = $ingest->ingestOrder($empresa, $orderId);
+                $result = $ingest->ingestOrder($loja, $orderId);
 
-                if (($result['ok'] ?? false) && empty($result['data']['duplicado'])) {
+                // Só conta pedido realmente criado (ignorados por status e duplicados não entram).
+                if (($result['ok'] ?? false) && empty($result['data']['duplicado']) && isset($result['data']['forca_vendas_order_id'])) {
                     $imported++;
                     $this->line("Importado ML #{$orderId}");
                 }

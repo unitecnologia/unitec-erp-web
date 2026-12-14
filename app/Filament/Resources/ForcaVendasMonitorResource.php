@@ -154,8 +154,16 @@ class ForcaVendasMonitorResource extends Resource
                 TextColumn::make('situacao')
                     ->label('Status')
                     ->badge()
-                    ->formatStateUsing(fn (ForcaVendasOrder $record): string => $record->situacaoLabel())
-                    ->color(fn (ForcaVendasOrder $record): string => $record->situacaoColor())
+                    ->formatStateUsing(fn (ForcaVendasOrder $record): string => self::isTiktokShop($record)
+                        ? self::statusTiktok($record)['label']
+                        : $record->situacaoLabel())
+                    ->color(fn (ForcaVendasOrder $record): string => self::isTiktokShop($record)
+                        ? self::statusTiktok($record)['color']
+                        : $record->situacaoColor())
+                    // Só pedidos TikTok: motivo/situação na plataforma ao passar o mouse (nada muda nas demais origens).
+                    ->tooltip(fn (ForcaVendasOrder $record): ?string => self::isTiktokShop($record)
+                        ? self::statusTiktok($record)['detalhe']
+                        : null)
                     ->alignCenter(),
                 ViewColumn::make('local')
                     ->label('Local')
@@ -248,6 +256,8 @@ class ForcaVendasMonitorResource extends Resource
                     ->state(fn (ForcaVendasOrder $record): string => self::plataformaLabel($record))
                     ->badge()
                     ->color(fn (ForcaVendasOrder $record): string => self::plataformaColor($record))
+                    // Pedido TikTok: aqui só a origem (loja e nº do pedido na dica); a situação fica na coluna Status.
+                    ->tooltip(fn (ForcaVendasOrder $record): ?string => self::plataformaDetalhe($record))
                     ->alignCenter(),
                 ViewColumn::make('envio')
                     ->label('Env.')
@@ -313,6 +323,10 @@ class ForcaVendasMonitorResource extends Resource
             return 'Mercado Livre';
         }
 
+        if (self::isTiktokShop($record)) {
+            return 'TikTok Shop';
+        }
+
         if (self::isVendasInternas($record)) {
             return 'Vendas Internas';
         }
@@ -329,6 +343,11 @@ class ForcaVendasMonitorResource extends Resource
     {
         if (self::isMercadoLivre($record)) {
             return 'warning';
+        }
+
+        // TikTok Shop: a coluna Plataforma mostra só a origem; a situação aparece na coluna Status.
+        if (self::isTiktokShop($record)) {
+            return 'info';
         }
 
         if (self::isVendasInternas($record)) {
@@ -351,6 +370,102 @@ class ForcaVendasMonitorResource extends Resource
         $payload = is_array($record->payload) ? $record->payload : [];
 
         return ($payload['origem'] ?? '') === 'mercado_livre';
+    }
+
+    /** Pedido importado da TikTok Shop (origem e loja gravadas no próprio pedido). */
+    public static function isTiktokShop(ForcaVendasOrder $record): bool
+    {
+        return filled($record->tiktok_order_id);
+    }
+
+    /** Dica da coluna Plataforma para pedidos TikTok: loja e nº do pedido na TikTok. */
+    public static function plataformaDetalhe(ForcaVendasOrder $record): ?string
+    {
+        if (! self::isTiktokShop($record)) {
+            return null;
+        }
+
+        $payload = is_array($record->payload) ? $record->payload : [];
+        $partes = array_filter([
+            filled($payload['loja_nome'] ?? null) ? 'Loja: '.$payload['loja_nome'] : null,
+            'Pedido TikTok: '.$record->tiktok_order_id,
+        ]);
+
+        return implode(' · ', $partes);
+    }
+
+    /** Situação na TikTok (estado da API) em português, para a dica da coluna Status. */
+    private const TIKTOK_ESTADOS = [
+        'ON_HOLD' => 'Em espera',
+        'AWAITING_SHIPMENT' => 'Aguardando envio',
+        'PARTIALLY_SHIPPING' => 'Envio parcial',
+        'AWAITING_COLLECTION' => 'Aguardando coleta',
+        'IN_TRANSIT' => 'Em trânsito',
+        'DELIVERED' => 'Entregue',
+        'COMPLETED' => 'Concluído',
+        'CANCELLED' => 'Cancelado',
+    ];
+
+    /** Cor do selo (paleta já usada no Monitor) por estado da TikTok quando não há aviso nem bloqueio. */
+    private const TIKTOK_ESTADOS_COR = [
+        'AWAITING_SHIPMENT' => 'info',
+        'AWAITING_COLLECTION' => 'info',
+        'PARTIALLY_SHIPPING' => 'info',
+        'IN_TRANSIT' => 'primary',
+        // Azul enquanto não faturado no ERP (verde só aparece no "Faturado" padrão do Monitor).
+        'DELIVERED' => 'info',
+        'COMPLETED' => 'info',
+    ];
+
+    /**
+     * Apresentação da coluna Status para pedido TikTok (só visual; situacao/pendência/regras não mudam).
+     * Um único selo curto (não aumenta a linha): problemas a resolver primeiro, depois a situação padrão do Monitor.
+     *
+     * @return array{label: string, color: string, detalhe: ?string}
+     */
+    public static function statusTiktok(ForcaVendasOrder $record): array
+    {
+        $payload = is_array($record->payload) ? $record->payload : [];
+        $estado = self::TIKTOK_ESTADOS[strtoupper((string) ($payload['tiktok_status'] ?? ''))] ?? null;
+        $codigo = (string) ($record->integracao_pendencia ?? '');
+        $aberto = ! in_array($record->situacao, [ForcaVendasOrder::SITUACAO_CANCELADO, ForcaVendasOrder::SITUACAO_FATURADO], true);
+
+        // Pendência fiscal (NF-e à TikTok): só pedido TikTok já faturado que ainda exige nota.
+        $fiscal = $record->tiktokFiscalStatus();
+
+        // Pedido já faturado e liberado (NF-e aceita ou dispensada): acompanha a logística da TikTok no selo.
+        // Só apresentação: a situação interna continua "Faturado".
+        $logistica = $record->situacao === ForcaVendasOrder::SITUACAO_FATURADO
+            ? (ForcaVendasOrder::TIKTOK_LOGISTICA[strtoupper((string) ($payload['tiktok_status'] ?? ''))] ?? null)
+            : null;
+
+        [$label, $color] = match (true) {
+            $codigo === ForcaVendasOrder::PENDENCIA_CANCELADO_FATURADO => ['Cancelado na TikTok', 'danger'],
+            $fiscal !== null => [$fiscal['label'], $fiscal['color']],
+            $logistica !== null => $logistica,
+            ! $aberto => [$record->situacaoLabel(), $record->situacaoColor()],
+            $codigo === ForcaVendasOrder::PENDENCIA_SEM_VINCULO => ['Sem vínculo', 'danger'],
+            $codigo === ForcaVendasOrder::PENDENCIA_RESERVA => ['Reserva pendente', 'danger'],
+            $record->tiktokValoresDivergentes() !== null => ['Valores divergentes', 'danger'],
+            $record->tiktokEmEspera() => ['Em espera', 'warning'],
+            $record->tiktokDadosCompradorPendentes() !== null => ['Dados incompletos', 'warning'],
+            $codigo === ForcaVendasOrder::PENDENCIA_CONFERIR => ['Conferir', 'warning'],
+            // Restrição financeira (situação interna) mantém a prioridade de sempre.
+            $record->situacao === ForcaVendasOrder::SITUACAO_FINANCEIRO => [$record->situacaoLabel(), $record->situacaoColor()],
+            // Sem faturar, cancelar nem pendência: a situação atual do pedido na TikTok.
+            $estado !== null => [$estado, self::TIKTOK_ESTADOS_COR[strtoupper((string) ($payload['tiktok_status'] ?? ''))] ?? 'gray'],
+            default => [$record->situacaoLabel(), $record->situacaoColor()],
+        };
+
+        $detalhe = array_filter([
+            $estado !== null ? 'Situação na TikTok: '.$estado : null,
+            $aberto ? 'Status no ERP: '.$record->situacaoLabel() : null,
+            $logistica !== null ? 'Status no ERP: '.$record->situacaoLabel() : null,
+            $fiscal['detalhe'] ?? null,
+            $record->pendenciaLabel() !== null ? ($record->pendenciaDetalhe() ?? $record->pendenciaLabel()) : null,
+        ]);
+
+        return ['label' => $label, 'color' => $color, 'detalhe' => $detalhe === [] ? null : implode(' · ', $detalhe)];
     }
 
     public static function isVendasInternas(ForcaVendasOrder $record): bool

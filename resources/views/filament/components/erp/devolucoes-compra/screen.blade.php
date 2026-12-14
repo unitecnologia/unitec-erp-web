@@ -5,6 +5,7 @@
         'fornecedor' => 'FORNECEDOR',
         'numero' => 'NÚMERO',
         'compra' => 'COMPRA',
+        'nota' => 'Nº NOTA COMPRA',
     ];
 
     $pageSizeOptions = [25, 50, 100];

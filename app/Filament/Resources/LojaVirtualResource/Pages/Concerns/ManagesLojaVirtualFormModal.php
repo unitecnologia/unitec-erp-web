@@ -13,6 +13,7 @@ use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\LojaVirtual\LojaVirtualCatalogService;
 use App\Support\Erp\LojaVirtual\LojaVirtualPrecoResolver;
+use App\Support\MercadoLivre\LojaVirtualMeliService;
 use Filament\Notifications\Notification;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -59,6 +60,7 @@ trait ManagesLojaVirtualFormModal
 
         $this->formId = null;
         $this->form = [
+            'plataforma' => LojaVirtual::PLATAFORMA_SITE,
             'nome' => '',
             'url' => '',
             'credencial_nova' => $credencial,
@@ -70,6 +72,8 @@ trait ManagesLojaVirtualFormModal
         $this->itens = [];
         $this->credencialGeradaAgora = true;
         $this->catalogoPreviewCount = 0;
+        $this->limparTiktokCred();
+        $this->preencherMeliCfg(null);
         $this->resetProdutoLookup();
         $this->showForm = true;
     }
@@ -104,6 +108,7 @@ trait ManagesLojaVirtualFormModal
         $empresaId = (int) $loja->empresa_id;
         $this->formId = (int) $loja->id;
         $this->form = [
+            'plataforma' => $loja->plataforma ?: LojaVirtual::PLATAFORMA_SITE,
             'nome' => (string) $loja->nome,
             'url' => (string) $loja->url,
             'credencial_nova' => '',
@@ -113,6 +118,13 @@ trait ManagesLojaVirtualFormModal
             'ativo' => (bool) $loja->ativo,
             'uuid' => (string) $loja->uuid,
         ];
+
+        $this->limparTiktokCred([
+            'app_key' => (string) ($loja->tiktok?->app_key ?? ''),
+            'service_id' => (string) ($loja->tiktok?->service_id ?? ''),
+        ]);
+        $this->tiktokUrlRetorno = '';
+        $this->preencherMeliCfg($loja);
 
         $this->itens = [];
 
@@ -158,6 +170,8 @@ trait ManagesLojaVirtualFormModal
         $this->itens = [];
         $this->credencialGeradaAgora = false;
         $this->catalogoPreviewCount = 0;
+        $this->limparTiktokCred();
+        $this->preencherMeliCfg(null);
         $this->resetProdutoLookup();
     }
 
@@ -181,11 +195,24 @@ trait ManagesLojaVirtualFormModal
         $ativo = (bool) ($this->form['ativo'] ?? false);
         $credencialNova = trim((string) ($this->form['credencial_nova'] ?? ''));
 
+        // Em edição a plataforma vem do registro (o formulário no navegador não é confiável).
+        $existente = $this->formId ? $this->findLojaVirtualAcessivel((int) $this->formId) : null;
+        $plataforma = $existente
+            ? (string) $existente->plataforma
+            : (string) ($this->form['plataforma'] ?? LojaVirtual::PLATAFORMA_SITE);
+
+        if (! in_array($plataforma, [LojaVirtual::PLATAFORMA_TIKTOK_SHOP, LojaVirtual::PLATAFORMA_MERCADO_LIVRE], true)) {
+            $plataforma = LojaVirtual::PLATAFORMA_SITE;
+        }
+
+        // TikTok Shop e Mercado Livre não usam URL/credencial de site: conectam por OAuth.
+        $marketplace = $plataforma !== LojaVirtual::PLATAFORMA_SITE;
+
         if ($nome === '') {
             throw ValidationException::withMessages(['form.nome' => 'Informe o nome da loja.']);
         }
 
-        if ($url === '' || ! filter_var($url, FILTER_VALIDATE_URL)) {
+        if (! $marketplace && ($url === '' || ! filter_var($url, FILTER_VALIDATE_URL))) {
             throw ValidationException::withMessages(['form.url' => 'Informe uma URL válida (https://...).']);
         }
 
@@ -211,11 +238,11 @@ trait ManagesLojaVirtualFormModal
             throw ValidationException::withMessages(['form.price_table_id' => 'Tabela de preços inválida.']);
         }
 
-        if (! $this->formId && $credencialNova === '') {
+        if (! $this->formId && $credencialNova === '' && ! $marketplace) {
             throw ValidationException::withMessages(['form.credencial_nova' => 'Gere ou informe a credencial.']);
         }
 
-        DB::transaction(function () use ($nome, $url, $empresaId, $priceTableId, $estoqueId, $ativo, $credencialNova): void {
+        DB::transaction(function () use ($nome, $url, $empresaId, $priceTableId, $estoqueId, $ativo, $credencialNova, $plataforma, $marketplace, $existente): void {
             if ($this->formId) {
                 $loja = $this->findLojaVirtualAcessivel((int) $this->formId);
 
@@ -231,17 +258,37 @@ trait ManagesLojaVirtualFormModal
             $loja->fill([
                 'empresa_id' => $empresaId,
                 'nome' => $nome,
-                'url' => $url,
+                'url' => $marketplace
+                    ? ($loja->exists ? $loja->url : $this->urlPadraoPlataforma($plataforma))
+                    : $url,
                 'price_table_id' => $priceTableId > 0 ? $priceTableId : null,
                 'estoque_id' => $estoqueId,
                 'ativo' => $ativo,
             ]);
 
-            if ($credencialNova !== '') {
+            if (! $loja->exists && $marketplace) {
+                // Marketplace não usa credencial de site; o campo é obrigatório no schema.
+                $loja->plataforma = $plataforma;
+                $loja->credencial = Str::random(48);
+            } elseif ($credencialNova !== '' && ! $marketplace) {
                 $loja->credencial = $credencialNova;
             }
 
             $loja->save();
+
+            if ($plataforma === LojaVirtual::PLATAFORMA_MERCADO_LIVRE) {
+                $servicoMeli = app(LojaVirtualMeliService::class);
+                $servicoMeli->garantirConfig($loja);
+
+                // Edição: grava também a configuração avançada exibida no modal (somente quem pode conectar).
+                if ($existente && $this->meliPodeConectar()) {
+                    $config = $servicoMeli->salvarConfig($loja, $this->meliCfg);
+
+                    if (! $config['ok']) {
+                        throw ValidationException::withMessages(['meliCfg' => $config['message']]);
+                    }
+                }
+            }
 
             $keepIds = [];
 
@@ -282,9 +329,20 @@ trait ManagesLojaVirtualFormModal
             $this->formId = (int) $loja->id;
         });
 
-        Notification::make()->title('Loja virtual salva.')->success()->send();
+        $lojaSalvaId = (int) $this->formId;
+        // Loja TikTok/Mercado Livre recém-cadastrada: abre direto a configuração da conexão.
+        $abrirConexao = ! $existente && $marketplace && $lojaSalvaId > 0;
+
+        Notification::make()
+            ->title($abrirConexao ? 'Loja virtual salva. Configure a conexão.' : 'Loja virtual salva.')
+            ->success()
+            ->send();
         $this->closeForm();
         $this->resetTable();
+
+        if ($abrirConexao) {
+            $this->openLojaVirtualForm($lojaSalvaId);
+        }
     }
 
     public function deleteLojaVirtual(): void
@@ -305,6 +363,26 @@ trait ManagesLojaVirtualFormModal
 
         if (! $record) {
             Notification::make()->title('Loja virtual não encontrada.')->warning()->send();
+
+            return;
+        }
+
+        if ($record->ehTiktokShop() && $record->tiktok?->estaConectada()) {
+            Notification::make()
+                ->title('TikTok Shop')
+                ->body('Desvincule a conta TikTok Shop (Alterar > Desvincular) antes de excluir a loja.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        if ($record->ehMercadoLivre() && $record->meli?->estaConectada()) {
+            Notification::make()
+                ->title('Mercado Livre')
+                ->body('Desvincule a conta Mercado Livre (Alterar > Desvincular) antes de excluir a loja.')
+                ->warning()
+                ->send();
 
             return;
         }
@@ -594,6 +672,15 @@ trait ManagesLojaVirtualFormModal
     protected function gerarCredencialPlain(): string
     {
         return Str::random(48);
+    }
+
+    protected function urlPadraoPlataforma(string $plataforma): string
+    {
+        return match ($plataforma) {
+            LojaVirtual::PLATAFORMA_TIKTOK_SHOP => LojaVirtual::TIKTOK_URL_PADRAO,
+            LojaVirtual::PLATAFORMA_MERCADO_LIVRE => LojaVirtual::MERCADO_LIVRE_URL_PADRAO,
+            default => '',
+        };
     }
 
     protected function estoquePadraoId(?int $empresaId): string

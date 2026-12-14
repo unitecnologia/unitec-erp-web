@@ -1115,6 +1115,22 @@ trait ManagesNfeEmissaoModal
             return;
         }
 
+        // NF-e de devolução de compra: só transmite com a devolução finalizada (estoque/financeiro refletidos).
+        $motivoDevolucao = $nfe->devolucao_compra_id
+            ? app(\App\Support\Erp\Nfe\NfeDevolucaoCompraService::class)->motivoBloqueioTransmissao($nfe)
+            : null;
+
+        if ($motivoDevolucao !== null) {
+            Notification::make()
+                ->title('NF-e de devolução não pode ser transmitida.')
+                ->body($motivoDevolucao)
+                ->warning()
+                ->send();
+            $this->dispatch('erp-nfe-hide-fiscal-progress');
+
+            return;
+        }
+
         $faltandoCliente = NfeClienteCadastro::camposFaltantesDoCliente($nfe->cliente);
         $this->nfeClienteFiscalCamposFaltantes = $faltandoCliente;
 

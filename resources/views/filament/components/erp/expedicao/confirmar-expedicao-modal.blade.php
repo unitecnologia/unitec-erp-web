@@ -4,6 +4,7 @@
         $pedidoLabel = $this->labelEntregaConfirmacaoAtual();
         $progresso = $this->confirmacaoProgressoLabel();
         $vaiEntrega = $this->confirmarVaiParaEntrega;
+        $tiktok = $this->tiktokConfirmacaoAtual();
     @endphp
     <div
         class="erp-expedicao-confirmar"
@@ -38,6 +39,16 @@
 
             @if ($vaiEntrega === true)
                 <div class="erp-expedicao-confirmar__secao">
+                    @if ($tiktok !== null)
+                        <div class="erp-expedicao-confirmar__field">
+                            <span class="erp-expedicao-confirmar__field-label">Transportadora (TikTok)</span>
+                            <strong>{{ $tiktok['transportadora'] ?: 'A definir pela TikTok' }}</strong>
+                            <span class="erp-expedicao-confirmar__field-hint">
+                                Rastreio: {{ $tiktok['rastreio'] ?: 'ainda não gerado' }}
+                                · {{ $tiktok['nfe']['label'] }}
+                            </span>
+                        </div>
+                    @else
                     <label class="erp-expedicao-confirmar__field">
                         <span class="erp-expedicao-confirmar__field-label">Transportadora</span>
                         <button
@@ -47,6 +58,7 @@
                         >Selecionar transportadora…</button>
                         <span class="erp-expedicao-confirmar__field-hint">Cadastro em implementação.</span>
                     </label>
+                    @endif
 
                     <label class="erp-expedicao-confirmar__field">
                         <span class="erp-expedicao-confirmar__field-label">Volumes</span>

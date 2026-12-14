@@ -76,12 +76,92 @@ final class NotaFornecedorDevolucaoFiscalService
         return round((float) $query->sum('qtd'), 4);
     }
 
-    public function quantidadeDisponivel(CompraItem|NotaFornecedorItem $item, ?int $excetoDevolucaoId = null): float
+    /**
+     * Mesma regra de {@see quantidadeJaDevolvida()} para vários itens de compra em 2 consultas
+     * (em vez de 2 por item). Itens ligados à mesma linha da nota dividem o mesmo saldo.
+     *
+     * @param  iterable<CompraItem>  $compraItens
+     * @return array<int, float> compra_item_id => quantidade já devolvida (devoluções finalizadas)
+     */
+    public function quantidadesJaDevolvidas(iterable $compraItens, ?int $excetoDevolucaoId = null): array
+    {
+        $itens = collect($compraItens)->filter(fn ($i): bool => $i instanceof CompraItem)->values();
+
+        if ($itens->isEmpty()) {
+            return [];
+        }
+
+        $notaIds = $itens->pluck('nota_fornecedor_item_id')->filter()->map(fn ($id): int => (int) $id)->unique()->values()->all();
+
+        // compra_item_id de cada linha da nota (podem ser de compras diferentes).
+        $grupos = [];
+
+        if ($notaIds !== []) {
+            foreach (CompraItem::query()->whereIn('nota_fornecedor_item_id', $notaIds)->get(['id', 'nota_fornecedor_item_id']) as $ci) {
+                $grupos[(int) $ci->nota_fornecedor_item_id][] = (int) $ci->id;
+            }
+        }
+
+        $ids = $itens->pluck('id')->map(fn ($id): int => (int) $id)->all();
+
+        foreach ($grupos as $membros) {
+            array_push($ids, ...$membros);
+        }
+
+        $somas = [];
+        $linhas = DevolucaoCompraItem::query()
+            ->selectRaw('compra_item_id, SUM(qtd) as total_qtd')
+            ->whereIn('compra_item_id', array_values(array_unique($ids)))
+            ->whereHas('devolucao', function ($q) use ($excetoDevolucaoId): void {
+                $q->where('situacao', DevolucaoCompra::SITUACAO_FINALIZADA);
+
+                if ($excetoDevolucaoId) {
+                    $q->where('id', '!=', $excetoDevolucaoId);
+                }
+            })
+            ->groupBy('compra_item_id')
+            ->get();
+
+        foreach ($linhas as $linha) {
+            $somas[(int) $linha->compra_item_id] = (float) $linha->total_qtd;
+        }
+
+        $saida = [];
+
+        foreach ($itens as $item) {
+            $notaId = (int) ($item->nota_fornecedor_item_id ?? 0);
+            $membros = $notaId > 0 ? ($grupos[$notaId] ?? [(int) $item->id]) : [(int) $item->id];
+            $saida[(int) $item->id] = round(array_sum(array_map(fn (int $id): float => $somas[$id] ?? 0.0, $membros)), 4);
+        }
+
+        return $saida;
+    }
+
+    /**
+     * @param  float|null  $jaDevolvido  já calculado em lote por {@see quantidadesJaDevolvidas()} (evita consulta)
+     */
+    public function quantidadeDisponivel(CompraItem|NotaFornecedorItem $item, ?int $excetoDevolucaoId = null, ?float $jaDevolvido = null): float
     {
         $original = $this->quantidadeOriginal($item);
-        $ja = $this->quantidadeJaDevolvida($item, $excetoDevolucaoId);
+        $ja = $jaDevolvido ?? $this->quantidadeJaDevolvida($item, $excetoDevolucaoId);
 
         return round(max(0, $original - $ja), 4);
+    }
+
+    /**
+     * Quantidade que realmente pode ser devolvida: a devolução, o estoque e a NF-e trabalham
+     * com 3 casas decimais, enquanto a nota de origem pode ter 4. Trunca (nunca arredonda
+     * para cima) para que "tudo o que está disponível" sempre seja aceito pelo servidor.
+     * Resíduo menor que 0,001 não é devolvível.
+     */
+    public function quantidadeDevolvivel(CompraItem|NotaFornecedorItem $item, ?int $excetoDevolucaoId = null, ?float $jaDevolvido = null): float
+    {
+        return self::truncar3($this->quantidadeDisponivel($item, $excetoDevolucaoId, $jaDevolvido));
+    }
+
+    public static function truncar3(float $valor): float
+    {
+        return floor(round($valor * 1000, 3) + 1e-9) / 1000;
     }
 
     /**
@@ -91,21 +171,22 @@ final class NotaFornecedorDevolucaoFiscalService
         CompraItem|NotaFornecedorItem $item,
         float $qtdSolicitada,
         ?int $excetoDevolucaoId = null,
+        ?float $jaDevolvido = null,
     ): void {
-        $qtdSolicitada = round($qtdSolicitada, 4);
+        $qtdSolicitada = round($qtdSolicitada, 3);
 
         if ($qtdSolicitada <= 0) {
             return;
         }
 
         $original = $this->quantidadeOriginal($item);
-        $ja = $this->quantidadeJaDevolvida($item, $excetoDevolucaoId);
-        $disponivel = round(max(0, $original - $ja), 4);
+        $ja = $jaDevolvido ?? $this->quantidadeJaDevolvida($item, $excetoDevolucaoId);
+        $disponivel = self::truncar3(max(0, $original - $ja));
 
-        if ($qtdSolicitada > $disponivel + 0.00005) {
+        if ($qtdSolicitada > $disponivel + 0.00001) {
             throw new DomainException(
                 sprintf(
-                    'Quantidade devolvida (%.4f) excede o disponível (%.4f). Original da nota: %.4f; já devolvido: %.4f.',
+                    'Quantidade devolvida (%.3f) excede o disponível (%.3f). Original da nota: %.4f; já devolvido: %.4f.',
                     $qtdSolicitada,
                     $disponivel,
                     $original,
@@ -113,6 +194,105 @@ final class NotaFornecedorDevolucaoFiscalService
                 )
             );
         }
+    }
+
+    /**
+     * IPI e ICMS ST rateados da operação original para a quantidade devolvida
+     * (os mesmos valores que a NF-e de devolução leva nas linhas). Zero sem snapshot.
+     */
+    public function impostosAgregadosDaDevolucao(?NotaFornecedorItem $notaItem, float $qtdDevolvida, ?Empresa $empresa = null): float
+    {
+        $overrides = $this->montarOverridesNfe($notaItem, $qtdDevolvida, $empresa);
+
+        return round((float) ($overrides['valor_ipi'] ?? 0) + (float) ($overrides['valor_icms_st'] ?? 0), 2);
+    }
+
+    /** @var array<int, array<int, array<string, float>>> valores comerciais do XML, por nota e item */
+    private array $comerciaisPorNota = [];
+
+    /**
+     * Valores da operação original, proporcionais à quantidade devolvida: é o que a NF-e de
+     * devolução leva e o que o fornecedor credita (mercadoria − desconto + frete + seguro + outras
+     * + IPI + ICMS-ST). Parte da NF-e de entrada (XML + snapshot) e não do custo da compra, que pode
+     * já ter IPI/ST/desconto incorporados — assim nada é somado duas vezes.
+     *
+     * Retorna null sem snapshot ou sem o item no XML da nota.
+     *
+     * @param  array<string, mixed>|null  $overrides  resultado de {@see montarOverridesNfe()} (evita refazer)
+     * @return array{
+     *     valor_unitario: float, bruto: float, desconto: float, frete: float, seguro: float, outros: float,
+     *     mercadoria: float, ipi: float, st: float, impostos: float, total: float
+     * }|null
+     */
+    public function valoresOperacaoOriginal(
+        ?NotaFornecedorItem $notaItem,
+        float $qtdDevolvida,
+        ?Empresa $empresa = null,
+        ?array $overrides = null,
+    ): ?array {
+        $comercial = $this->valoresComerciaisDoItem($notaItem);
+
+        if ($notaItem === null || $comercial === null || $qtdDevolvida <= 0) {
+            return null;
+        }
+
+        $overrides ??= $this->montarOverridesNfe($notaItem, $qtdDevolvida, $empresa);
+
+        if ($overrides === []) {
+            return null;
+        }
+
+        $qtdOriginal = $this->quantidadeOriginal($notaItem);
+        $qtdOriginal = $qtdOriginal > 0 ? $qtdOriginal : (float) $comercial['q_com'];
+        $fator = $qtdOriginal > 0 ? min(1.0, round($qtdDevolvida, 4) / $qtdOriginal) : 1.0;
+
+        $bruto = round(round($qtdDevolvida, 4) * $comercial['v_un_com'], 2);
+        $desconto = round($comercial['v_desc'] * $fator, 2);
+        $frete = round($comercial['v_frete'] * $fator, 2);
+        $seguro = round($comercial['v_seg'] * $fator, 2);
+        $outros = round($comercial['v_outro'] * $fator, 2);
+        $ipi = round((float) ($overrides['valor_ipi'] ?? 0), 2);
+        $st = round((float) ($overrides['valor_icms_st'] ?? 0), 2);
+        $mercadoria = round($bruto - $desconto + $frete + $seguro + $outros, 2);
+
+        return [
+            'valor_unitario' => $comercial['v_un_com'],
+            'bruto' => $bruto,
+            'desconto' => $desconto,
+            'frete' => $frete,
+            'seguro' => $seguro,
+            'outros' => $outros,
+            'mercadoria' => $mercadoria,
+            'ipi' => $ipi,
+            'st' => $st,
+            'impostos' => round($ipi + $st, 2),
+            'total' => round($mercadoria + $ipi + $st, 2),
+        ];
+    }
+
+    /**
+     * @return array<string, float>|null
+     */
+    private function valoresComerciaisDoItem(?NotaFornecedorItem $notaItem): ?array
+    {
+        if ($notaItem === null || (int) $notaItem->nota_fornecedor_id <= 0 || (int) $notaItem->n_item <= 0) {
+            return null;
+        }
+
+        $notaId = (int) $notaItem->nota_fornecedor_id;
+
+        if (! isset($this->comerciaisPorNota[$notaId])) {
+            $xml = (string) ($notaItem->notaFornecedor?->xml ?? '');
+            $valores = $this->parser->extrairValoresComerciais($xml);
+
+            if ($valores === []) {
+                return null;
+            }
+
+            $this->comerciaisPorNota[$notaId] = $valores;
+        }
+
+        return $this->comerciaisPorNota[$notaId][(int) $notaItem->n_item] ?? null;
     }
 
     public function emitenteEhSimples(?Empresa $empresa): bool

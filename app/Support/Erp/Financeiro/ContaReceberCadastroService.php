@@ -255,6 +255,11 @@ class ContaReceberCadastroService
     {
         $key = mb_strtolower(trim((string) $forma), 'UTF-8');
 
+        // Título de repasse da TikTok Shop (gerado pela integração) mantém o tipo ao ser editado; não é tipo avulso.
+        if ($key === ContaReceber::FORMA_TIKTOK) {
+            return $key;
+        }
+
         if (! array_key_exists($key, self::tiposAvulso())) {
             throw new InvalidArgumentException('Tipo inválido.');
         }

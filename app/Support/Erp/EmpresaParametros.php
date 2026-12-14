@@ -1556,47 +1556,6 @@ final class EmpresaParametros
     }
 
     /**
-     * @return array<string, array{label: string, default: int|float|string|null, type: string}>
-     */
-    public static function mercadoLivreFields(): array
-    {
-        return [
-            'param_meli_modo' => ['label' => 'Modo de conexão', 'default' => 'hub', 'type' => 'string'],
-            'param_meli_client_id' => ['label' => 'Client ID', 'default' => '', 'type' => 'string'],
-            'param_meli_client_secret' => ['label' => 'Client Secret', 'default' => '', 'type' => 'string'],
-            'param_meli_redirect_uri' => ['label' => 'URI de redirect', 'default' => '', 'type' => 'string'],
-            'param_meli_app_url' => ['label' => 'APP_URL (ML)', 'default' => '', 'type' => 'string'],
-            'param_meli_hub_url' => ['label' => 'Hub URL (ML)', 'default' => '', 'type' => 'string'],
-            'param_meli_user_id' => ['label' => 'ID do usuário ML', 'default' => '', 'type' => 'string'],
-            'param_meli_nickname' => ['label' => 'Apelido ML', 'default' => '', 'type' => 'string'],
-            'param_meli_access_token' => ['label' => 'Access Token', 'default' => '', 'type' => 'string'],
-            'param_meli_refresh_token' => ['label' => 'Refresh Token', 'default' => '', 'type' => 'string'],
-        ];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    public static function mercadoLivreModoOptions(): array
-    {
-        return [
-            'hub' => 'Servidor Unitec (sem site próprio)',
-            'proprio' => 'Domínio próprio do cliente',
-        ];
-    }
-
-    /**
-     * @return array<string, array{label: string, default: bool}>
-     */
-    public static function mercadoLivreBooleanFields(): array
-    {
-        return [
-            'param_meli_habilitar' => ['label' => 'Habilitar integração Mercado Livre', 'default' => false],
-            'param_meli_is_hub' => ['label' => 'Este servidor é o hub ML', 'default' => false],
-        ];
-    }
-
-    /**
      * Campos da aba API iFood (Merchant API — OAuth).
      *
      * @return array<string, array{label: string, default: int|float|string|null, type: string}>
@@ -2408,14 +2367,6 @@ final class EmpresaParametros
             $defaults[$field] = $meta['default'];
         }
 
-        foreach (self::mercadoLivreFields() as $field => $meta) {
-            $defaults[$field] = $meta['default'];
-        }
-
-        foreach (self::mercadoLivreBooleanFields() as $field => $meta) {
-            $defaults[$field] = $meta['default'];
-        }
-
         foreach (self::ifoodFields() as $field => $meta) {
             $defaults[$field] = $meta['default'];
         }
@@ -2734,7 +2685,6 @@ final class EmpresaParametros
             'whatsapp' => 'WhatsApp',
             'email' => 'E-mail',
             'portal_contador' => 'Portal do Contador',
-            'mercado_livre' => 'Mercado Livre',
             'ifood' => 'API iFood',
             'estoques' => 'Cadastro de Estoque',
             'sistema' => 'Atualização e Backup',

@@ -21,6 +21,9 @@
     <script src="{{ asset('js/erp-receber-boleto-venc-progress.js') }}?v={{ $version }}-v2"></script>
     <script src="{{ asset('js/erp-boleto-print.js') }}?v={{ $version }}-v2"></script>
 @endif
+@if (ErpPageAssets::resourceSegment() === 'lojas-virtuais')
+    <script src="{{ asset('js/erp-tiktok-midia.js') }}?v={{ $version }}-v2" defer></script>
+@endif
 @if (ErpPageAssets::resourceSegment() === 'contas-pagar')
     <script src="{{ asset('js/erp-pagar-form-enter.js') }}?v={{ $version }}-v3" data-navigate-track></script>
     <script src="{{ asset('js/erp-pagar-baixa-enter.js') }}?v={{ $version }}-v6" data-navigate-track></script>

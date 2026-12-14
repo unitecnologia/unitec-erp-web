@@ -5,7 +5,7 @@ namespace App\Support\Erp\Compras;
 use App\Models\Compra;
 use App\Models\CompraItem;
 use App\Models\DevolucaoCompra;
-use App\Models\Estoque;
+use App\Models\DevolucaoCompraItem;
 use App\Models\EstoqueMovimentacao;
 use App\Models\Product;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
@@ -26,60 +26,102 @@ final class FinalizarDevolucaoCompraService
 {
     public const OPERACAO = 'FINALIZAR_DEVOLUCAO_COMPRA';
 
+    /** @var array{estoque_movimentou: bool, abatido: float, a_acertar: float}|null */
+    private ?array $ultimoResumo = null;
+
     public function __construct(
         private readonly ProductEstoqueSaldoService $saldos = new ProductEstoqueSaldoService(),
         private readonly ErpOperacaoLogService $operacaoLog = new ErpOperacaoLogService(),
+        private readonly DevolucaoCompraEstoquePolicy $politica = new DevolucaoCompraEstoquePolicy(),
+        private readonly DevolucaoCompraFinanceiroService $financeiro = new DevolucaoCompraFinanceiroService(),
     ) {}
 
     /**
      * Aplica efeitos de finalização na devolução já persistida (situacao ainda
      * pode estar aberta; este método marca finalizada ao concluir).
      *
+     * Tudo ocorre em uma única transação com a devolução e a compra travadas
+     * (lock devolução -> compra, mesma ordem da gravação). Assim uma segunda
+     * finalização concorrente espera, relê a situação e não baixa estoque de novo.
+     *
      * @throws DomainException
      */
     public function finalizar(DevolucaoCompra $devolucao): DevolucaoCompra
     {
-        $devolucao->loadMissing(['itens.product', 'compra']);
+        $devolucaoId = (int) $devolucao->id;
+        $empresaContexto = ErpContext::currentEmpresaId();
 
-        if ($devolucao->situacao === DevolucaoCompra::SITUACAO_FINALIZADA) {
-            return $devolucao;
-        }
+        $this->ultimoResumo = null;
 
-        if ($devolucao->situacao === DevolucaoCompra::SITUACAO_CANCELADA) {
-            throw new DomainException('Devolução cancelada não pode ser finalizada.');
-        }
+        /** @var array{0: DevolucaoCompra, 1: bool} $resultado */
+        $resultado = DB::transaction(function () use ($devolucaoId, $empresaContexto): array {
+            $locked = DevolucaoCompra::query()
+                ->whereKey($devolucaoId)
+                ->when($empresaContexto, fn ($q, int $eid) => $q->where('empresa_id', $eid))
+                ->lockForUpdate()
+                ->first();
 
-        if ($devolucao->situacao !== DevolucaoCompra::SITUACAO_ABERTA) {
-            throw new DomainException('Somente devolução aberta pode ser finalizada.');
-        }
+            if (! $locked) {
+                throw new DomainException('Devolução de compra não encontrada.');
+            }
 
-        $compra = $devolucao->compra;
+            if ($locked->situacao === DevolucaoCompra::SITUACAO_FINALIZADA) {
+                return [$locked, false];
+            }
 
-        if (! $compra) {
-            throw new DomainException('Devolução sem compra de origem.');
-        }
+            if ($locked->situacao === DevolucaoCompra::SITUACAO_CANCELADA) {
+                throw new DomainException('Devolução cancelada não pode ser finalizada.');
+            }
 
-        if ($compra->status === Compra::STATUS_CANCELADA) {
-            throw new DomainException('Não é possível devolver compra cancelada.');
-        }
+            if ($locked->situacao !== DevolucaoCompra::SITUACAO_ABERTA) {
+                throw new DomainException('Somente devolução aberta pode ser finalizada.');
+            }
 
-        if ($devolucao->itens->isEmpty()) {
-            throw new DomainException('Devolução sem itens.');
-        }
+            $compra = $locked->compra_id
+                ? Compra::query()->whereKey($locked->compra_id)->lockForUpdate()->first()
+                : null;
 
-        $this->validarQuantidades($devolucao, $compra);
+            if (! $compra) {
+                throw new DomainException('Devolução sem compra de origem.');
+            }
 
-        $total = round((float) $devolucao->total, 2);
-        $empresaId = $devolucao->empresa_id
-            ? (int) $devolucao->empresa_id
-            : ($compra->empresa_id ? (int) $compra->empresa_id : ErpContext::currentEmpresaId());
-        $estoqueId = $this->resolveEstoqueId($empresaId);
+            if ($compra->status === Compra::STATUS_CANCELADA) {
+                throw new DomainException('Não é possível devolver compra cancelada.');
+            }
 
-        DB::transaction(function () use ($devolucao, $estoqueId, $empresaId, $compra): void {
-            $this->baixarEstoque($devolucao, $estoqueId, $empresaId);
+            if ($compra->status !== Compra::STATUS_FECHADA) {
+                throw new DomainException('Somente compra finalizada pode ser devolvida.');
+            }
+
+            if ($empresaContexto && (int) $compra->empresa_id !== (int) $empresaContexto) {
+                throw new DomainException('Devolução de compra não encontrada.');
+            }
+
+            $locked->setRelation('compra', $compra);
+            $locked->load('itens.product');
+
+            if ($locked->itens->isEmpty()) {
+                throw new DomainException('Devolução sem itens.');
+            }
+
+            $this->validarQuantidades($locked, $compra);
+
+            $empresaId = $locked->empresa_id
+                ? (int) $locked->empresa_id
+                : ($compra->empresa_id ? (int) $compra->empresa_id : $empresaContexto);
+
+            // Respeita o que a compra original fez: sem entrada não há baixa; com entrada,
+            // baixa no mesmo depósito. Histórico insuficiente/ambíguo bloqueia (DomainException).
+            $planoEstoque = $this->politica->planejarBaixa($locked, $compra, $empresaId);
+
+            // Financeiro: abate contas a pagar em aberto da compra (vencimento crescente);
+            // pago/à vista vira "a acertar com o fornecedor". Troca em garantia não movimenta.
+            $planoFinanceiro = $this->financeiro->abater($locked, $compra, $empresaId);
+
+            $this->baixarEstoque($locked, $planoEstoque, $empresaId);
 
             $qtdPorItem = [];
-            foreach ($devolucao->itens as $item) {
+            foreach ($locked->itens as $item) {
                 $compraItemId = $item->compra_item_id ? (int) $item->compra_item_id : 0;
                 $qtd = round((float) $item->qtd, 4);
                 if ($compraItemId <= 0 || $qtd <= 0) {
@@ -91,79 +133,286 @@ final class FinalizarDevolucaoCompraService
             $tipo = app(CompraDevolucaoIndicadorService::class)->classificarTipo(
                 (int) $compra->id,
                 $qtdPorItem,
-                (int) $devolucao->id,
+                (int) $locked->id,
             );
 
-            $devolucao->update([
+            $locked->update([
                 'situacao' => DevolucaoCompra::SITUACAO_FINALIZADA,
                 'tipo_devolucao' => $tipo,
             ]);
+
+            $estoqueLog = [
+                'movimentou' => $planoEstoque['movimenta'],
+                'motivo' => $planoEstoque['motivo'],
+                'depositos' => array_values(array_unique(array_filter(
+                    $planoEstoque['depositos'],
+                    static fn ($id): bool => $id !== null,
+                ))),
+            ];
+
+            // O log guarda os abatimentos que a reabertura precisa reverter exatamente;
+            // por isso é gravado na mesma transação (sem ele, a reversão seria impossível).
+            $this->operacaoLog->registrar(
+                operacao: self::OPERACAO,
+                resumo: $this->resumoLog((string) $locked->numero, $planoEstoque['movimenta'], $planoFinanceiro),
+                origem: 'devolucao_compra',
+                documentoTipo: 'devolucao_compra',
+                documentoId: (int) $locked->id,
+                documentoNumero: (string) $locked->numero,
+                detalhes: [
+                    'compra_id' => $compra->id,
+                    'compra_numero' => $compra->numero,
+                    'total' => round((float) $locked->total, 2),
+                    'estoque' => $estoqueLog,
+                    'financeiro' => $planoFinanceiro,
+                ],
+                empresaId: $empresaId,
+            );
+
+            $this->ultimoResumo = [
+                'estoque_movimentou' => $planoEstoque['movimenta'],
+                'abatido' => $planoFinanceiro['abatido'],
+                'a_acertar' => $planoFinanceiro['a_acertar'],
+            ];
+
+            return [$locked, true];
         });
 
-        $this->operacaoLog->registrar(
-            operacao: self::OPERACAO,
-            resumo: 'Devolução compra #'.$devolucao->numero.' finalizada (baixa de estoque).',
-            origem: 'devolucao_compra',
-            documentoTipo: 'devolucao_compra',
-            documentoId: (int) $devolucao->id,
-            documentoNumero: (string) $devolucao->numero,
-            detalhes: [
-                'compra_id' => $compra->id,
-                'compra_numero' => $compra->numero,
-                'total' => $total,
-            ],
-            empresaId: $empresaId,
-        );
+        [$locked] = $resultado;
 
-        return $devolucao->fresh(['itens', 'compra']) ?? $devolucao;
+        return $locked->fresh(['itens', 'compra']) ?? $locked;
     }
 
+    /**
+     * Texto curto do que a última finalização fez (estoque e financeiro), para a notificação.
+     */
+    public function descricaoResultado(): string
+    {
+        $r = $this->ultimoResumo;
+
+        if ($r === null) {
+            return '';
+        }
+
+        $partes = [$r['estoque_movimentou'] ? 'Estoque baixado.' : 'Esta devolução não movimentou estoque.'];
+
+        if ($r['abatido'] > 0) {
+            $partes[] = 'Abatido nas contas a pagar: R$ '.number_format($r['abatido'], 2, ',', '.').'.';
+        }
+
+        if ($r['a_acertar'] > 0) {
+            $partes[] = 'A acertar com o fornecedor: R$ '.number_format($r['a_acertar'], 2, ',', '.').'.';
+        }
+
+        return implode(' ', $partes);
+    }
+
+    /**
+     * @param  array<string, mixed>  $financeiro
+     */
+    private function resumoLog(string $numero, bool $movimentouEstoque, array $financeiro): string
+    {
+        $texto = 'Devolução compra #'.$numero.' finalizada ('
+            .($movimentouEstoque ? 'baixa de estoque' : 'sem movimentação de estoque');
+
+        if (($financeiro['abatido'] ?? 0) > 0) {
+            $texto .= '; abatido R$ '.number_format((float) $financeiro['abatido'], 2, ',', '.').' em contas a pagar';
+        }
+
+        if (($financeiro['a_acertar'] ?? 0) > 0) {
+            $texto .= '; a acertar com o fornecedor R$ '.number_format((float) $financeiro['a_acertar'], 2, ',', '.');
+        }
+
+        return $texto.').';
+    }
+
+    /**
+     * Revalida no servidor, com a compra travada: vínculo de cada item com a compra
+     * de origem, produto coerente e saldo devolvível (somando linhas repetidas).
+     */
     private function validarQuantidades(DevolucaoCompra $devolucao, Compra $compra): void
     {
         $fiscal = app(\App\Support\Erp\NotaFornecedor\NotaFornecedorDevolucaoFiscalService::class);
 
+        $ids = $devolucao->itens
+            ->pluck('compra_item_id')
+            ->filter()
+            ->map(fn ($id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $compraItens = $ids === []
+            ? collect()
+            : CompraItem::query()
+                ->with('notaFornecedorItem')
+                ->whereIn('id', $ids)
+                ->get()
+                ->keyBy(fn (CompraItem $ci): int => (int) $ci->id);
+
+        $somaPorCompraItem = [];
+        $descPorCompraItem = [];
+        $legadoPorProduto = [];
+        $descLegado = [];
+
         foreach ($devolucao->itens as $item) {
             $qtd = round((float) $item->qtd, 3);
+            $desc = $item->produto_descricao ?: ('item #'.$item->item);
 
             if ($qtd <= 0) {
                 throw new DomainException('Item com quantidade inválida na devolução.');
             }
 
             $compraItemId = $item->compra_item_id ? (int) $item->compra_item_id : 0;
+            $compraItem = $compraItemId > 0 ? $compraItens->get($compraItemId) : null;
 
-            if ($compraItemId <= 0) {
+            // Devolução migrada do legado (codigo_legado) pode ter itens sem vínculo com
+            // compra_itens: não altera o dado, mas valida por produto contra a compra de origem.
+            // A UI nunca preenche codigo_legado, então não abre brecha para devoluções novas.
+            if (! $compraItem && $compraItemId <= 0 && filled($devolucao->codigo_legado)) {
+                $produtoId = $item->product_id ? (int) $item->product_id : 0;
+
+                if ($produtoId <= 0) {
+                    throw new DomainException("O item \"{$desc}\" da devolução migrada não possui produto cadastrado.");
+                }
+
+                $legadoPorProduto[$produtoId] = round(($legadoPorProduto[$produtoId] ?? 0) + $qtd, 3);
+                $descLegado[$produtoId] = $desc;
+
                 continue;
             }
-
-            $compraItem = CompraItem::query()->with('notaFornecedorItem')->find($compraItemId);
 
             if (! $compraItem) {
-                continue;
+                throw new DomainException("O item \"{$desc}\" não possui vínculo com a compra de origem.");
             }
 
+            if ((int) $compraItem->compra_id !== (int) $compra->id) {
+                throw new DomainException("O item \"{$desc}\" não pertence à compra de origem.");
+            }
+
+            if (
+                $item->product_id
+                && $compraItem->product_id
+                && (int) $item->product_id !== (int) $compraItem->product_id
+            ) {
+                throw new DomainException("O produto do item \"{$desc}\" difere do produto da compra de origem.");
+            }
+
+            $somaPorCompraItem[$compraItemId] = round(($somaPorCompraItem[$compraItemId] ?? 0) + $qtd, 4);
+            $descPorCompraItem[$compraItemId] = $desc;
+        }
+
+        if ($legadoPorProduto !== []) {
+            $this->validarItensLegadoSemVinculo($devolucao, $compra, $legadoPorProduto, $descLegado, $somaPorCompraItem, $compraItens);
+        }
+
+        $jaDevolvidas = $fiscal->quantidadesJaDevolvidas(
+            $compraItens->only(array_keys($somaPorCompraItem)),
+            (int) $devolucao->id,
+        );
+
+        foreach ($somaPorCompraItem as $compraItemId => $qtd) {
             try {
                 $fiscal->assertQuantidadePermitida(
-                    $compraItem,
+                    $compraItens->get($compraItemId),
                     $qtd,
                     (int) $devolucao->id,
+                    $jaDevolvidas[$compraItemId] ?? 0.0,
                 );
             } catch (DomainException $e) {
-                $desc = $item->produto_descricao ?: ('item #'.$item->item);
                 throw new DomainException(
-                    "Quantidade devolvida de \"{$desc}\" excede o disponível. ".$e->getMessage()
+                    "Quantidade devolvida de \"{$descPorCompraItem[$compraItemId]}\" excede o disponível. ".$e->getMessage()
                 );
             }
         }
     }
 
-    private function baixarEstoque(DevolucaoCompra $devolucao, ?int $estoqueId, ?int $empresaId = null): void
+    /**
+     * Itens migrados do legado sem compra_item_id: sem alterar o dado, exige que o produto
+     * conste na compra de origem e que a soma devolvida por produto não passe do comprado
+     * (descontando outras devoluções finalizadas da mesma compra).
+     *
+     * @param  array<int, float>  $legadoPorProduto
+     * @param  array<int, string>  $descLegado
+     * @param  array<int, float>  $somaPorCompraItem
+     * @param  \Illuminate\Support\Collection<int, CompraItem>  $compraItens
+     */
+    private function validarItensLegadoSemVinculo(
+        DevolucaoCompra $devolucao,
+        Compra $compra,
+        array $legadoPorProduto,
+        array $descLegado,
+        array $somaPorCompraItem,
+        $compraItens,
+    ): void {
+        $produtoIds = array_keys($legadoPorProduto);
+
+        $comprado = CompraItem::query()
+            ->where('compra_id', (int) $compra->id)
+            ->whereIn('product_id', $produtoIds)
+            ->get(['product_id', 'quantidade'])
+            ->groupBy('product_id')
+            ->map(fn ($rows): float => round((float) $rows->sum('quantidade'), 3));
+
+        $jaDevolvido = DevolucaoCompraItem::query()
+            ->whereIn('product_id', $produtoIds)
+            ->whereHas('devolucao', function ($q) use ($compra, $devolucao): void {
+                $q->where('compra_id', (int) $compra->id)
+                    ->where('situacao', DevolucaoCompra::SITUACAO_FINALIZADA)
+                    ->where('id', '!=', (int) $devolucao->id);
+            })
+            ->get(['product_id', 'qtd'])
+            ->groupBy('product_id')
+            ->map(fn ($rows): float => round((float) $rows->sum('qtd'), 3));
+
+        $vinculadoNestaDevolucao = [];
+        foreach ($somaPorCompraItem as $compraItemId => $qtd) {
+            $pid = (int) ($compraItens->get($compraItemId)?->product_id ?? 0);
+            if ($pid > 0) {
+                $vinculadoNestaDevolucao[$pid] = round(($vinculadoNestaDevolucao[$pid] ?? 0) + $qtd, 3);
+            }
+        }
+
+        foreach ($legadoPorProduto as $produtoId => $qtd) {
+            $desc = $descLegado[$produtoId] ?? ('produto #'.$produtoId);
+            $totalComprado = (float) ($comprado->get($produtoId) ?? 0);
+
+            if ($totalComprado <= 0) {
+                throw new DomainException("O produto \"{$desc}\" da devolução migrada não consta na compra de origem.");
+            }
+
+            $disponivel = round(
+                $totalComprado
+                - (float) ($jaDevolvido->get($produtoId) ?? 0)
+                - (float) ($vinculadoNestaDevolucao[$produtoId] ?? 0),
+                3
+            );
+
+            if ($qtd > $disponivel + 0.0005) {
+                throw new DomainException(
+                    "Quantidade devolvida de \"{$desc}\" (devolução migrada) excede o disponível na compra de origem ({$disponivel})."
+                );
+            }
+        }
+    }
+
+    /**
+     * @param  array{movimenta: bool, motivo: string, depositos: array<int, int|null>}  $plano
+     */
+    private function baixarEstoque(DevolucaoCompra $devolucao, array $plano, ?int $empresaId = null): void
     {
+        if (! $plano['movimenta']) {
+            return;
+        }
+
         $empresa = $empresaId ? \App\Models\Empresa::query()->find($empresaId) : null;
 
         foreach ($devolucao->itens as $item) {
-            if (! $item->product_id) {
+            if (! $item->product_id || ! array_key_exists((int) $item->id, $plano['depositos'])) {
                 continue;
             }
+
+            $estoqueId = $plano['depositos'][(int) $item->id];
 
             $product = $item->product ?? Product::query()->find($item->product_id);
 
@@ -204,20 +453,5 @@ final class FinalizarDevolucaoCompraService
                 throw new DomainException($e->getMessage(), 0, $e);
             }
         }
-    }
-
-    private function resolveEstoqueId(?int $empresaId): ?int
-    {
-        if (! $empresaId) {
-            return null;
-        }
-
-        $id = Estoque::query()
-            ->where('empresa_id', $empresaId)
-            ->where('ativo', true)
-            ->orderBy('codigo')
-            ->value('id');
-
-        return $id ? (int) $id : null;
     }
 }

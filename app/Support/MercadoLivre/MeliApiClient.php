@@ -2,7 +2,9 @@
 
 namespace App\Support\MercadoLivre;
 
-use App\Models\Empresa;
+use App\Models\LojaVirtualMeli;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 final class MeliApiClient
@@ -31,33 +33,67 @@ final class MeliApiClient
         return $this->get('/orders/'.urlencode((string) $orderId), $accessToken);
     }
 
-    public function accessTokenForEmpresa(Empresa $empresa): ?string
+    /**
+     * Access token da loja. Renova SOMENTE quando já venceu (ou vence em instantes), sob trava por loja:
+     * o refresh token do ML é de uso único, então duas renovações simultâneas invalidariam uma delas.
+     */
+    public function accessTokenFor(LojaVirtualMeli $meli): ?string
     {
-        $token = trim((string) $empresa->param_meli_access_token);
+        $token = trim((string) $meli->access_token);
 
         if ($token === '') {
             return null;
         }
 
-        $expiresAt = $empresa->param_meli_token_expires_at;
+        if (! $this->vencido($meli)) {
+            return $token;
+        }
 
-        if ($expiresAt && $expiresAt->isPast()) {
-            $refresh = app(MeliOAuthService::class)->refreshAccessToken($empresa);
+        $trava = Cache::lock('meli:token:'.$meli->getKey(), 60);
+
+        try {
+            $trava->block(10);
+        } catch (LockTimeoutException) {
+            return null;
+        }
+
+        try {
+            $meli->refresh();
+            $token = trim((string) $meli->access_token);
+
+            if ($token !== '' && ! $this->vencido($meli)) { // outro processo renovou enquanto esperávamos
+                return $token;
+            }
+
+            $refresh = app(MeliOAuthService::class)->refreshAccessToken($meli);
 
             if (! $refresh['ok'] || ! is_array($refresh['data'])) {
                 return null;
             }
 
-            $empresa->update([
-                'param_meli_access_token' => $refresh['data']['access_token'] ?? $token,
-                'param_meli_refresh_token' => $refresh['data']['refresh_token'] ?? $empresa->param_meli_refresh_token,
-                'param_meli_token_expires_at' => $refresh['data']['expires_at'] ?? null,
+            $novo = trim((string) ($refresh['data']['access_token'] ?? ''));
+
+            if ($novo === '') {
+                return null;
+            }
+
+            $meli->update([
+                'access_token' => $novo,
+                'refresh_token' => $refresh['data']['refresh_token'] ?? $meli->refresh_token,
+                'token_expires_at' => $refresh['data']['expires_at'] ?? null,
             ]);
 
-            $token = trim((string) ($refresh['data']['access_token'] ?? ''));
+            return $novo;
+        } finally {
+            $trava->release();
         }
+    }
 
-        return $token !== '' ? $token : null;
+    private function vencido(LojaVirtualMeli $meli): bool
+    {
+        $expiresAt = $meli->token_expires_at;
+
+        return $expiresAt !== null && $expiresAt->lte(now()->addMinute());
     }
 
     /**

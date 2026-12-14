@@ -45,9 +45,6 @@ class EditEmpresa extends EditRecord
             $this->setActiveParametrosSubTab((string) request()->query('subtab'));
         }
 
-        $this->notifyMercadoLivreOAuthFlash();
-        $this->hydrateMercadoLivreFormDefaults();
-        $this->sanitizeMercadoLivreLocalRedirectUri();
     }
 
     protected function getRedirectUrl(): string

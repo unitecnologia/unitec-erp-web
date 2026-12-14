@@ -227,18 +227,6 @@ class EmpresaResource extends Resource
                 ->dehydratedWhenHidden();
         }
 
-        foreach (EmpresaParametros::mercadoLivreFields() as $field => $meta) {
-            $fields[] = TextInput::make($field)
-                ->hidden()
-                ->dehydratedWhenHidden();
-        }
-
-        foreach (EmpresaParametros::mercadoLivreBooleanFields() as $field => $meta) {
-            $fields[] = Checkbox::make($field)
-                ->hidden()
-                ->dehydratedWhenHidden();
-        }
-
         foreach (EmpresaParametros::sistemaFields() as $field => $meta) {
             $fields[] = TextInput::make($field)
                 ->hidden()

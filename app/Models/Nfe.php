@@ -123,6 +123,17 @@ class Nfe extends Model
     public const STATUS_CONTINGENCIA = 'contingencia';
 
     /**
+     * Rascunho descartado localmente ao reabrir a devolução de compra (nunca transmitido).
+     * Fica oculto das consultas (escopo global), não edita nem transmite, e guarda o número
+     * fiscal consumido até a inutilização. Fora de statusLabels()/situacaoToStatusMap() de propósito.
+     */
+    public const STATUS_DESCARTADA = 'descartada';
+
+    public const SITUACAO_DESCARTADA = '8';
+
+    public const ESCOPO_SEM_DESCARTADAS = 'sem_descartadas';
+
+    /**
      * @return array<string, string>
      */
     public static function statusLabels(): array
@@ -272,6 +283,16 @@ class Nfe extends Model
 
     protected static function booted(): void
     {
+        // Rascunhos descartados somem de listagem, Monitor, F7, relatórios e buscas por id.
+        // Quem precisa deles (inutilização do número) usa withoutGlobalScope(ESCOPO_SEM_DESCARTADAS).
+        static::addGlobalScope(self::ESCOPO_SEM_DESCARTADAS, function (\Illuminate\Database\Eloquent\Builder $query): void {
+            $coluna = $query->qualifyColumn('status');
+
+            $query->where(function (\Illuminate\Database\Eloquent\Builder $w) use ($coluna): void {
+                $w->whereNull($coluna)->orWhere($coluna, '<>', self::STATUS_DESCARTADA);
+            });
+        });
+
         static::saved(function (Nfe $nfe): void {
             if (filled($nfe->devolucao_compra_id) && filled($nfe->numero)) {
                 EstoqueMovimentacaoDocumento::sincronizarNfeDevolucaoCompra($nfe);

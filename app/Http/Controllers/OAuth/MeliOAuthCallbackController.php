@@ -2,17 +2,23 @@
 
 namespace App\Http\Controllers\OAuth;
 
-use App\Filament\Resources\EmpresaResource;
+use App\Filament\Resources\LojaVirtualResource;
 use App\Http\Controllers\Controller;
-use App\Models\Empresa;
+use App\Models\LojaVirtual;
 use App\Support\Erp\ErpAccess;
+use App\Support\Erp\ErpContext;
+use App\Support\MercadoLivre\LojaVirtualMeliService;
 use App\Support\MercadoLivre\MeliOAuthService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
+/**
+ * Retorno OAuth do Mercado Livre (servidor hub / OAuth direto). A URL /admin/meli/oauth/callback
+ * é a registrada nos apps do ML e não pode mudar; o destino final é a tela de Lojas Virtuais.
+ */
 class MeliOAuthCallbackController extends Controller
 {
-    public function __invoke(Request $request, MeliOAuthService $oauth): RedirectResponse
+    public function __invoke(Request $request, MeliOAuthService $oauth, LojaVirtualMeliService $lojas): RedirectResponse
     {
         $user = $request->user();
 
@@ -21,9 +27,10 @@ class MeliOAuthCallbackController extends Controller
         }
 
         if (filled($request->query('error'))) {
-            return $this->redirectWithError(
+            return $this->redirectTo(
                 null,
                 (string) $request->query('error_description', 'Autorização recusada no Mercado Livre.'),
+                false,
             );
         }
 
@@ -31,62 +38,46 @@ class MeliOAuthCallbackController extends Controller
         $state = trim((string) $request->query('state', ''));
 
         if ($code === '' || $state === '') {
-            return $this->redirectWithError(null, 'Retorno inválido do Mercado Livre.');
+            return $this->redirectTo(null, 'Retorno inválido do Mercado Livre.', false);
         }
 
         $result = $oauth->completeAuthorization($code, $state, (int) $user->getKey());
 
+        $lojaId = (int) ($result['data']['loja_virtual_id'] ?? 0);
+
         if (! $result['ok'] || ! is_array($result['data'])) {
-            return $this->redirectWithError(
-                isset($result['data']['empresa_id']) ? (int) $result['data']['empresa_id'] : null,
-                $result['message'],
-            );
+            return $this->redirectTo($lojaId ?: null, $result['message'], false);
         }
 
-        $empresaId = (int) ($result['data']['empresa_id'] ?? 0);
-        $empresa = Empresa::query()->find($empresaId);
+        $loja = LojaVirtual::query()->with('meli')->find($lojaId);
 
-        if (! $empresa) {
-            return $this->redirectWithError(null, 'Empresa não encontrada para salvar o vínculo.');
+        if (! $loja || ! $loja->ehMercadoLivre()) {
+            return $this->redirectTo(null, 'Loja Mercado Livre não encontrada para salvar o vínculo.', false);
         }
 
-        if (! ErpAccess::can($user, 'mercado_livre.config') && ! ErpAccess::can($user, 'empresa.update')) {
-            return $this->redirectWithError($empresaId, 'Sem permissão para conectar Mercado Livre nesta empresa.');
+        $permitido = (ErpAccess::can($user, 'mercado_livre.config') || ErpAccess::can($user, 'lojas_virtuais.update'))
+            && ErpContext::userCanAccessEmpresa((int) $loja->empresa_id, $user);
+
+        if (! $permitido) {
+            return $this->redirectTo($lojaId, 'Sem permissão para conectar Mercado Livre nesta loja.', false);
         }
 
-        $empresa->update([
-            'param_meli_habilitar' => true,
-            'param_meli_user_id' => (string) ($result['data']['user_id'] ?? ''),
-            'param_meli_nickname' => (string) ($result['data']['nickname'] ?? ''),
-            'param_meli_access_token' => (string) ($result['data']['access_token'] ?? ''),
-            'param_meli_refresh_token' => (string) ($result['data']['refresh_token'] ?? ''),
-            'param_meli_token_expires_at' => $result['data']['expires_at'] ?? null,
-            'param_meli_vinculado_em' => now(),
+        $conexao = $lojas->registrarConexao($loja, [
+            'user_id' => (string) ($result['data']['user_id'] ?? ''),
+            'nickname' => (string) ($result['data']['nickname'] ?? ''),
+            'access_token' => (string) ($result['data']['access_token'] ?? ''),
+            'refresh_token' => (string) ($result['data']['refresh_token'] ?? ''),
+            'expires_at' => $result['data']['expires_at'] ?? null,
         ]);
 
-        return redirect()->to(
-            EmpresaResource::getUrl('edit', [
-                'record' => $empresa,
-                'tab' => 'parametros',
-                'subtab' => 'mercado_livre',
-            ])
-        )->with('meli_oauth_success', $result['message']);
+        return $this->redirectTo($lojaId, $conexao['ok'] ? $result['message'] : $conexao['message'], $conexao['ok']);
     }
 
-    private function redirectWithError(?int $empresaId, string $message): RedirectResponse
+    private function redirectTo(?int $lojaId, string $message, bool $ok): RedirectResponse
     {
-        if ($empresaId) {
-            return redirect()->to(
-                EmpresaResource::getUrl('edit', [
-                    'record' => $empresaId,
-                    'tab' => 'parametros',
-                    'subtab' => 'mercado_livre',
-                ])
-            )->with('meli_oauth_error', $message);
-        }
+        $redirect = redirect()->to(LojaVirtualResource::getUrl('index'))
+            ->with($ok ? 'meli_oauth_success' : 'meli_oauth_error', $message);
 
-        return redirect()
-            ->route('filament.admin.resources.empresas.index')
-            ->with('meli_oauth_error', $message);
+        return $lojaId ? $redirect->with('meli_oauth_loja', $lojaId) : $redirect;
     }
 }

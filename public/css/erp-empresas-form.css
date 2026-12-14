@@ -1276,43 +1276,6 @@
     display: block;
 }
 
-.erp-meli-tab__modos {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin: 0.35rem 0 0.75rem;
-}
-
-.erp-meli-tab__modo-btn {
-    appearance: none;
-    border: 1px solid #94a3b8;
-    background: #fff;
-    color: #1e3a5f;
-    border-radius: 6px;
-    padding: 0.4rem 0.75rem;
-    font-size: 0.82rem;
-    font-weight: 600;
-    line-height: 1.2;
-    cursor: pointer;
-}
-
-.erp-meli-tab__modo-btn:hover {
-    border-color: #1e3a5f;
-    background: #f8fafc;
-}
-
-.erp-meli-tab__modo-btn--active {
-    border-color: #1d4ed8;
-    background: #dbeafe;
-    color: #1e3a8a;
-    box-shadow: inset 0 0 0 1px #93c5fd;
-}
-
-.erp-meli-tab__modo-btn:disabled {
-    opacity: 0.65;
-    cursor: wait;
-}
-
 .erp-empresas-parametros__obs-block {
     margin-top: 0.5rem;
 }

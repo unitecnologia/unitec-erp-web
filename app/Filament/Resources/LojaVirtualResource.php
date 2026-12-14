@@ -66,9 +66,14 @@ class LojaVirtualResource extends Resource
                     ->weight(FontWeight::Bold)
                     ->searchable(),
                 TextColumn::make('url')
-                    ->label('URL')
+                    ->label('Plataforma / URL')
                     ->wrap(false)
-                    ->limit(42),
+                    ->limit(42)
+                    ->formatStateUsing(static fn ($state, LojaVirtual $record): string => match (true) {
+                        $record->ehTiktokShop() => 'TikTok Shop',
+                        $record->ehMercadoLivre() => 'Mercado Livre',
+                        default => (string) $state,
+                    }),
                 TextColumn::make('priceTable.descricao')
                     ->label('Tabela')
                     ->placeholder('Varejo')

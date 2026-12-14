@@ -424,6 +424,9 @@ class ListForcaVendasMonitor extends ListRecords
         $origem = "JSON_UNQUOTE(JSON_EXTRACT(payload, '$.origem'))";
         $isTela = "(device_uuid = 'monitor-web' OR {$origem} LIKE 'monitor_tela_venda%')";
         $isMeli = "(meli_order_id IS NOT NULL OR {$origem} = 'mercado_livre')";
+        // Sem a coluna (atualização ainda não migrada): nenhum pedido é TikTok e a consulta não referencia a coluna.
+        // Só consultado nos filtros que o usam (resultado em cache, sem tocar no schema a cada atualização).
+        $isTiktok = static fn (): string => ForcaVendasOrder::temColunaTiktok() ? '(tiktok_order_id IS NOT NULL)' : '(1 = 0)';
         $isVi = "{$origem} = 'vendas_internas'";
         $isErp = "{$origem} = 'scv'";
 
@@ -435,6 +438,12 @@ class ListForcaVendasMonitor extends ListRecords
 
         if ($plataforma === 'meli') {
             $query->whereRaw($isMeli);
+
+            return;
+        }
+
+        if ($plataforma === 'tiktok') {
+            $query->whereRaw($isTiktok());
 
             return;
         }
@@ -454,6 +463,7 @@ class ListForcaVendasMonitor extends ListRecords
         // Vendas Mobile / Força de Vendas = app (exclui ERP/SCV, Tela, VI e ML).
         if ($plataforma === 'mobile' || $plataforma === 'fv') {
             $query->whereRaw("NOT {$isMeli}")
+                ->whereRaw('NOT '.$isTiktok())
                 ->whereRaw("NOT {$isVi}")
                 ->whereRaw("NOT {$isErp}")
                 ->whereRaw("NOT {$isTela}");
@@ -1302,6 +1312,7 @@ class ListForcaVendasMonitor extends ListRecords
             'erp' => 'ERP',
             'vi' => 'Vendas Internas',
             'meli' => 'Mercado Livre',
+            'tiktok' => 'TikTok Shop',
             'ifood' => 'Ifood',
             'ecommerce' => 'Ecommerce',
         ];

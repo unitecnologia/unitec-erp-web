@@ -9,6 +9,7 @@ use App\Support\Erp\ErpScreen;
 use App\Support\Erp\Expedicao\ExpedicaoConfig;
 use App\Support\Erp\ProductLocalizacao;
 use App\Support\Logistica\ExpedicaoService;
+use App\Support\TikTokShop\TiktokExpedicaoService;
 use BackedEnum;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -403,8 +404,17 @@ class ExpedicaoBipagemPage extends Page
             return;
         }
 
-        $fila = $this->entregas()
-            ->filter(fn (Entrega $e): bool => $this->entregaPendenteConfirmacao($e) && $e->estaCompleta())
+        $prontas = $this->entregas()
+            ->filter(fn (Entrega $e): bool => $this->entregaPendenteConfirmacao($e) && $e->estaCompleta());
+
+        // Pedido TikTok só expede com a NF-e aceita pela TikTok (outras origens: nada muda).
+        if (($bloqueio = $this->bloqueioTiktok($prontas)) !== null) {
+            Notification::make()->title('Expedição bloqueada.')->body($bloqueio)->warning()->send();
+
+            return;
+        }
+
+        $fila = $prontas
             ->pluck('id')
             ->map(fn ($id): int => (int) $id)
             ->values()
@@ -490,6 +500,12 @@ class ExpedicaoBipagemPage extends Page
 
         if ($entrega === null) {
             $this->fecharConfirmarModal();
+
+            return;
+        }
+
+        if (($bloqueio = $this->bloqueioTiktok([$entrega])) !== null) {
+            Notification::make()->title('Expedição bloqueada.')->body($bloqueio)->warning()->send();
 
             return;
         }
@@ -625,6 +641,46 @@ class ExpedicaoBipagemPage extends Page
     {
         $this->confirmarVaiParaEntrega = null;
         $this->confirmarVolumes = '1';
+
+        // Pedido TikTok sempre sai por entrega (pacote da TikTok): a pergunta já vem respondida.
+        if ($this->confirmarFilaIds !== [] && $this->tiktokConfirmacaoAtual() !== null) {
+            $this->confirmarVaiParaEntrega = true;
+        }
+    }
+
+    /**
+     * Contexto TikTok (transportadora, rastreio, NF-e) do pedido em confirmação; null para qualquer outra origem.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function tiktokConfirmacaoAtual(): ?array
+    {
+        $entrega = $this->entregaConfirmacaoAtual();
+
+        if ($entrega === null) {
+            return null;
+        }
+
+        return app(TiktokExpedicaoService::class)->contextos([$entrega])[(int) $entrega->getKey()] ?? null;
+    }
+
+    /**
+     * @param  iterable<Entrega>  $entregas
+     */
+    private function bloqueioTiktok(iterable $entregas): ?string
+    {
+        $servico = app(TiktokExpedicaoService::class);
+        $contextos = $servico->contextos($entregas);
+
+        foreach ($entregas as $entrega) {
+            $ctx = $contextos[(int) $entrega->getKey()] ?? null;
+
+            if ($ctx !== null && ($motivo = $servico->bloqueioDeExpedicao($entrega, $ctx)) !== null) {
+                return $motivo;
+            }
+        }
+
+        return null;
     }
 
     public function voltarControle(): void

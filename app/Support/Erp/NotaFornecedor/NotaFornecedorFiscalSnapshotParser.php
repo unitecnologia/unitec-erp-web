@@ -150,6 +150,59 @@ final class NotaFornecedorFiscalSnapshotParser
     }
 
     /**
+     * Valores comerciais de cada item da NF-e de entrada (mercadoria, desconto, frete, seguro e
+     * outras despesas), por número do item. Só leitura do XML: não altera o snapshot nem a importação.
+     *
+     * @return array<int, array{q_com: float, v_un_com: float, v_prod: float, v_desc: float, v_frete: float, v_seg: float, v_outro: float}>
+     */
+    public function extrairValoresComerciais(string $xml): array
+    {
+        $dom = new DOMDocument();
+        $dom->preserveWhiteSpace = false;
+
+        if (trim($xml) === '' || ! @$dom->loadXML($xml)) {
+            return [];
+        }
+
+        $infNfe = $dom->getElementsByTagName('infNFe')->item(0);
+
+        if (! $infNfe instanceof DOMElement) {
+            return [];
+        }
+
+        $saida = [];
+        $indice = 0;
+
+        foreach ($infNfe->getElementsByTagName('det') as $det) {
+            if (! $det instanceof DOMElement) {
+                continue;
+            }
+
+            $indice++;
+            $prod = $det->getElementsByTagName('prod')->item(0);
+
+            if (! $prod instanceof DOMElement) {
+                continue;
+            }
+
+            $nItemAttr = trim((string) $det->getAttribute('nItem'));
+            $nItem = $nItemAttr !== '' ? (int) $nItemAttr : $indice;
+
+            $saida[$nItem] = [
+                'q_com' => $this->decimal($this->child($prod, 'qCom')),
+                'v_un_com' => $this->decimal($this->child($prod, 'vUnCom')),
+                'v_prod' => $this->decimal($this->child($prod, 'vProd')),
+                'v_desc' => $this->decimal($this->child($prod, 'vDesc')),
+                'v_frete' => $this->decimal($this->child($prod, 'vFrete')),
+                'v_seg' => $this->decimal($this->child($prod, 'vSeg')),
+                'v_outro' => $this->decimal($this->child($prod, 'vOutro')),
+            ];
+        }
+
+        return $saida;
+    }
+
+    /**
      * Compara dois snapshots fiscais (ordem de chaves irrelevante).
      *
      * @param  array<string, mixed>|null  $a

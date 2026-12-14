@@ -81,6 +81,13 @@ class ExpedicaoResource extends Resource
                     ->view('filament.components.erp.expedicao.columns.total')
                     ->alignStart()
                     ->disabledClick(),
+                // Origem do pedido (TikTok Shop hoje; novas plataformas entram em ExpedicaoPlataformas).
+                // Só aparece quando existe pedido de plataforma no ERP; sem isso a tela fica exatamente como era.
+                ViewColumn::make('plataforma')
+                    ->label('Plataforma')
+                    ->view('filament.components.erp.expedicao.columns.plataforma')
+                    ->visible(fn ($livewire): bool => method_exists($livewire, 'temPlataformaNaPagina') && $livewire->temPlataformaNaPagina())
+                    ->disabledClick(),
                 TextColumn::make('status')
                     ->label('Status')
                     ->formatStateUsing(fn (string $state): string => Entrega::statusLabels()[$state] ?? $state)
@@ -93,6 +100,13 @@ class ExpedicaoResource extends Resource
                         default => 'gray',
                     })
                     ->alignCenter(),
+                // Coluna compacta (ícone de olho): abre o modal com situação fiscal, logística e ações da plataforma.
+                ViewColumn::make('acoes')
+                    ->label('Ações')
+                    ->view('filament.components.erp.expedicao.columns.acoes')
+                    ->visible(fn ($livewire): bool => method_exists($livewire, 'temPlataformaNaPagina') && $livewire->temPlataformaNaPagina())
+                    ->alignCenter()
+                    ->disabledClick(),
             ])
             ->striped()
             ->searchable(false)
