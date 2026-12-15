@@ -37,6 +37,7 @@ final class PdvCaixaRapidoBipService
      * @return array{
      *   status: 'added'|'not_found'|'delegate'|'caixa_fechado'|'empty',
      *   cupom: list<array<string, mixed>>,
+     *   cupom_index?: int,
      *   flash: array{qtd: ?string, preco: ?string, total: ?string},
      *   preview_name: ?string,
      *   preview_foto: ?string,
@@ -186,7 +187,7 @@ final class PdvCaixaRapidoBipService
             return ['status' => 'delegate', 'reason' => 'inativo'] + $empty;
         }
 
-        $cupomItens = $this->addOrMerge($cupomItens, $product, $quantidade, $preco);
+        [$cupomItens, $cupomIndex] = $this->addOrMerge($cupomItens, $product, $quantidade, $preco);
         $cupomItens = $this->recheckAtacado($cupomItens, (int) $product->id);
 
         $qtdFlash = fmod($quantidade, 1.0) === 0.0
@@ -198,6 +199,7 @@ final class PdvCaixaRapidoBipService
         return [
             'status' => 'added',
             'cupom' => $cupomItens,
+            'cupom_index' => $cupomIndex,
             'flash' => [
                 'qtd' => $qtdFlash,
                 'preco' => ErpMoney::formatBr($preco),
@@ -212,7 +214,7 @@ final class PdvCaixaRapidoBipService
 
     /**
      * @param  list<array<string, mixed>>  $cupomItens
-     * @return list<array<string, mixed>>
+     * @return array{0: list<array<string, mixed>>, 1: int}
      */
     private function addOrMerge(array $cupomItens, Product $product, float $quantidade, float $preco): array
     {
@@ -225,7 +227,7 @@ final class PdvCaixaRapidoBipService
                 $cupomItens[$index]['quantidade'] = $novaQuantidade;
                 $cupomItens[$index]['total'] = round($novaQuantidade * $preco, 2);
 
-                return $cupomItens;
+                return [$cupomItens, (int) $index];
             }
         }
 
@@ -256,7 +258,7 @@ final class PdvCaixaRapidoBipService
             session(['erp.pdv.cupom_iniciado_em' => now()->toIso8601String()]);
         }
 
-        return $cupomItens;
+        return [$cupomItens, (int) array_key_last($cupomItens)];
     }
 
     /**

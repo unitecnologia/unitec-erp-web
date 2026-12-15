@@ -54,7 +54,7 @@ final class ForbidDestructiveDatabaseReset
             return;
         }
 
-        if (self::isDisposableSqlite($driver, $database)) {
+        if (self::isDisposableSqlite($driver, $database) || self::isDisposableScratchMysql($driver, $database)) {
             return;
         }
 
@@ -75,6 +75,13 @@ final class ForbidDestructiveDatabaseReset
     public static function isDisposableSqlite(string $driver, string $database): bool
     {
         return strtolower($driver) === 'sqlite' && $database === ':memory:';
+    }
+
+    /** Banco MariaDB/MySQL descartável da suíte UpdateMysql (nunca unitec_erp). */
+    public static function isDisposableScratchMysql(string $driver, string $database): bool
+    {
+        return in_array(strtolower($driver), ['mysql', 'mariadb'], true)
+            && $database === 'unitec_scratch_update_test';
     }
 
     /**

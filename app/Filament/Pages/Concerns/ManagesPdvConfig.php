@@ -98,6 +98,14 @@ trait ManagesPdvConfig
         return $this->pdvConfig()->somAtivo();
     }
 
+    /**
+     * @return 'normal'|'media'|'grande'|'extra_grande'
+     */
+    public function getPdvFonteGradeProperty(): string
+    {
+        return $this->pdvConfig()->fonteGradeProdutos();
+    }
+
     public function getPdvExibeMesasProperty(): bool
     {
         return $this->pdvConfig()->exibeMesas();

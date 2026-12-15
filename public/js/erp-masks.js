@@ -834,6 +834,16 @@ window.ErpMasks = {
                     return;
                 }
 
+                // PDV F7: finalizadora automática pintada pelo desconto/acréscimo — não restaurar
+                // o total antigo do Livewire enquanto o flush não alcançou o servidor.
+                const isPdvFinValor = typeof input.id === 'string'
+                    && input.id.startsWith('erp-pdv-finalizar-valor-');
+                if (isPdvFinValor
+                    && input.dataset.erpPdvPayManual !== '1'
+                    && input.dataset.erpPdvPayAuto === '1') {
+                    return;
+                }
+
                 input.value = wireValue;
                 delete input.dataset.erpMaskSynced;
             }

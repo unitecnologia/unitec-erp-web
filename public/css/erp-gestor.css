@@ -421,17 +421,38 @@ html, body, .fi-body, .fi-main, .fi-main-ctn, .fi-page, .fi-page-content, .fi-si
     margin-bottom: 0.75rem;
 }
 .gestor-spotlight__card {
+    display: block;
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    border: 2px solid transparent;
     background: linear-gradient(160deg, #154a86 0%, #0d2f57 100%);
     color: #fff;
     border-radius: var(--gx-radius);
     padding: 0.9rem;
     box-shadow: var(--gx-shadow);
     animation: gestor-in 420ms ease both;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: box-shadow 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+.gestor-spotlight__card:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
 }
 .gestor-spotlight__card--soft {
     background: var(--gx-surface);
     color: var(--gx-ink);
-    border: 1px solid var(--gx-border);
+    border-color: var(--gx-border);
+}
+.gestor-spotlight__card--active {
+    border-color: #38bdf8;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), var(--gx-shadow);
+    transform: translateY(-1px);
+}
+.gestor-spotlight__card--soft.gestor-spotlight__card--active {
+    border-color: #1e5a9e;
+    box-shadow: 0 0 0 1px rgba(30, 90, 158, 0.28), var(--gx-shadow);
 }
 .gestor-spotlight__card--warn { background: linear-gradient(160deg, #b45309 0%, #7c2d12 100%); }
 .gestor-spotlight__value { margin: 0.15rem 0; font-size: 1.55rem; font-weight: 900; letter-spacing: -0.03em; }
@@ -1531,6 +1552,11 @@ html, body, .fi-body, .fi-main, .fi-main-ctn, .fi-page, .fi-page-content, .fi-si
 .gestor-chart-card__body canvas {
     width: 100% !important;
     height: 100% !important;
+}
+
+.gestor-chart-card__body canvas[hidden],
+.gestor-chart-card__body canvas[style*="display: none"] {
+    display: none !important;
 }
 
 @media (min-width: 420px) {

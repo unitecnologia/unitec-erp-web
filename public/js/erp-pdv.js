@@ -117,6 +117,7 @@ function bindErpPdvLivewireEvents() {
     window.Livewire.on('erp-pdv-item-added', () => {
         window.__erpPdvForceSearchFocusUntil = Date.now() + 3000;
         focusPdvSearchField();
+        scrollPdvUltimoLancadoIntoView();
 
         // Flash Ã© sÃ³ visual: limpa no browser sem round-trip Livewire (nÃ£o bloqueia a fila).
         window.setTimeout(() => {
@@ -417,7 +418,15 @@ function bindErpPdvLivewireEvents() {
 
     window.Livewire.on('erp-pdv-focus-busca-preco', () => {
         window.setTimeout(() => {
-            document.getElementById('erp-pdv-busca-preco-search')?.focus();
+            const el = document.getElementById('erp-pdv-busca-preco-search');
+            if (! el) {
+                return;
+            }
+            el.focus();
+            // Próximo bip/digitação substitui o termo (leitor e consulta contínua).
+            if (typeof el.select === 'function') {
+                el.select();
+            }
         }, 50);
     });
 
@@ -4584,9 +4593,13 @@ function handlePdvListModalKeydown(event, component) {
     const buscaPrecoSearch = document.getElementById('erp-pdv-busca-preco-search');
 
     if (buscaPrecoSearch) {
-        if (event.key === 'Enter') {
+        const buscaPrecoFocused = document.activeElement?.id === 'erp-pdv-busca-preco-search';
+
+        // Enter no campo: consulta (leitor + manual). Não fecha e não adiciona à venda.
+        // Valor do input evita corrida com o debounce do wire:model.
+        if (buscaPrecoFocused && event.key === 'Enter') {
             event.preventDefault();
-            component.call('confirmBuscaPreco');
+            component.call('submitBuscaPreco', buscaPrecoSearch.value || '');
 
             return true;
         }
@@ -5502,6 +5515,14 @@ function scrollPdvCupomSelectionIntoView() {
         document.querySelector('.erp-pdv__grid--cupom .erp-pdv__grid-row--selected')?.scrollIntoView({
             block: 'nearest',
         });
+    });
+}
+
+function scrollPdvUltimoLancadoIntoView() {
+    window.requestAnimationFrame(() => {
+        const row = document.querySelector('.erp-pdv__grid--cupom .erp-pdv__grid-row--ultimo')
+            || document.querySelector('.erp-pdv__grid--cupom .erp-pdv__grid-row--selected');
+        row?.scrollIntoView({ block: 'nearest' });
     });
 }
 

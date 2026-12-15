@@ -25,6 +25,7 @@ final class ErpUppercase
         'param_portal_contador_sistema_contabil',
         'param_vendas_internas_tipos_venda',
         'param_monitor_vendas_desconto_reais_item_modo',
+        'pdv_fonte_grade',
     ];
 
     /** @var list<string> */

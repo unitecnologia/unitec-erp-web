@@ -54,7 +54,7 @@ class TerminalResource extends Resource
             'balanca_porta', 'balanca_velocidade', 'balanca_marca', 'balanca_paridade',
             'balanca_databits', 'balanca_stopbits', 'balanca_handshaking',
             'ip_servidor_tef', 'mensagem_pin_pad', 'mensagem_pdv',
-            'caminho_cozinha', 'caminho_bar',
+            'caminho_cozinha', 'caminho_bar', 'pdv_fonte_grade',
         ];
 
         $integers = [

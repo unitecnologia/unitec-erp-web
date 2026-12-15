@@ -35,6 +35,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'mostrar_tela_caixa_livre',
     'time_tela_caixa_livre',
     'imprime',
+    'pdv_fonte_grade',
     'usa_gaveta',
     'usar_device_service',
     'fab_impressora',
@@ -212,6 +213,7 @@ class Terminal extends Model
             'pdv' => true,
             'ativo' => true,
             'imprime' => true,
+            'pdv_fonte_grade' => 'normal',
             'usar_device_service' => true,
             'busca_balanca_barras' => true,
             // Defaults de balança serial (PDV); leitura no PDV fica desligada até o cliente habilitar.

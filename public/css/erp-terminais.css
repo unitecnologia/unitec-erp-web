@@ -151,6 +151,15 @@
     align-items: start;
 }
 
+.erp-terminais-form__field--fonte-grade {
+    margin-top: 0.55rem;
+}
+
+.erp-terminais-form__field--fonte-grade .erp-pcad-form__select {
+    width: 100%;
+    max-width: 16rem;
+}
+
 .erp-terminais-form__radios {
     display: flex;
     flex-wrap: wrap;

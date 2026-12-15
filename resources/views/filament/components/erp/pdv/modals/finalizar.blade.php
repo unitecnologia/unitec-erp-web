@@ -28,6 +28,7 @@
             <div
                 class="erp-pdv-finalizar"
                 data-erp-pdv-pag-padrao-dinheiro="{{ $this->pdvConfig()->pagamentoPadraoDinheiro() ? '1' : '0' }}"
+                data-erp-pdv-fin-last-total="{{ number_format((float) $this->finalizarTotalVendaValor(), 2, '.', '') }}"
             >
                 <div class="erp-pdv-finalizar__top">
                     {{-- Mesma linha da Tela de Vendas: Cliente | Vendedor | Dividir | Valor por Pessoa | Total --}}

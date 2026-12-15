@@ -81,6 +81,21 @@ trait ManagesPdvBuscaPreco
         ];
     }
 
+    /**
+     * Enter / leitor de barras: consulta o preço e mantém o modal aberto.
+     * Recebe o valor do input para não perder o código quando o Enter do leitor
+     * chega antes do debounce do wire:model.
+     */
+    public function submitBuscaPreco(?string $value = null): void
+    {
+        if ($value !== null) {
+            $this->buscaPrecoSearch = mb_strtoupper(trim($value), 'UTF-8');
+        }
+
+        $this->refreshBuscaPrecoResult();
+        $this->dispatch('erp-pdv-focus-busca-preco');
+    }
+
     public function confirmBuscaPreco(): void
     {
         $this->closePdvModal();

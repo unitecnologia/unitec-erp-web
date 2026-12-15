@@ -1037,7 +1037,7 @@ class HistoricoVendasReport extends AbstractTabularReport implements ChartableTa
                             $o->whereNull('pdv_vendas.origem')
                                 ->orWhere('pdv_vendas.origem', '!=', PdvVenda::ORIGEM_REGULARIZACAO_FISCAL);
                         })
-                        ->whereRaw('UPPER(COALESCE(pdv_venda_pagamentos.forma, \'\')) LIKE ?', ['%'.$upper.'%']);
+                        ->whereRaw('UPPER(COALESCE('.static::sqlTable('pdv_venda_pagamentos').'.forma, \'\')) LIKE ?', ['%'.$upper.'%']);
                 });
         });
     }

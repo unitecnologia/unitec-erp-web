@@ -197,47 +197,81 @@ final class GestorExecutivoService
 
     /**
      * Indicadores da tela Vendas (mesmos do dashboard ERP).
+     * Mix/fiscal/pagamentos vêm com períodos mês e dia no mesmo payload (sem request ao clicar).
      *
      * @return array{
      *     sales: array<string, mixed>,
-     *     mix: array<string, mixed>,
-     *     fiscal: array<string, mixed>,
-     *     payments: array<string, mixed>
+     *     mix: array{month: array<string, mixed>, day: array<string, mixed>},
+     *     fiscal: array{month: array<string, mixed>, day: array<string, mixed>},
+     *     payments: array{month: array<string, mixed>, day: array<string, mixed>},
+     *     periodDefault: string,
+     *     today: string,
+     *     monthFrom: string,
+     *     monthTo: string
      * }
      */
     public function vendasCharts(?int $empresaId = null): array
     {
         $empresaId = $empresaId ?: $this->empresaId();
+        $empresaArg = $empresaId > 0 ? $empresaId : null;
+        $hoje = ErpFinanceiroMetricas::hoje()->copy()->startOfDay();
+        $inicioMes = $hoje->copy()->startOfMonth();
+        $emptyPie = ['labels' => [], 'values' => [], 'colors' => [], 'unit' => 'money'];
+        $emptyFiscal = ['labels' => [], 'values' => [], 'amounts' => [], 'colors' => [], 'unit' => 'count', 'empty' => true];
 
         try {
-            $sales = ErpDashboardSalesChart::data(null, null, $empresaId > 0 ? $empresaId : null);
+            $sales = ErpDashboardSalesChart::data($inicioMes, $hoje, $empresaArg);
         } catch (Throwable) {
-            $sales = ['defaultFrom' => '', 'defaultTo' => '', 'points' => []];
+            $sales = ['defaultFrom' => $inicioMes->toDateString(), 'defaultTo' => $hoje->toDateString(), 'points' => []];
+        }
+
+        $sales['today'] = $hoje->toDateString();
+
+        try {
+            $mixMonth = ErpDashboardSalesMixChart::data($empresaArg, $inicioMes, $hoje);
+        } catch (Throwable) {
+            $mixMonth = $emptyPie;
         }
 
         try {
-            $mix = ErpDashboardSalesMixChart::data($empresaId > 0 ? $empresaId : null);
+            $mixDay = ErpDashboardSalesMixChart::data($empresaArg, $hoje, $hoje);
         } catch (Throwable) {
-            $mix = ['labels' => [], 'values' => [], 'colors' => []];
+            $mixDay = $emptyPie;
         }
 
         try {
-            $fiscal = ErpDashboardFiscalDocsChart::data($empresaId > 0 ? $empresaId : null);
+            $fiscalMonth = ErpDashboardFiscalDocsChart::data($empresaArg, $inicioMes, $hoje);
         } catch (Throwable) {
-            $fiscal = ['labels' => [], 'values' => [], 'colors' => [], 'unit' => 'count'];
+            $fiscalMonth = $emptyFiscal;
         }
 
         try {
-            $payments = ErpDashboardPaymentMethodsChart::data($empresaId > 0 ? $empresaId : null);
+            $fiscalDay = ErpDashboardFiscalDocsChart::data($empresaArg, $hoje, $hoje);
         } catch (Throwable) {
-            $payments = ['labels' => [], 'values' => [], 'colors' => [], 'unit' => 'money'];
+            $fiscalDay = $emptyFiscal;
+        }
+
+        try {
+            $paymentsMonth = ErpDashboardPaymentMethodsChart::data($empresaArg, $inicioMes, $hoje);
+        } catch (Throwable) {
+            $paymentsMonth = $emptyPie;
+        }
+
+        try {
+            $paymentsDay = ErpDashboardPaymentMethodsChart::data($empresaArg, $hoje, $hoje);
+        } catch (Throwable) {
+            $paymentsDay = $emptyPie;
         }
 
         return [
             'sales' => $sales,
-            'mix' => $mix,
-            'fiscal' => $fiscal,
-            'payments' => $payments,
+            'mix' => ['month' => $mixMonth, 'day' => $mixDay],
+            'fiscal' => ['month' => $fiscalMonth, 'day' => $fiscalDay],
+            'payments' => ['month' => $paymentsMonth, 'day' => $paymentsDay],
+            'periodDefault' => 'month',
+            'today' => $hoje->toDateString(),
+            'monthFrom' => $inicioMes->toDateString(),
+            'monthTo' => $hoje->toDateString(),
         ];
     }
 

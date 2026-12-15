@@ -3,9 +3,15 @@
         $s = $snapshot;
         $charts = $charts ?? [];
         $salesChart = $charts['sales'] ?? ['defaultFrom' => '', 'defaultTo' => '', 'points' => []];
-        $mixChart = $charts['mix'] ?? ['labels' => [], 'values' => [], 'colors' => []];
-        $fiscalChart = $charts['fiscal'] ?? ['labels' => [], 'values' => [], 'colors' => []];
-        $paymentsChart = $charts['payments'] ?? ['labels' => [], 'values' => [], 'colors' => []];
+        $mixChart = $charts['mix'] ?? ['month' => ['labels' => [], 'values' => [], 'colors' => []], 'day' => ['labels' => [], 'values' => [], 'colors' => []]];
+        $fiscalChart = $charts['fiscal'] ?? ['month' => ['labels' => [], 'values' => [], 'amounts' => [], 'colors' => [], 'empty' => true], 'day' => ['labels' => [], 'values' => [], 'amounts' => [], 'colors' => [], 'empty' => true]];
+        $paymentsChart = $charts['payments'] ?? ['month' => ['labels' => [], 'values' => [], 'colors' => []], 'day' => ['labels' => [], 'values' => [], 'colors' => []]];
+        $chartsMeta = [
+            'periodDefault' => $charts['periodDefault'] ?? 'month',
+            'today' => $charts['today'] ?? ($salesChart['today'] ?? ''),
+            'monthFrom' => $charts['monthFrom'] ?? ($salesChart['defaultFrom'] ?? ''),
+            'monthTo' => $charts['monthTo'] ?? ($salesChart['defaultTo'] ?? ''),
+        ];
         $chartJsV = @filemtime(public_path('js/vendor/chart.umd.min.js')) ?: time();
         $gestorChartsV = @filemtime(public_path('js/gestor-vendas-charts.js')) ?: time();
     @endphp
@@ -17,16 +23,26 @@
                 'eyebrow' => 'Performance',
             ])
 
-            <section class="gestor-spotlight">
-                <div class="gestor-spotlight__card">
+            <section class="gestor-spotlight" data-gestor-period-cards aria-label="Período dos gráficos">
+                <button
+                    type="button"
+                    class="gestor-spotlight__card"
+                    data-gestor-period="day"
+                    aria-pressed="false"
+                >
                     <p class="gestor-kicker">Hoje</p>
                     <p class="gestor-spotlight__value">{{ $this->money((float) ($s['faturamento_hoje'] ?? 0)) }}</p>
                     <p class="gestor-spotlight__hint">{{ $s['variacao_dia_hint'] ?? '' }}</p>
-                </div>
-                <div class="gestor-spotlight__card gestor-spotlight__card--soft">
+                </button>
+                <button
+                    type="button"
+                    class="gestor-spotlight__card gestor-spotlight__card--soft gestor-spotlight__card--active"
+                    data-gestor-period="month"
+                    aria-pressed="true"
+                >
                     <p class="gestor-kicker">Mês</p>
                     <p class="gestor-spotlight__value gestor-spotlight__value--sm">{{ $this->money((float) ($s['faturamento_mes'] ?? 0)) }}</p>
-                </div>
+                </button>
             </section>
 
             <section class="gestor-grid gestor-grid--2">
@@ -71,37 +87,36 @@
                 </article>
 
                 <div class="gestor-charts__pies">
-                    <article class="gestor-chart-card gestor-chart-card--pie">
+                    <article class="gestor-chart-card gestor-chart-card--pie" data-gestor-chart-card="mix">
                         <header class="gestor-chart-card__head">
-                            <h2 class="gestor-chart-card__title">Mix do mês</h2>
-                            <span class="gestor-chart-card__meta">canais</span>
+                            <h2 class="gestor-chart-card__title" data-gestor-chart-title="mix">Mix do mês</h2>
+                            <span class="gestor-chart-card__meta" data-gestor-chart-meta="mix">mês</span>
                         </header>
                         <div class="gestor-chart-card__body gestor-chart-card__body--pie">
-                            <canvas id="gestor-mix-chart" aria-label="Mix de canais do mês"></canvas>
+                            <p class="gestor-chart-card__empty" data-gestor-chart-empty="mix" hidden>Sem dados no período</p>
+                            <canvas id="gestor-mix-chart" aria-label="Mix de canais"></canvas>
                         </div>
                     </article>
 
-                    <article class="gestor-chart-card gestor-chart-card--pie">
+                    <article class="gestor-chart-card gestor-chart-card--pie" data-gestor-chart-card="fiscal">
                         <header class="gestor-chart-card__head">
                             <h2 class="gestor-chart-card__title">Docs. eletrônicos</h2>
-                            <span class="gestor-chart-card__meta">mês</span>
+                            <span class="gestor-chart-card__meta" data-gestor-chart-meta="fiscal">mês</span>
                         </header>
                         <div class="gestor-chart-card__body gestor-chart-card__body--pie">
-                            @if (! empty($fiscalChart['empty']) || array_sum($fiscalChart['values'] ?? []) <= 0)
-                                <p class="gestor-chart-card__empty">Sem documentos no mês</p>
-                            @else
-                                <canvas id="gestor-fiscal-chart" aria-label="Documentos eletrônicos do mês"></canvas>
-                            @endif
+                            <p class="gestor-chart-card__empty" data-gestor-chart-empty="fiscal" hidden>Sem documentos no período</p>
+                            <canvas id="gestor-fiscal-chart" aria-label="Documentos eletrônicos"></canvas>
                         </div>
                     </article>
 
-                    <article class="gestor-chart-card gestor-chart-card--pie">
+                    <article class="gestor-chart-card gestor-chart-card--pie" data-gestor-chart-card="payments">
                         <header class="gestor-chart-card__head">
                             <h2 class="gestor-chart-card__title">Meios de pagamento</h2>
-                            <span class="gestor-chart-card__meta">mês</span>
+                            <span class="gestor-chart-card__meta" data-gestor-chart-meta="payments">mês</span>
                         </header>
                         <div class="gestor-chart-card__body gestor-chart-card__body--pie">
-                            <canvas id="gestor-payments-chart" aria-label="Meios de pagamento do mês"></canvas>
+                            <p class="gestor-chart-card__empty" data-gestor-chart-empty="payments" hidden>Sem dados no período</p>
+                            <canvas id="gestor-payments-chart" aria-label="Meios de pagamento"></canvas>
                         </div>
                     </article>
                 </div>
@@ -138,6 +153,7 @@
     <script type="application/json" id="gestor-mix-data">@json($mixChart)</script>
     <script type="application/json" id="gestor-fiscal-data">@json($fiscalChart)</script>
     <script type="application/json" id="gestor-payments-data">@json($paymentsChart)</script>
+    <script type="application/json" id="gestor-charts-meta">@json($chartsMeta)</script>
     <script src="{{ asset('js/vendor/chart.umd.min.js') }}?v={{ $chartJsV }}"></script>
     <script src="{{ asset('js/gestor-vendas-charts.js') }}?v={{ $gestorChartsV }}" defer></script>
 

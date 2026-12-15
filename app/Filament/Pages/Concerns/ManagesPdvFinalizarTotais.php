@@ -167,21 +167,108 @@ trait ManagesPdvFinalizarTotais
             }
         }
 
-        $this->syncFinalizarPagamentoPadrao();
+        // Preferir valores já recalculados no DOM (fonte da verdade na digitação).
+        if (isset($ajuste['pagamentos']) && is_array($ajuste['pagamentos'])) {
+            $this->aplicarPagamentosDoDom($ajuste['pagamentos']);
+        } else {
+            $this->syncFinalizarPagamentosAposAjuste();
+        }
+
         $this->skipRender();
     }
 
-    protected function syncFinalizarPagamentoPadrao(): void
+    /**
+     * @param  list<mixed>  $valoresDom
+     */
+    protected function aplicarPagamentosDoDom(array $valoresDom): void
     {
-        if (! $this->pdvConfig()->pagamentoPadraoDinheiro()) {
+        $pagamentos = $this->finalizarPagamentos;
+
+        if ($pagamentos === []) {
             return;
         }
 
-        $total = ErpMoney::formatBr($this->finalizarTotalVendaValor());
+        $changed = false;
+
+        foreach ($pagamentos as $i => $pagamento) {
+            if (! array_key_exists($i, $valoresDom)) {
+                continue;
+            }
+
+            $novo = ErpMoney::formatBr(ErpMoney::parseBr((string) $valoresDom[$i]));
+            if (($pagamento['valor'] ?? '') !== $novo) {
+                $pagamentos[$i]['valor'] = $novo;
+                $changed = true;
+            }
+        }
+
+        if ($changed) {
+            $this->finalizarPagamentos = $pagamentos;
+        }
+    }
+
+    /**
+     * Fallback: se o DOM não enviou pagamentos, alinha a única finalizadora preenchida ao total.
+     */
+    protected function syncFinalizarPagamentosAposAjuste(): void
+    {
+        $totalDepois = $this->finalizarTotalVendaValor();
         $pagamentos = $this->finalizarPagamentos;
-        $pagamentos[0]['valor'] = $total;
+
+        if ($pagamentos === []) {
+            return;
+        }
+
+        $comValor = [];
+
+        foreach ($pagamentos as $i => $pagamento) {
+            if (ErpMoney::parseBr($pagamento['valor'] ?? '0') > 0.009) {
+                $comValor[] = $i;
+            }
+        }
+
+        if ($comValor === []) {
+            if ($this->pdvConfig()->pagamentoPadraoDinheiro() && isset($pagamentos[0])) {
+                $pagamentos[0]['valor'] = ErpMoney::formatBr($totalDepois);
+                $this->finalizarPagamentos = $pagamentos;
+            }
+
+            return;
+        }
+
+        if (count($comValor) === 1) {
+            $i = $comValor[0];
+            $pagamentos[$i]['valor'] = ErpMoney::formatBr($totalDepois);
+            $this->finalizarPagamentos = $pagamentos;
+
+            return;
+        }
+
+        // Múltiplos: ajusta a linha selecionada (se tiver valor) para o restante.
+        $index = (int) ($this->selectedPagamentoIndex ?? -1);
+
+        if ($index < 0 || ! isset($pagamentos[$index])) {
+            return;
+        }
+
+        if (ErpMoney::parseBr($pagamentos[$index]['valor'] ?? '0') <= 0.009) {
+            return;
+        }
+
+        $outros = 0.0;
+
+        foreach ($pagamentos as $i => $pagamento) {
+            if ((int) $i === $index) {
+                continue;
+            }
+
+            $outros += ErpMoney::parseBr($pagamento['valor'] ?? '0');
+        }
+
+        $pagamentos[$index]['valor'] = ErpMoney::formatBr(max(0, round($totalDepois - $outros, 2)));
         $this->finalizarPagamentos = $pagamentos;
     }
+
 
     /** Sem $copias usa o Nº de vias do terminal (pedido: no mínimo 2 se "pedido em duas vias"). */
     protected function imprimirCupomPosVenda(int $vendaId, ?int $copias = null): void

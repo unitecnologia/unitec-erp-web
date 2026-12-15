@@ -15,11 +15,14 @@ final class ErpDashboardSalesMixChart
 {
     /**
      * @param  int|list<int>|null  $empresaScope
-     * @return array{labels: list<string>, values: list<float>, colors: list<string>}
+     * @return array{labels: list<string>, values: list<float>, colors: list<string>, unit?: string}
      */
-    public static function data(int|array|null $empresaScope = null): array
-    {
-        return static::fromDatabase($empresaScope) ?? [
+    public static function data(
+        int|array|null $empresaScope = null,
+        ?Carbon $from = null,
+        ?Carbon $to = null,
+    ): array {
+        return static::fromDatabase($empresaScope, $from, $to) ?? [
             'labels' => [],
             'values' => [],
             'colors' => [],
@@ -29,14 +32,21 @@ final class ErpDashboardSalesMixChart
 
     /**
      * @param  int|list<int>|null  $empresaScope
-     * @return array{labels: list<string>, values: list<float>, colors: list<string>}|null
+     * @return array{labels: list<string>, values: list<float>, colors: list<string>, unit?: string}|null
      */
-    private static function fromDatabase(int|array|null $empresaScope = null): ?array
-    {
+    private static function fromDatabase(
+        int|array|null $empresaScope = null,
+        ?Carbon $from = null,
+        ?Carbon $to = null,
+    ): ?array {
         try {
             $hoje = ErpFinanceiroMetricas::hoje();
-            $inicio = $hoje->copy()->startOfMonth();
-            $fim = $hoje;
+            $inicio = ($from ?? $hoje->copy()->startOfMonth())->copy()->startOfDay();
+            $fim = ($to ?? $hoje)->copy()->startOfDay()->min($hoje->copy()->startOfDay());
+
+            if ($inicio->gt($fim)) {
+                [$inicio, $fim] = [$fim, $inicio];
+            }
 
             $pdv = static::sumPdv($inicio, $fim, $empresaScope);
             $pedidos = static::sumPedidos($inicio, $fim, $empresaScope);

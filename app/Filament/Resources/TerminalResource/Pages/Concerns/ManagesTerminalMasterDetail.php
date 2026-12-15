@@ -644,6 +644,9 @@ trait ManagesTerminalMasterDetail
             'ip' => $terminal->ip ?: ($terminal->ehPdvOffline() ? null : TerminalResolver::make()->resolveClientIp()),
         ];
         $this->data = TerminalFormOptions::canonicalizeBalanca($this->data);
+        $this->data['pdv_fonte_grade'] = TerminalFormOptions::normalizeFonteGradePdv(
+            $this->data['pdv_fonte_grade'] ?? 'normal'
+        );
         $this->terminalIdentidadeFixa = $terminal->ehPdvOffline();
 
         if ($this->terminalConfigEhPdvOffline()) {
@@ -719,6 +722,7 @@ trait ManagesTerminalMasterDetail
         $merged['usa_gaveta'] = filter_var($merged['usa_gaveta'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $merged['eh_caixa'] = filter_var($merged['eh_caixa'] ?? true, FILTER_VALIDATE_BOOLEAN);
         $merged['pdv'] = filter_var($merged['pdv'] ?? true, FILTER_VALIDATE_BOOLEAN);
+        $merged['pdv_fonte_grade'] = TerminalFormOptions::normalizeFonteGradePdv($merged['pdv_fonte_grade'] ?? 'normal');
 
         if (isset($merged['numero_logico_terminal']) && $merged['numero_logico_terminal'] === '') {
             $merged['numero_logico_terminal'] = null;

@@ -1,0 +1,34 @@
+Reparo de vendas migradas SCV — FEIRA DAS TOALHAS BALNEARIO
+============================================================
+
+Objetivo
+--------
+Fazer o Relatório de Vendas Geral enxergar as vendas importadas do SCV
+(cria espelho em vendas/venda_itens e corrige troco gravado como pagamento).
+
+NÃO altera arquivos do ERP instalado.
+NÃO mexe em estoque, financeiro, NFC-e/NF-e, pedidos nem Monitor.
+NÃO altera vendas novas do Unitec ERP (origem vazia / já com venda_id).
+Pode rodar de novo: não duplica.
+
+HeidiSQL (recomendado no cliente)
+---------------------------------
+Arquivo: reparar-vendas-migradas-scv-heidisql.sql
+
+1) Abra o HeidiSQL no SERVIDOR, banco do ERP (unitec_ / prefixo unitec_).
+2) Abra o arquivo .sql.
+3) Rode a seção A (simulação) e confira os números.
+4) Faça backup do banco.
+5) Rode a seção B (do START TRANSACTION até B5).
+6) Se B4 estiver ok (pendentes=0): execute COMMIT;
+   Se algo estranho: execute ROLLBACK;
+
+Alternativa PHP (sem Heidi)
+---------------------------
+  1-Simular.bat
+  2-Aplicar.bat
+  (usam C:\UNITECNOLOGIA_WEB\tools\php\php.exe e o .env da instalação)
+
+Após aplicar
+------------
+Pode apagar esta pasta. O migrador SCV já ficou corrigido para próximas migrações.

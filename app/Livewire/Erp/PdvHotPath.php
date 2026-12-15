@@ -38,6 +38,9 @@ class PdvHotPath extends Component
 
     public ?int $selectedCupomIndex = null;
 
+    /** Índice do último item lançado (destaque visual na grade). */
+    public ?int $lastLancadoCupomIndex = null;
+
     public function mount(bool $caixaAberto = false): void
     {
         $this->caixaAberto = $caixaAberto;
@@ -52,7 +55,7 @@ class PdvHotPath extends Component
     }
 
     #[On('erp-pdv-hot-reload-cupom')]
-    public function reloadCupomFromSession(): void
+    public function reloadCupomFromSession(?int $ultimoIndex = null): void
     {
         $this->loadCupomFromSession();
         $this->pdvFlashQtd = null;
@@ -63,6 +66,14 @@ class PdvHotPath extends Component
             $this->selectedCupomIndex = $this->cupomItens === []
                 ? null
                 : min($this->selectedCupomIndex, count($this->cupomItens) - 1);
+        }
+
+        if ($ultimoIndex !== null && isset($this->cupomItens[$ultimoIndex])) {
+            $this->lastLancadoCupomIndex = $ultimoIndex;
+        } elseif ($this->lastLancadoCupomIndex !== null && ! isset($this->cupomItens[$this->lastLancadoCupomIndex])) {
+            $this->lastLancadoCupomIndex = $this->cupomItens === []
+                ? null
+                : min($this->lastLancadoCupomIndex, count($this->cupomItens) - 1);
         }
     }
 
@@ -121,6 +132,7 @@ class PdvHotPath extends Component
 
         // added
         $this->cupomItens = $result['cupom'];
+        $this->lastLancadoCupomIndex = isset($result['cupom_index']) ? (int) $result['cupom_index'] : null;
         $this->pdvFlashQtd = $result['flash']['qtd'];
         $this->pdvFlashPreco = $result['flash']['preco'];
         $this->pdvFlashTotal = $result['flash']['total'];

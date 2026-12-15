@@ -48,6 +48,9 @@ trait ManagesPdvVenda
 
     public ?int $selectedCupomIndex = null;
 
+    /** Índice do último item lançado (destaque visual na grade). */
+    public ?int $lastLancadoCupomIndex = null;
+
     /** Painel Qtde/Preço/Subtotal só após clique manual no grid. */
     public bool $pdvMostrarDetalheItem = false;
 
@@ -874,6 +877,7 @@ trait ManagesPdvVenda
 
         $this->cupomItens = is_array($stored) ? $stored : [];
         $this->selectedCupomIndex = null;
+        $this->lastLancadoCupomIndex = null;
         $this->pdvMostrarDetalheItem = false;
         $this->syncPdvPreviewFotoFromCupomSelection();
         $this->loadPdvUltimoResumoVendaFromSession();
@@ -954,6 +958,7 @@ trait ManagesPdvVenda
         $this->desvincularMesaAtual();
         $this->cupomItens = [];
         $this->selectedCupomIndex = null;
+        $this->lastLancadoCupomIndex = null;
         $this->pdvMostrarDetalheItem = false;
         $this->pdvFlashQtd = null;
         $this->pdvFlashPreco = null;
@@ -1495,16 +1500,27 @@ trait ManagesPdvVenda
         $count = count($this->cupomItens);
         if ($count === 0) {
             $this->selectedCupomIndex = null;
+            $this->lastLancadoCupomIndex = null;
             $this->pdvMostrarDetalheItem = false;
         } else {
             // Preferir a próxima (agora no mesmo índice); senão a anterior.
             $this->selectedCupomIndex = $index < $count ? $index : $count - 1;
             $this->pdvMostrarDetalheItem = true;
+            if ($this->lastLancadoCupomIndex !== null) {
+                if ($this->lastLancadoCupomIndex === $index) {
+                    $this->lastLancadoCupomIndex = $this->selectedCupomIndex;
+                } elseif ($this->lastLancadoCupomIndex > $index) {
+                    $this->lastLancadoCupomIndex--;
+                }
+            }
         }
 
         $this->persistCupomToSession();
         if ($this->pdvHotPathEnabled ?? false) {
-            $this->dispatch('erp-pdv-hot-reload-cupom')->to(PdvHotPath::class);
+            $this->dispatch(
+                'erp-pdv-hot-reload-cupom',
+                ultimoIndex: $this->lastLancadoCupomIndex,
+            )->to(PdvHotPath::class);
         }
         $this->dispatch('erp-pdv-hot-set-selection', index: $this->selectedCupomIndex)->to(PdvHotPath::class);
         $this->closePdvModal();
@@ -2143,7 +2159,7 @@ trait ManagesPdvVenda
         }
 
 
-        $this->addProductToCupom(
+        $lancadoIndex = $this->addProductToCupom(
             $product,
             $quantidade,
             $preco,
@@ -2154,6 +2170,7 @@ trait ManagesPdvVenda
             $tabelaNivel,
         );
         $this->recheckAtacadoPrices((int) $product->id);
+        $this->lastLancadoCupomIndex = $lancadoIndex;
 
         $qtdFlash = fmod($quantidade, 1.0) === 0.0
             ? (string) (int) $quantidade
@@ -2168,7 +2185,7 @@ trait ManagesPdvVenda
         $this->pdvItemAddedAt = microtime(true);
         $this->persistCupomToSession();
         if ($this->pdvHotPathEnabled ?? false) {
-            $this->dispatch('erp-pdv-hot-reload-cupom')->to(PdvHotPath::class);
+            $this->dispatch('erp-pdv-hot-reload-cupom', ultimoIndex: $lancadoIndex)->to(PdvHotPath::class);
         }
         $this->dispatch('erp-pdv-item-added');
         $this->dispatch('erp-pdv-beep');
@@ -2605,6 +2622,7 @@ trait ManagesPdvVenda
     {
         $this->selectedCupomIndex = null;
         $this->pdvMostrarDetalheItem = false;
+        // Mantém lastLancadoCupomIndex para o destaque visual na grade.
         $this->pdvSearch = '';
         $this->pdvSearchResults = [];
         $this->selectedSearchIndex = null;

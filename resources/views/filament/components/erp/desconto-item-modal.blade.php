@@ -117,7 +117,21 @@
                         <span class="erp-pdv-desconto__preview-precos">
                             <span class="erp-pdv-desconto__preview-de">R$ <span x-text="formatBr(base)"></span></span>
                             <span class="erp-pdv-desconto__preview-seta">→</span>
-                            <strong class="erp-pdv-desconto__preview-novo">R$ <span x-text="formatBr(preview().novoPreco)"></span></strong>
+                            <strong class="erp-pdv-desconto__preview-novo">
+                                R$
+                                <input
+                                    type="text"
+                                    class="erp-pdv-desconto__preview-novo-input"
+                                    x-model="precoRaw"
+                                    x-on:input="onPrecoInput()"
+                                    x-on:focus="$event.target.removeAttribute('readonly'); $event.target.select?.()"
+                                    x-on:keydown.enter.prevent.stop="onEnter($event)"
+                                    inputmode="decimal"
+                                    autocomplete="off"
+                                    data-erp-desconto-field="preco"
+                                    aria-label="Preço unitário final"
+                                >
+                            </strong>
                         </span>
                     </div>
                     <div class="erp-pdv-desconto__preview-row erp-pdv-desconto__preview-row--total">

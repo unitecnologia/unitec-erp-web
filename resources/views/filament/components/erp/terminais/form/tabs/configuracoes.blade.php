@@ -295,6 +295,14 @@
                     <label class="erp-pcad__check"><input type="checkbox" wire:model="data.eh_caixa"> Controle de Caixa</label>
                     <label class="erp-pcad__check"><input type="checkbox" wire:model="data.imprime"> Perguntar Imprimir</label>
                 </div>
+                <div class="erp-terminais-form__field erp-terminais-form__field--fonte-grade">
+                    <label class="erp-pcad-form__label" for="term-fonte-grade">Tamanho da fonte da grade de produtos</label>
+                    <select id="term-fonte-grade" class="erp-pcad-form__select" wire:model="data.pdv_fonte_grade">
+                        @foreach (TerminalFormOptions::fontesGradePdv() as $fonteValue => $fonteLabel)
+                            <option value="{{ $fonteValue }}">{{ $fonteLabel }}</option>
+                        @endforeach
+                    </select>
+                </div>
             </fieldset>
 
             <fieldset class="erp-pcad__group">

@@ -192,6 +192,7 @@ class ErpDashboardDemoData
         return ErpDashboardFiscalDocsChart::withoutZeroSlices([
             'labels' => ['NFe Aut.', 'NFe Pend.', 'NFCe Aut.', 'NFCe Pend.', 'NFSe Aut.', 'NFSe Pend.'],
             'values' => [42.0, 8.0, 186.0, 11.0, 24.0, 3.0],
+            'amounts' => [52840.0, 3120.0, 96450.0, 1870.0, 18420.0, 640.0],
             'colors' => ['#1d4ed8', '#93c5fd', '#0f766e', '#f59e0b', '#7c3aed', '#c4b5fd'],
             'unit' => 'count',
         ]);

@@ -106,6 +106,7 @@
       qtd: Number(cfg.qtd) || 0,
       pctRaw: String(cfg.pctInicial ?? '0,00'),
       reaisRaw: String(cfg.reaisInicial ?? '0,00'),
+      precoRaw: '0,00',
       lastField: cfg.lastField || 'percentual',
       confirmMethod: cfg.confirmMethod || 'confirmarItemAjuste',
       closeMethod: cfg.closeMethod || 'fecharModalDescontoItem',
@@ -116,6 +117,10 @@
 
       init() {
         activeApi = this;
+        const modo = this.lastField === 'valor' ? 'valor' : 'percentual';
+        const valor = modo === 'percentual' ? this.parseBr(this.pctRaw) : this.parseBr(this.reaisRaw);
+        const r = calcAjuste(this.base, this.qtd, valor, this.tipo, modo, this.modoReais);
+        this.precoRaw = formatBr(r.novoPreco);
         this.$nextTick(() => {
           const pct = document.getElementById(this.pctId);
           if (pct) {
@@ -140,13 +145,39 @@
       parseBr,
 
       preview() {
+        if (this.lastField === 'preco') {
+          return this.previewFromPreco();
+        }
         const modo = this.lastField === 'valor' ? 'valor' : 'percentual';
         const valor = modo === 'percentual' ? this.parseBr(this.pctRaw) : this.parseBr(this.reaisRaw);
         return calcAjuste(this.base, this.qtd, valor, this.tipo, modo, this.modoReais);
       },
 
+      previewFromPreco() {
+        const novoPreco = Math.max(0, Math.round(this.parseBr(this.precoRaw) * 100) / 100);
+        const bruto = Math.round(this.qtd * this.base * 100) / 100;
+        const deltaUnit = Math.round(Math.abs(novoPreco - this.base) * 100) / 100;
+        const ajusteLinha = Math.round(deltaUnit * this.qtd * 100) / 100;
+        const total = Math.round(novoPreco * this.qtd * 100) / 100;
+        return { deltaUnit, ajusteLinha, novoPreco, total, bruto };
+      },
+
       setTipo(tipo) {
         this.tipo = tipo === 'acrescimo' ? 'acrescimo' : 'desconto';
+        if (this.lastField === 'preco') {
+          const delta = Math.abs(this.parseBr(this.precoRaw) - this.base);
+          const novo = this.tipo === 'acrescimo' ? this.base + delta : Math.max(0, this.base - delta);
+          this.syncing = true;
+          this.precoRaw = formatBr(novo);
+          this.syncing = false;
+          this.syncFromPreco();
+          return;
+        }
+        if (this.lastField === 'valor') {
+          this.syncFromReais();
+          return;
+        }
+        this.syncFromPct();
       },
 
       onPctInput() {
@@ -161,11 +192,18 @@
         this.syncFromReais();
       },
 
+      onPrecoInput() {
+        if (this.syncing) return;
+        this.lastField = 'preco';
+        this.syncFromPreco();
+      },
+
       syncFromPct() {
         const pct = this.parseBr(this.pctRaw);
         const r = calcAjuste(this.base, this.qtd, pct, this.tipo, 'percentual', this.modoReais);
         this.syncing = true;
         this.reaisRaw = formatBr(r.ajusteLinha);
+        this.precoRaw = formatBr(r.novoPreco);
         this.syncing = false;
       },
 
@@ -173,8 +211,28 @@
         const reais = this.parseBr(this.reaisRaw);
         const bruto = Math.max(0, this.base * this.qtd);
         const pct = bruto > 0 ? (reais / bruto) * 100 : 0;
+        const r = calcAjuste(this.base, this.qtd, reais, this.tipo, 'valor', this.modoReais);
         this.syncing = true;
         this.pctRaw = formatBr(pct);
+        this.precoRaw = formatBr(r.novoPreco);
+        this.syncing = false;
+      },
+
+      syncFromPreco() {
+        const novo = Math.max(0, this.parseBr(this.precoRaw));
+        if (novo + 0.00005 < this.base) {
+          this.tipo = 'desconto';
+        } else if (novo > this.base + 0.00005) {
+          this.tipo = 'acrescimo';
+        }
+
+        const deltaUnit = Math.abs(novo - this.base);
+        const bruto = Math.max(0, this.base * this.qtd);
+        const pct = this.base > 0 ? (deltaUnit / this.base) * 100 : 0;
+        const ajusteLinha = deltaUnit * this.qtd;
+        this.syncing = true;
+        this.pctRaw = formatBr(pct);
+        this.reaisRaw = formatBr(ajusteLinha);
         this.syncing = false;
       },
 
@@ -196,9 +254,30 @@
         this.aplicando = true;
         applying = true;
 
-        const modo = this.lastField === 'valor' ? 'valor' : 'percentual';
-        const valor = modo === 'percentual' ? String(this.pctRaw ?? '') : String(this.reaisRaw ?? '');
-        const tipo = this.tipo === 'acrescimo' ? 'acrescimo' : 'desconto';
+        let modo;
+        let valor;
+        let tipo = this.tipo === 'acrescimo' ? 'acrescimo' : 'desconto';
+
+        if (this.lastField === 'preco') {
+          const novo = Math.max(0, Math.round(this.parseBr(this.precoRaw) * 100) / 100);
+          if (novo + 0.00005 < this.base) {
+            tipo = 'desconto';
+          } else if (novo > this.base + 0.00005) {
+            tipo = 'acrescimo';
+          }
+          const deltaUnit = Math.round(Math.abs(novo - this.base) * 100) / 100;
+          modo = 'valor';
+          // Preserva o preço digitado: R$ conforme modo da empresa (unidade x linha).
+          valor = this.modoReais === 'linha'
+            ? formatBr(Math.round(deltaUnit * this.qtd * 100) / 100)
+            : formatBr(deltaUnit);
+        } else if (this.lastField === 'valor') {
+          modo = 'valor';
+          valor = String(this.reaisRaw ?? '');
+        } else {
+          modo = 'percentual';
+          valor = String(this.pctRaw ?? '');
+        }
 
         if (this.$el) {
           this.$el.style.display = 'none';

@@ -159,6 +159,11 @@ trait ErpTerminalFormPage
             $cols = \App\Support\Erp\Printing\EscPos\EscPosBobinaLargura::fromColunas($merged['tamanho_fonte']);
             $merged['tamanho_fonte'] = $cols;
         }
+        if (array_key_exists('pdv_fonte_grade', $merged)) {
+            $merged['pdv_fonte_grade'] = \App\Support\Erp\Terminais\TerminalFormOptions::normalizeFonteGradePdv(
+                $merged['pdv_fonte_grade']
+            );
+        }
 
         if ($this instanceof EditRecord) {
             unset(

@@ -15,13 +15,17 @@ final class ErpDashboardFiscalDocsChart
 {
     /**
      * @param  int|list<int>|null  $empresaScope
-     * @return array{labels: list<string>, values: list<float>, colors: list<string>, unit: string, empty?: bool}
+     * @return array{labels: list<string>, values: list<float>, amounts: list<float>, colors: list<string>, unit: string, empty?: bool}
      */
-    public static function data(int|array|null $empresaScope = null): array
-    {
-        return static::fromDatabase($empresaScope) ?? static::withoutZeroSlices([
+    public static function data(
+        int|array|null $empresaScope = null,
+        ?Carbon $from = null,
+        ?Carbon $to = null,
+    ): array {
+        return static::fromDatabase($empresaScope, $from, $to) ?? static::withoutZeroSlices([
             'labels' => ['NFe Aut.', 'NFe Pend.', 'NFCe Aut.', 'NFCe Pend.', 'NFSe Aut.', 'NFSe Pend.'],
             'values' => [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            'amounts' => [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             'colors' => ['#1d4ed8', '#93c5fd', '#0f766e', '#f59e0b', '#7c3aed', '#c4b5fd'],
             'unit' => 'count',
             'empty' => true,
@@ -31,17 +35,19 @@ final class ErpDashboardFiscalDocsChart
     /**
      * Remove categorias com quantidade 0 para a legenda não sugerir pendência inexistente.
      *
-     * @param  array{labels: list<string>, values: list<float>, colors: list<string>, unit: string, empty?: bool}  $chart
-     * @return array{labels: list<string>, values: list<float>, colors: list<string>, unit: string, empty?: bool}
+     * @param  array{labels: list<string>, values: list<float>, amounts?: list<float>, colors: list<string>, unit: string, empty?: bool}  $chart
+     * @return array{labels: list<string>, values: list<float>, amounts: list<float>, colors: list<string>, unit: string, empty?: bool}
      */
     public static function withoutZeroSlices(array $chart): array
     {
         $labels = array_values($chart['labels'] ?? []);
         $values = array_values($chart['values'] ?? []);
+        $amounts = array_values($chart['amounts'] ?? []);
         $colors = array_values($chart['colors'] ?? []);
 
         $keptLabels = [];
         $keptValues = [];
+        $keptAmounts = [];
         $keptColors = [];
 
         foreach ($values as $i => $value) {
@@ -51,11 +57,13 @@ final class ErpDashboardFiscalDocsChart
 
             $keptLabels[] = (string) ($labels[$i] ?? '');
             $keptValues[] = (float) $value;
+            $keptAmounts[] = round((float) ($amounts[$i] ?? 0), 2);
             $keptColors[] = (string) ($colors[$i] ?? '#64748b');
         }
 
         $chart['labels'] = $keptLabels;
         $chart['values'] = $keptValues;
+        $chart['amounts'] = $keptAmounts;
         $chart['colors'] = $keptColors;
         $chart['empty'] = ($chart['empty'] ?? false) || $keptValues === [];
 
@@ -64,10 +72,13 @@ final class ErpDashboardFiscalDocsChart
 
     /**
      * @param  int|list<int>|null  $empresaScope
-     * @return array{labels: list<string>, values: list<float>, colors: list<string>, unit: string, empty?: bool}|null
+     * @return array{labels: list<string>, values: list<float>, amounts: list<float>, colors: list<string>, unit: string, empty?: bool}|null
      */
-    private static function fromDatabase(int|array|null $empresaScope = null): ?array
-    {
+    private static function fromDatabase(
+        int|array|null $empresaScope = null,
+        ?Carbon $from = null,
+        ?Carbon $to = null,
+    ): ?array {
         try {
             if ($empresaScope === null) {
                 $empresaId = ErpDashboardCertificadoAlert::resolveEmpresaId();
@@ -75,12 +86,16 @@ final class ErpDashboardFiscalDocsChart
             }
 
             $hoje = ErpFinanceiroMetricas::hoje();
-            $inicio = $hoje->copy()->startOfMonth();
-            $fim = $hoje;
+            $inicio = ($from ?? $hoje->copy()->startOfMonth())->copy()->startOfDay();
+            $fim = ($to ?? $hoje)->copy()->startOfDay()->min($hoje->copy()->startOfDay());
 
-            [$nfeAut, $nfePend] = static::countNfeBuckets($empresaScope, $inicio, $fim);
-            [$nfceAut, $nfcePend] = static::countNfceBuckets($empresaScope, $inicio, $fim);
-            [$nfseAut, $nfsePend] = static::countNfseBuckets($empresaScope, $inicio, $fim);
+            if ($inicio->gt($fim)) {
+                [$inicio, $fim] = [$fim, $inicio];
+            }
+
+            [$nfeAut, $nfePend, $nfeAutValor, $nfePendValor] = static::countNfeBuckets($empresaScope, $inicio, $fim);
+            [$nfceAut, $nfcePend, $nfceAutValor, $nfcePendValor] = static::countNfceBuckets($empresaScope, $inicio, $fim);
+            [$nfseAut, $nfsePend, $nfseAutValor, $nfsePendValor] = static::countNfseBuckets($empresaScope, $inicio, $fim);
 
             $empty = ($nfeAut + $nfePend + $nfceAut + $nfcePend + $nfseAut + $nfsePend) <= 0;
 
@@ -93,6 +108,14 @@ final class ErpDashboardFiscalDocsChart
                     (float) $nfcePend,
                     (float) $nfseAut,
                     (float) $nfsePend,
+                ],
+                'amounts' => [
+                    round((float) $nfeAutValor, 2),
+                    round((float) $nfePendValor, 2),
+                    round((float) $nfceAutValor, 2),
+                    round((float) $nfcePendValor, 2),
+                    round((float) $nfseAutValor, 2),
+                    round((float) $nfsePendValor, 2),
                 ],
                 'colors' => ['#1d4ed8', '#93c5fd', '#0f766e', '#f59e0b', '#7c3aed', '#c4b5fd'],
                 'unit' => 'count',
@@ -108,12 +131,12 @@ final class ErpDashboardFiscalDocsChart
      * Canceladas/denegadas/duplicidade/inutilizadas ficam de fora.
      *
      * @param  int|list<int>|null  $empresaScope
-     * @return array{0: int, 1: int}
+     * @return array{0: int, 1: int, 2: float, 3: float}
      */
     private static function countNfeBuckets(int|array|null $empresaScope, Carbon $inicio, Carbon $fim): array
     {
         if (! ErpSchema::hasTable((new Nfe)->getTable())) {
-            return [0, 0];
+            return [0, 0, 0.0, 0.0];
         }
 
         $query = Nfe::query()
@@ -132,8 +155,19 @@ final class ErpDashboardFiscalDocsChart
         $row = $query->selectRaw(
             "SUM(CASE WHEN {$nfe}.situacao = ? OR {$nfe}.status = ? THEN 1 ELSE 0 END) as aut, "
             ."SUM(CASE WHEN NOT ({$nfe}.situacao = ? OR {$nfe}.status = ?) "
-            ."AND ({$nfe}.situacao IN (?, ?) OR {$nfe}.status IN (?, ?)) THEN 1 ELSE 0 END) as pend",
+            ."AND ({$nfe}.situacao IN (?, ?) OR {$nfe}.status IN (?, ?)) THEN 1 ELSE 0 END) as pend, "
+            ."SUM(CASE WHEN {$nfe}.situacao = ? OR {$nfe}.status = ? THEN COALESCE({$nfe}.total, 0) ELSE 0 END) as aut_valor, "
+            ."SUM(CASE WHEN NOT ({$nfe}.situacao = ? OR {$nfe}.status = ?) "
+            ."AND ({$nfe}.situacao IN (?, ?) OR {$nfe}.status IN (?, ?)) THEN COALESCE({$nfe}.total, 0) ELSE 0 END) as pend_valor",
             [
+                Nfe::SITUACAO_TRANSMITIDA,
+                Nfe::STATUS_TRANSMITIDA,
+                Nfe::SITUACAO_TRANSMITIDA,
+                Nfe::STATUS_TRANSMITIDA,
+                Nfe::SITUACAO_ABERTA,
+                Nfe::SITUACAO_CONTINGENCIA,
+                Nfe::STATUS_ABERTA,
+                Nfe::STATUS_CONTINGENCIA,
                 Nfe::SITUACAO_TRANSMITIDA,
                 Nfe::STATUS_TRANSMITIDA,
                 Nfe::SITUACAO_TRANSMITIDA,
@@ -145,19 +179,24 @@ final class ErpDashboardFiscalDocsChart
             ]
         )->first();
 
-        return [(int) ($row->aut ?? 0), (int) ($row->pend ?? 0)];
+        return [
+            (int) ($row->aut ?? 0),
+            (int) ($row->pend ?? 0),
+            (float) ($row->aut_valor ?? 0),
+            (float) ($row->pend_valor ?? 0),
+        ];
     }
 
     /**
      * NFS-e por cabeçalho (sem duplicar via itens). Autorizada vs pendente (aberta/transmitida/contingência).
      *
      * @param  int|list<int>|null  $empresaScope
-     * @return array{0: int, 1: int}
+     * @return array{0: int, 1: int, 2: float, 3: float}
      */
     private static function countNfseBuckets(int|array|null $empresaScope, Carbon $inicio, Carbon $fim): array
     {
         if (! ErpSchema::hasTable((new Nfse)->getTable())) {
-            return [0, 0];
+            return [0, 0, 0.0, 0.0];
         }
 
         $query = Nfse::query()
@@ -174,8 +213,14 @@ final class ErpDashboardFiscalDocsChart
         $nfse = static::sqlTable((new Nfse)->getTable());
         $row = $query->selectRaw(
             "SUM(CASE WHEN {$nfse}.status = ? THEN 1 ELSE 0 END) as aut, "
-            ."SUM(CASE WHEN {$nfse}.status IN (?, ?, ?) THEN 1 ELSE 0 END) as pend",
+            ."SUM(CASE WHEN {$nfse}.status IN (?, ?, ?) THEN 1 ELSE 0 END) as pend, "
+            ."SUM(CASE WHEN {$nfse}.status = ? THEN COALESCE({$nfse}.total, 0) ELSE 0 END) as aut_valor, "
+            ."SUM(CASE WHEN {$nfse}.status IN (?, ?, ?) THEN COALESCE({$nfse}.total, 0) ELSE 0 END) as pend_valor",
             [
+                Nfse::STATUS_AUTORIZADA,
+                Nfse::STATUS_ABERTA,
+                Nfse::STATUS_TRANSMITIDA,
+                Nfse::STATUS_CONTINGENCIA,
                 Nfse::STATUS_AUTORIZADA,
                 Nfse::STATUS_ABERTA,
                 Nfse::STATUS_TRANSMITIDA,
@@ -183,7 +228,12 @@ final class ErpDashboardFiscalDocsChart
             ]
         )->first();
 
-        return [(int) ($row->aut ?? 0), (int) ($row->pend ?? 0)];
+        return [
+            (int) ($row->aut ?? 0),
+            (int) ($row->pend ?? 0),
+            (float) ($row->aut_valor ?? 0),
+            (float) ($row->pend_valor ?? 0),
+        ];
     }
 
     private static function sqlTable(string $table): string
@@ -201,16 +251,16 @@ final class ErpDashboardFiscalDocsChart
      * - status aut = autorizada/simulada; pend = pendente/contingencia.
      *
      * @param  int|list<int>|null  $empresaScope
-     * @return array{0: int, 1: int}
+     * @return array{0: int, 1: int, 2: float, 3: float}
      */
     private static function countNfceBuckets(int|array|null $empresaScope, Carbon $inicio, Carbon $fim): array
     {
         if (! ErpSchema::hasTable((new PdvVendaNfce)->getTable())) {
-            return [0, 0];
+            return [0, 0, 0.0, 0.0];
         }
 
         if (! ErpSchema::hasTable('pdv_vendas')) {
-            return [0, 0];
+            return [0, 0, 0.0, 0.0];
         }
 
         $ids = static::normalizeEmpresaIds($empresaScope);
@@ -226,6 +276,10 @@ final class ErpDashboardFiscalDocsChart
             PdvVendaNfce::STATUS_SIMULADA,
             PdvVendaNfce::STATUS_PENDENTE,
             PdvVendaNfce::STATUS_CONTINGENCIA,
+            PdvVendaNfce::STATUS_AUTORIZADA,
+            PdvVendaNfce::STATUS_SIMULADA,
+            PdvVendaNfce::STATUS_PENDENTE,
+            PdvVendaNfce::STATUS_CONTINGENCIA,
             $from,
             $toExclusive,
         ];
@@ -234,7 +288,9 @@ final class ErpDashboardFiscalDocsChart
         // full scan em pdv_venda_nfce — vantagem comprovada no EXPLAIN da DEV.
         $sql = "SELECT "
             .'SUM(CASE WHEN n.status IN (?, ?) THEN 1 ELSE 0 END) as aut, '
-            .'SUM(CASE WHEN n.status IN (?, ?) THEN 1 ELSE 0 END) as pend '
+            .'SUM(CASE WHEN n.status IN (?, ?) THEN 1 ELSE 0 END) as pend, '
+            .'SUM(CASE WHEN n.status IN (?, ?) THEN COALESCE(v.total, 0) ELSE 0 END) as aut_valor, '
+            .'SUM(CASE WHEN n.status IN (?, ?) THEN COALESCE(v.total, 0) ELSE 0 END) as pend_valor '
             ."FROM {$v} v "
             ."STRAIGHT_JOIN {$n} n ON n.pdv_venda_id = v.id "
             ."LEFT JOIN {$s} s ON s.id = v.pdv_caixa_sessao_id "
@@ -254,7 +310,12 @@ final class ErpDashboardFiscalDocsChart
 
         $row = DB::selectOne($sql, $bindings);
 
-        return [(int) ($row->aut ?? 0), (int) ($row->pend ?? 0)];
+        return [
+            (int) ($row->aut ?? 0),
+            (int) ($row->pend ?? 0),
+            (float) ($row->aut_valor ?? 0),
+            (float) ($row->pend_valor ?? 0),
+        ];
     }
 
     /**

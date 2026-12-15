@@ -146,6 +146,18 @@ final class PdvConfig
         return (bool) ($this->empresa?->param_pdv_ativar_som ?? false);
     }
 
+    /**
+     * Fonte da grade de produtos lançados no cupom (só visual do PDV, por terminal).
+     *
+     * @return 'normal'|'media'|'grande'|'extra_grande'
+     */
+    public function fonteGradeProdutos(): string
+    {
+        return \App\Support\Erp\Terminais\TerminalFormOptions::normalizeFonteGradePdv(
+            $this->terminal?->pdv_fonte_grade ?? 'normal'
+        );
+    }
+
     public function nfceDescricaoCompleta(): bool
     {
         return (bool) ($this->empresa?->param_pdv_nfce_descricao_completa ?? false);

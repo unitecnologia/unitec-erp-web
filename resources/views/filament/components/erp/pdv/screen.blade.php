@@ -1,5 +1,9 @@
 <div
-    class="erp-pdv erp-pdv--click-guard"
+    @class([
+        'erp-pdv',
+        'erp-pdv--click-guard',
+        'erp-pdv--fonte-grade-'.$this->pdvFonteGrade,
+    ])
     data-caixa-aberto="{{ $this->caixaAberto ? '1' : '0' }}"
     data-exibe-f4="1"
     data-permite-desconto-item="{{ $this->pdvPermitirDescontoItem ? '1' : '0' }}"
@@ -10,6 +14,7 @@
     data-balanca-settings='@json($this->pdvBalancaSettings)'
     data-busca-balanca-barras="{{ $this->pdvBuscaBalancaBarras ? '1' : '0' }}"
     data-usa-tef="{{ $this->pdvUsaTef ? '1' : '0' }}"
+    data-fonte-grade="{{ $this->pdvFonteGrade }}"
 >
     {{-- Fonte única: mesmas telas/modais do PDV offline. --}}
     @include('pdvui::screen')

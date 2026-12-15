@@ -1,6 +1,10 @@
 /**
  * Ajuste % ↔ R$ do fechamento (PDV) — mesmo comportamento da Tela de Vendas.
  * Digitação local (sem remorph por tecla); flush ao concluir.
+ *
+ * Finalizadora: ao mudar desconto/acréscimo, linhas NÃO manuais acompanham o total.
+ * Manual = digitação real no valor (input); foco/seleção NÃO conta como manual.
+ * Paint sempre sincroniza Livewire (senão remorph restaura o valor antigo).
  */
 (function (global) {
     'use strict';
@@ -69,6 +73,13 @@
             && !! el.closest?.('.erp-pdv-finalizar .erp-fv-fin__ajuste');
     }
 
+    function isPagamentoValorInput(el) {
+        return el instanceof HTMLInputElement
+            && typeof el.id === 'string'
+            && el.id.startsWith('erp-pdv-finalizar-valor-')
+            && !! el.closest?.('.erp-pdv-finalizar');
+    }
+
     function selecionarAjuste(el) {
         if (! isAjusteInput(el)) {
             return;
@@ -82,9 +93,16 @@
         }
     }
 
+    function pagamentoInputs(root) {
+        const scope = root || finRoot() || document;
+
+        return Array.from(scope.querySelectorAll('[id^="erp-pdv-finalizar-valor-"]'))
+            .filter((el) => el instanceof HTMLInputElement);
+    }
+
     function somaPagamentos(root) {
         let soma = 0;
-        root.querySelectorAll('[id^="erp-pdv-finalizar-valor-"]').forEach((el) => {
+        pagamentoInputs(root).forEach((el) => {
             soma += parseMoney(el.value);
         });
 
@@ -116,26 +134,175 @@
         }
     }
 
+    function finLivewireComponent(fromEl) {
+        try {
+            const root = (fromEl && fromEl.closest?.('[wire\\:id]'))
+                || document.querySelector('.erp-pdv-finalizar')?.closest?.('[wire\\:id]')
+                || document.querySelector('[wire\\:id]');
+            const id = root?.getAttribute?.('wire:id');
+
+            return id && window.Livewire ? window.Livewire.find(id) : null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function syncPagamentoLivewire(input, texto) {
+        if (! input) {
+            return;
+        }
+
+        // Atualiza o snapshot do Livewire (senão ErpMasks.refresh / morph devolve o total antigo).
+        if (window.ErpMasks && typeof window.ErpMasks.syncLivewire === 'function') {
+            delete input.dataset.erpMaskSynced;
+            window.ErpMasks.syncLivewire(input, texto, false);
+            return;
+        }
+
+        try {
+            const component = finLivewireComponent(input);
+            const field = Array.from(input.attributes || [])
+                .find((a) => a.name.startsWith('wire:model'))?.value;
+            if (component && field && typeof component.set === 'function') {
+                component.set(field, texto, false);
+            }
+        } catch (_) {
+            // ignore
+        }
+    }
+
+    let flushAjusteTimer = null;
+    let flushAjusteInFlight = null;
+
+    function scheduleFlushFinAjuste(immediate) {
+        const run = () => {
+            flushAjusteTimer = null;
+            const component = finLivewireComponent(finRoot());
+            if (! component || typeof component.call !== 'function') {
+                return;
+            }
+
+            const payload = global.erpPdvCollectFinAjuste?.();
+            if (! payload) {
+                return;
+            }
+
+            flushAjusteInFlight = Promise.resolve(component.call('aplicarAjusteFinalizarDoDom', payload))
+                .catch(() => null)
+                .finally(() => {
+                    flushAjusteInFlight = null;
+                });
+        };
+
+        if (immediate) {
+            if (flushAjusteTimer) {
+                clearTimeout(flushAjusteTimer);
+                flushAjusteTimer = null;
+            }
+            run();
+            return;
+        }
+
+        if (flushAjusteTimer) {
+            clearTimeout(flushAjusteTimer);
+        }
+        // Debounce: alinha servidor sem remorph a cada tecla; evita ErpMasks restaurar total antigo.
+        flushAjusteTimer = setTimeout(run, 180);
+    }
+
+    function paintPagamentoValor(index, valorNum) {
+        const input = document.getElementById('erp-pdv-finalizar-valor-' + index);
+        if (! input) {
+            return;
+        }
+
+        const texto = formatMoney(valorNum);
+        if (input.value !== texto) {
+            input.value = texto;
+        }
+
+        // Ajuste automático: não é edição manual (foco/select também não).
+        delete input.dataset.erpPdvPayManual;
+        input.dataset.erpPdvPayAuto = '1';
+        delete input.dataset.erpMaskSynced;
+        window.ErpMasks?.apply?.(input, { sync: false, thousands: true });
+        syncPagamentoLivewire(input, input.value || texto);
+
+        const row = document.getElementById('erp-pdv-finalizar-row-' + index);
+        row?.classList.toggle('erp-pdv-finalizar__pay-row--filled', valorNum > 0.009);
+    }
+
+    function indexFromPagamentoInput(el) {
+        const m = String(el?.id || '').match(/^erp-pdv-finalizar-valor-(\d+)$/);
+        return m ? Number.parseInt(m[1], 10) : -1;
+    }
+
+    /**
+     * Atualiza finalizadoras automáticas para o novo total.
+     * - 1 linha com valor e não-manual → vai para o total.
+     * - Várias linhas → a não-manual com valor (ou selecionada) recebe o restante.
+     * - Linhas com data-erp-pdv-pay-manual=1 não são alteradas.
+     */
     function rebalancePagamento(root, total) {
+        const inputs = pagamentoInputs(root);
+        if (! inputs.length) {
+            return;
+        }
+
         const padraoDinheiro = root.getAttribute('data-erp-pdv-pag-padrao-dinheiro') === '1';
-        const first = document.getElementById('erp-pdv-finalizar-valor-0');
-        if (! first) {
+        const rows = Array.from(root.querySelectorAll('.erp-pdv-finalizar__pay-row'));
+
+        const meta = inputs.map((el) => {
+            const index = indexFromPagamentoInput(el);
+            const valor = parseMoney(el.value);
+            const manual = el.dataset.erpPdvPayManual === '1';
+
+            return { el, index, valor, manual };
+        }).filter((m) => m.index >= 0);
+
+        const comValor = meta.filter((m) => m.valor > 0.009);
+        const autoComValor = comValor.filter((m) => ! m.manual);
+
+        if (comValor.length === 0) {
+            if (padraoDinheiro && meta[0] && ! meta[0].manual) {
+                paintPagamentoValor(meta[0].index, total);
+            }
             return;
         }
 
-        const informado = somaPagamentos(root);
-        if (! padraoDinheiro && informado <= 0) {
+        // Uma única finalizadora preenchida e automática → acompanha o total.
+        if (comValor.length === 1 && ! comValor[0].manual) {
+            paintPagamentoValor(comValor[0].index, total);
             return;
         }
 
-        const texto = formatMoney(total);
-        if (first.value !== texto) {
-            first.value = texto;
-            delete first.dataset.erpMaskSynced;
+        // Várias: escolhe a linha automática a ajustar (selecionada, senão a auto com valor).
+        let alvo = null;
+        const selectedIdx = rows.findIndex((row) => row.classList.contains('erp-pdv__grid-row--selected'));
+        if (selectedIdx >= 0) {
+            alvo = autoComValor.find((m) => m.index === selectedIdx)
+                || meta.find((m) => m.index === selectedIdx && ! m.manual) || null;
+        }
+        if (! alvo && autoComValor.length === 1) {
+            alvo = autoComValor[0];
+        }
+        if (! alvo && autoComValor.length > 1) {
+            // Preferir a que “fecha” o total atual (cobria o restante).
+            alvo = autoComValor[autoComValor.length - 1];
+        }
+        if (! alvo) {
+            return;
         }
 
-        const row = document.getElementById('erp-pdv-finalizar-row-0');
-        row?.classList.toggle('erp-pdv-finalizar__pay-row--filled', total > 0.009);
+        let outros = 0;
+        comValor.forEach((m) => {
+            if (m.index !== alvo.index) {
+                outros += m.valor;
+            }
+        });
+        outros = Math.round(outros * 100) / 100;
+        const restante = Math.max(0, Math.round((total - outros) * 100) / 100);
+        paintPagamentoValor(alvo.index, restante);
     }
 
     global.erpPdvCollectFinAjuste = function () {
@@ -150,11 +317,14 @@
             return el ? String(el.value || '') : '';
         };
 
+        const pagamentos = pagamentoInputs(root).map((el) => String(el.value || '0,00'));
+
         return {
             desconto_pct: read('desconto-pct'),
             desconto_valor: read('desconto-valor'),
             acrescimo_pct: read('acrescimo-pct'),
             acrescimo_valor: read('acrescimo-valor'),
+            pagamentos,
         };
     };
 
@@ -199,6 +369,7 @@
 
         const total = Math.max(0, Math.round((base + acrEfetivo - descEfetivo) * 100) / 100);
 
+        // Sempre rebalanceia finalizadoras automáticas (também após morph).
         if (! opts || opts.rebalance !== false) {
             rebalancePagamento(root, total);
         }
@@ -207,12 +378,24 @@
     };
 
     global.erpPdvFlushFinAjuste = function (component) {
-        const payload = global.erpPdvCollectFinAjuste();
-        if (! payload || ! component || typeof component.call !== 'function') {
-            return Promise.resolve();
+        if (flushAjusteTimer) {
+            clearTimeout(flushAjusteTimer);
+            flushAjusteTimer = null;
         }
 
-        return Promise.resolve(component.call('aplicarAjusteFinalizarDoDom', payload));
+        const target = component || finLivewireComponent(finRoot());
+        const payload = global.erpPdvCollectFinAjuste();
+        if (! payload || ! target || typeof target.call !== 'function') {
+            return flushAjusteInFlight || Promise.resolve();
+        }
+
+        flushAjusteInFlight = Promise.resolve(target.call('aplicarAjusteFinalizarDoDom', payload))
+            .catch(() => null)
+            .finally(() => {
+                flushAjusteInFlight = null;
+            });
+
+        return flushAjusteInFlight;
     };
 
     /** Atualiza inputs wire:ignore após repasse POS (evita DOM stale no confirm). */
@@ -234,7 +417,7 @@
             pctAcr.value = String(pctBr ?? '0,00');
         }
 
-        global.erpPdvRecalcFinAjuste?.(null, { rebalance: false });
+        global.erpPdvRecalcFinAjuste?.(null);
     };
 
     if (! global.__erpPdvFinAjusteBound) {
@@ -252,10 +435,17 @@
 
         document.addEventListener('input', (event) => {
             const el = event.target;
+            if (isPagamentoValorInput(el)) {
+                // Somente digitação real marca como manual (foco/select não).
+                el.dataset.erpPdvPayManual = '1';
+                delete el.dataset.erpPdvPayAuto;
+                return;
+            }
             if (! isAjusteInput(el)) {
                 return;
             }
             global.erpPdvRecalcFinAjuste?.(el.dataset.erpFvAjuste);
+            scheduleFlushFinAjuste(false);
         });
 
         document.addEventListener('blur', (event) => {
@@ -264,19 +454,20 @@
                 return;
             }
             global.erpPdvRecalcFinAjuste?.(el.dataset.erpFvAjuste);
+            scheduleFlushFinAjuste(true);
         }, false);
 
-        // Remorph de pagamento não pode apagar totais baseados no ajuste ainda só no DOM.
+        // Após remorph Livewire + ErpMasks.refresh: realinhar finalizadora (rAF depois do refresh).
         let pendingMorph = false;
         const scheduleAfterMorph = () => {
             if (pendingMorph) {
                 return;
             }
             pendingMorph = true;
-            queueMicrotask(() => {
+            requestAnimationFrame(() => {
                 pendingMorph = false;
                 if (document.querySelector('.erp-pdv-finalizar [data-erp-fv-ajuste]')) {
-                    global.erpPdvRecalcFinAjuste?.(null, { rebalance: false });
+                    global.erpPdvRecalcFinAjuste?.(null);
                 }
             });
         };
@@ -289,8 +480,13 @@
             }
             global.__erpPdvFinAjusteMorphHook = true;
             global.Livewire.hook('morph.updated', ({ el }) => {
-                if (! el?.querySelector?.('[data-erp-pdv-fin-total], [data-erp-pdv-fin-restante]')
-                    && ! el?.matches?.('[data-erp-pdv-fin-total], [data-erp-pdv-fin-restante]')) {
+                if (! el) {
+                    return;
+                }
+                const touchedFin = el.matches?.('.erp-pdv-finalizar, .erp-pdv-finalizar *')
+                    || el.querySelector?.('.erp-pdv-finalizar, [data-erp-pdv-fin-total], [data-erp-pdv-fin-restante], [id^="erp-pdv-finalizar-valor-"]')
+                    || el.matches?.('[data-erp-pdv-fin-total], [data-erp-pdv-fin-restante], [id^="erp-pdv-finalizar-valor-"]');
+                if (! touchedFin) {
                     return;
                 }
                 scheduleAfterMorph();

@@ -44,6 +44,7 @@
                         @class([
                             'erp-pdv__grid-row',
                             'erp-pdv__grid-row--selected' => $selectedCupomIndex === $index,
+                            'erp-pdv__grid-row--ultimo' => $lastLancadoCupomIndex === $index,
                         ])
                     >
                         <td class="erp-pdv__grid-col-center erp-pdv__td-excluir">

@@ -142,6 +142,41 @@ final class TerminalFormOptions
     }
 
     /**
+     * Tamanho da fonte da grade de produtos lançados no PDV (por terminal).
+     *
+     * @return array<string, string>
+     */
+    public static function fontesGradePdv(): array
+    {
+        return [
+            'normal' => 'Normal',
+            'media' => 'Média',
+            'grande' => 'Grande',
+            'extra_grande' => 'Extra Grande',
+        ];
+    }
+
+    public static function normalizeFonteGradePdv(mixed $value): string
+    {
+        $key = str_replace([' ', '-'], '_', mb_strtolower(trim((string) $value), 'UTF-8'));
+
+        $aliases = [
+            'médio' => 'media',
+            'medio' => 'media',
+            'média' => 'media',
+            'extraggrande' => 'extra_grande',
+            'extra' => 'extra_grande',
+            'xl' => 'extra_grande',
+        ];
+
+        if (isset($aliases[$key])) {
+            $key = $aliases[$key];
+        }
+
+        return array_key_exists($key, self::fontesGradePdv()) ? $key : 'normal';
+    }
+
+    /**
      * Marcas/drivers de balança serial no terminal (PDV).
      *
      * @return list<string>

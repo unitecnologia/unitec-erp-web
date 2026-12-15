@@ -31,6 +31,9 @@ trait ProvidesPdvScreenDefaults
 
     public bool $pdvUsaTef = false;
 
+    /** @var 'normal'|'media'|'grande'|'extra_grande' */
+    public string $pdvFonteGrade = 'normal';
+
     // --- Estado da grade / consulta ----------------------------------------
     public bool $pdvEmConsulta = false;
 
@@ -42,6 +45,8 @@ trait ProvidesPdvScreenDefaults
     public bool $pdvMostrarDetalheItem = false;
 
     public ?int $selectedCupomIndex = null;
+
+    public ?int $lastLancadoCupomIndex = null;
 
     // --- Preview do produto -------------------------------------------------
     public string $pdvPreviewProductName = '';

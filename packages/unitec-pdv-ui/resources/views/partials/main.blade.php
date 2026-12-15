@@ -116,7 +116,11 @@
                                 wire:click="selectCupomItem({{ $index }})"
                                 wire:key="pdv-item-{{ $index }}-{{ $item['product_id'] ?? $index }}"
                                 id="erp-pdv-cupom-row-{{ $index }}"
-                                @class(['erp-pdv__grid-row', 'erp-pdv__grid-row--selected' => $this->pdvMostrarDetalheItem && $this->selectedCupomIndex === $index])
+                                @class([
+                                    'erp-pdv__grid-row',
+                                    'erp-pdv__grid-row--selected' => $this->pdvMostrarDetalheItem && $this->selectedCupomIndex === $index,
+                                    'erp-pdv__grid-row--ultimo' => $this->lastLancadoCupomIndex === $index,
+                                ])
                             >
                                 <td class="erp-pdv__grid-col-center erp-pdv__td-excluir">
                                     <button
