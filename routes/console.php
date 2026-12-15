@@ -4,7 +4,6 @@ use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 use App\Support\Erp\Atualizacao\AmbienteEstado;
-use App\Support\Erp\Atualizacao\AtualizacaoRetomada;
 use App\Support\Erp\Atualizacao\EstacaoSync;
 use App\Support\Erp\Node\NodeRole;
 
@@ -12,15 +11,11 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-// Agenda global (backup, PIX, contador, TikTok, alertas): so o SERVIDOR roda, e somente com o
-// ambiente liberado (sem drenagem/atualizacao/falha em curso). Estacao nunca executa estas tarefas.
-$tarefaGlobal = static fn (): bool => NodeRole::servidor() && AmbienteEstado::tarefasLiberadas();
+// Agenda global (backup, PIX, contador, TikTok, alertas): so o SERVIDOR roda. Estacao nunca executa estas tarefas.
+$tarefaGlobal = static fn (): bool => NodeRole::servidor();
 
 // Servidor publica no banco a versao/hotfix aplicados; estacao acompanha (uma consulta leve por minuto).
-Schedule::call(static function (): void {
-    AmbienteEstado::sincronizarServidor();
-    AtualizacaoRetomada::tentar(); // queda de energia/falha parcial: retoma sem drenar nem reconsultar o portal
-})
+Schedule::call(static fn () => AmbienteEstado::sincronizarServidor())
     ->name('erp-ambiente-servidor')
     ->everyMinute()
     ->when(static fn (): bool => NodeRole::servidor());
@@ -48,9 +43,8 @@ Schedule::command('gestor:push-alertas')
     ->withoutOverlapping()
     ->appendOutputTo(storage_path('logs/gestor-push-schedule.log'));
 
-// Continua durante a drenagem: e o que permite um PIX pendente concluir (a atualizacao espera por ele).
 Schedule::command('pix:consultar-pendentes')
-    ->when(static fn (): bool => NodeRole::servidor() && AmbienteEstado::tarefasDeConclusaoLiberadas())
+    ->when($tarefaGlobal)
     ->everyMinute()
     ->withoutOverlapping()
     ->appendOutputTo(storage_path('logs/pix-consultar-pendentes.log'));

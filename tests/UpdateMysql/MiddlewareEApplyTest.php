@@ -27,28 +27,28 @@ class MiddlewareEApplyTest extends ScratchMariaDbTestCase
         return $m->invoke($obj, ...$args);
     }
 
-    private function prop(object $obj, string $nome, mixed $valor): void
+    /** Estacao com codigo mais antigo que a versao publicada pelo servidor. */
+    private function estacaoAtrasada(): void
     {
-        $p = (new ReflectionClass($obj))->getProperty($nome);
-        $p->setAccessible(true);
-        $p->setValue($obj, $valor);
+        $this->definirPapel('estacao');
+        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
+        DB::table('erp_schema_estado')->where('id', 1)->update(['versao_schema' => '99.0.0.1']);
+        AmbienteEstado::esquecer();
     }
 
     // ------------------------------------------------------------ middleware
 
-    public function test_middleware_exibe_atualizando_503_e_deixa_login_logout_e_health_passarem(): void
+    public function test_estacao_atrasada_ve_503_e_login_logout_e_health_passam(): void
     {
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        AmbienteEstado::entrarAtualizando('99.0.0.1');
+        $this->estacaoAtrasada();
 
         $r = $this->passa(Request::create('/admin/erp/pdv', 'GET'));
         $this->assertSame(503, $r->getStatusCode());
-        $this->assertStringContainsString('Atualizando o sistema', $r->getContent());
+        $this->assertStringContainsString('Atualizando esta estação', $r->getContent());
 
         $api = $this->passa(Request::create('/api/mesas/pedidos', 'GET', server: ['HTTP_ACCEPT' => 'application/json']));
         $this->assertSame(503, $api->getStatusCode());
-        $this->assertSame('atualizando', json_decode($api->getContent(), true)['codigo']);
+        $this->assertSame('versao_antiga', json_decode($api->getContent(), true)['codigo']);
 
         foreach (['/admin/login', '/api/health', '/gestor/login'] as $livre) {
             $this->assertSame(200, $this->passa(Request::create($livre, 'GET'))->getStatusCode(), $livre.' deve passar');
@@ -57,9 +57,7 @@ class MiddlewareEApplyTest extends ScratchMariaDbTestCase
 
     public function test_middleware_livewire_interrompe_por_excecao(): void
     {
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        AmbienteEstado::falhar('x');
+        $this->estacaoAtrasada();
 
         $req = Request::create('/admin/erp/pdv', 'POST');
         $req->headers->set('X-Livewire', 'true');
@@ -69,13 +67,19 @@ class MiddlewareEApplyTest extends ScratchMariaDbTestCase
             $this->fail('Livewire deveria ser interrompido');
         } catch (HttpResponseException $e) {
             $this->assertSame(503, $e->getResponse()->getStatusCode());
-            $this->assertStringContainsString('Atualização incompleta', $e->getResponse()->getContent());
         }
     }
 
-    public function test_middleware_libera_quando_ambiente_ok(): void
+    public function test_servidor_e_estacao_na_versao_do_servidor_nunca_ficam_bloqueados(): void
     {
         $this->definirPapel('servidor');
+        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
+        DB::table('erp_schema_estado')->where('id', 1)->update(['estado' => 'drenando', 'versao_alvo' => '99.0.0.1']);
+        AmbienteEstado::esquecer();
+        $this->assertSame(200, $this->passa(Request::create('/admin/erp/pdv', 'GET'))->getStatusCode(), 'estado antigo do 288/289 e ignorado');
+        $this->assertSame(200, $this->passa(Request::create('/api/v1/mesas/lancamentos', 'POST'))->getStatusCode(), 'API do app segue normal');
+
+        $this->definirPapel('estacao');
         AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
         $this->assertSame(200, $this->passa(Request::create('/admin/erp/pdv', 'GET'))->getStatusCode());
     }
@@ -112,93 +116,39 @@ class MiddlewareEApplyTest extends ScratchMariaDbTestCase
         $this->chamar($b, 'liberarLockApply');
     }
 
-    // ------------------------------------------------- apply: drenagem/falha
-
-    public function test_drenagem_sem_operacoes_entra_em_atualizando(): void
-    {
-        config(['unitec.atualizacao.drenagem_confirmacao_segundos' => 0]);
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-
-        $svc = new AtualizacaoApplyService;
-        $this->chamar($svc, 'drenarServidor', '99.0.0.1', $this->storageTmp);
-
-        $row = AmbienteEstado::ler(true);
-        $this->assertSame('atualizando', $row['estado']);
-        $this->assertSame('99.0.0.1', $row['versao_alvo']);
-    }
-
-    public function test_drenagem_com_venda_aberta_estoura_e_antes_da_copia_libera_o_ambiente(): void
-    {
-        config([
-            'unitec.atualizacao.drenagem_confirmacao_segundos' => 0,
-            'unitec.atualizacao.drenagem_timeout_segundos' => 1,
-        ]);
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        $caixa = $this->abrirCaixa(3);
-        DB::table('pdv_vendas')->insert(['user_id' => 3, 'pdv_caixa_sessao_id' => $caixa, 'situacao' => 'A', 'created_at' => now(), 'updated_at' => now()]);
-
-        $svc = new AtualizacaoApplyService;
-        try {
-            $this->chamar($svc, 'drenarServidor', '99.0.0.1', $this->storageTmp);
-            $this->fail('deveria adiar por venda aberta');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('operações em andamento', $e->getMessage());
-            $this->assertStringContainsString('venda(s) aberta(s)', $e->getMessage());
-        }
-        $this->assertSame('drenando', AmbienteEstado::ler(true)['estado']);
-
-        // arquivos ainda intocados => volta ao normal (sem prender o cliente)
-        $this->chamar($svc, 'tratarFalhaCompartilhada', $e->getMessage(), $this->storageTmp);
-        $this->assertSame('ok', AmbienteEstado::ler(true)['estado']);
-        $this->assertSame(AmbienteEstado::versaoLocal(), AmbienteEstado::ler(true)['versao_schema']);
-    }
-
-    public function test_falha_depois_da_copia_ou_em_recuperacao_mantem_ambiente_protegido(): void
-    {
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-
-        foreach (['copiou', 'recuperacao'] as $flag) {
-            AmbienteEstado::iniciarDrenagem('99.0.0.1');
-            AmbienteEstado::entrarAtualizando('99.0.0.1');
-
-            $svc = new AtualizacaoApplyService;
-            $this->prop($svc, 'estadoCompartilhadoTocado', true);
-            $this->prop($svc, $flag, true);
-
-            $this->chamar($svc, 'tratarFalhaCompartilhada', 'migrate falhou', $this->storageTmp);
-
-            $row = AmbienteEstado::ler(true);
-            $this->assertSame('falha', $row['estado'], "flag {$flag}");
-            $this->assertStringContainsString('migrate falhou', (string) $row['mensagem']);
-            $this->assertSame('falha', AmbienteEstado::bloqueio(1)['codigo'] ?? null);
-
-            AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        }
-    }
-
-    public function test_falha_antes_da_copia_remove_o_marcador_local(): void
-    {
-        $this->definirPapel('servidor');
-        AmbienteEstado::marcarLocalEmCurso('99.0.0.1');
-
-        $svc = new AtualizacaoApplyService;
-        $this->chamar($svc, 'tratarFalhaCompartilhada', 'x', $this->storageTmp);
-        $this->assertNull(AmbienteEstado::localEmCurso());
-    }
+    // ------------------------------------------------- apply: portal (servidor)
 
     public function test_servidor_portal_indisponivel_ou_sem_base_nega_a_atualizacao_fail_closed(): void
     {
         $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
 
         // Scratch minimo: sem tabela de empresas => nao ha como confirmar o portal => nega (nunca libera por erro).
         $svc = new AtualizacaoApplyService;
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('não autorizada pelo portal');
-        $this->chamar($svc, 'prepararPapelAntesDaCopia', '99.0.0.1', $this->storageTmp);
+        $this->chamar($svc, 'verificarPapelEPortal', '99.0.0.1', $this->storageTmp);
+    }
+
+    public function test_apply_do_servidor_nao_espera_nem_altera_estado_de_bloqueio(): void
+    {
+        // Nao existe mais drenagem: nenhuma operacao em andamento (venda, NFC-e, PIX, TEF) e consultada pelo apply.
+        $this->assertFalse(method_exists(AtualizacaoApplyService::class, 'drenarServidor'));
+        foreach (['OperacoesEmAndamento', 'CupomAtivo', 'AtualizacaoRetomada'] as $classe) {
+            $this->assertFileDoesNotExist(app_path('Support/Erp/Atualizacao/'.$classe.'.php'));
+        }
+    }
+
+    public function test_apply_limpa_marcadores_antigos_das_versoes_288_e_289(): void
+    {
+        $dir = $this->storageTmp.'/storage/framework';
+        File::ensureDirectoryExists($dir);
+        File::put($dir.'/atualizacao-em-curso.json', '{}');
+        File::put($dir.'/atualizacao-retomada.json', '{}');
+
+        $this->chamar(new AtualizacaoApplyService, 'limparMarcadoresAntigos', $this->storageTmp);
+
+        $this->assertFileDoesNotExist($dir.'/atualizacao-em-curso.json');
+        $this->assertFileDoesNotExist($dir.'/atualizacao-retomada.json');
     }
 
     // ------------------------------------------------------ apply: estacao
@@ -210,18 +160,9 @@ class MiddlewareEApplyTest extends ScratchMariaDbTestCase
 
         try {
             $this->chamar($svc, 'validarEstacao', '99.0.0.1', $this->storageTmp);
-            $this->fail('sem estado do servidor');
+            $this->fail('servidor sem versao publicada');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('Estado do servidor indisponível', $e->getMessage());
-        }
-
-        AmbienteEstado::concluir('99.0.0.1');
-        AmbienteEstado::entrarAtualizando('99.0.0.2');
-        try {
-            $this->chamar($svc, 'validarEstacao', '99.0.0.1', $this->storageTmp);
-            $this->fail('servidor atualizando');
-        } catch (RuntimeException $e) {
-            $this->assertStringContainsString('ainda está atualizando', $e->getMessage());
+            $this->assertStringContainsString('ainda não publicou', $e->getMessage());
         }
 
         AmbienteEstado::concluir('99.0.0.1');

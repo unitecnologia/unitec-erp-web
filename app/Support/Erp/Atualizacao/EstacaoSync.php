@@ -13,14 +13,12 @@ use Illuminate\Support\Facades\File;
  * Sem confirmacao individual e sem consultar o portal: a autorizacao e centralizada no servidor.
  *
  * Fluxo a cada minuto (agendador local, leve: 1 leitura de linha unica):
- *  1. servidor fora de "ok" ou versao igual  -> nada a fazer;
+ *  1. servidor sem versao publicada ou versao igual -> nada a fazer;
  *  2. pacote desta versao ja em atualizacao/ -> dispara o apply local (sem migrate);
  *  3. sem pacote                             -> sinaliza ao UnitecErpServer (arquivo flag) para baixar.
  */
 final class EstacaoSync
 {
-    private const ESTADOS_APPLY_ATIVO = ['starting', 'copying', 'discovering', 'migrating', 'caching', 'runtime', 'finalizing'];
-
     /**
      * @return string o que foi feito (para log/teste): nada|aguardando_servidor|apply_disparado|apply_em_andamento|download_solicitado|aguardando_backoff|sem_acao
      */
@@ -33,27 +31,23 @@ final class EstacaoSync
         $appPath = rtrim($appPath ?: base_path(), '\\/');
         $row = AmbienteEstado::ler(true);
 
-        if ($row === null || ($row['estado'] ?? AmbienteEstado::OK) !== AmbienteEstado::OK) {
-            return 'aguardando_servidor';
-        }
-
-        $alvo = trim((string) ($row['versao_schema'] ?? ''));
+        // O servidor so grava versao_schema depois de concluir arquivos + banco: e o unico sinal necessario.
+        $alvo = $row === null ? '' : trim((string) ($row['versao_schema'] ?? ''));
         if ($alvo === '') {
             return 'aguardando_servidor';
         }
 
         $instalada = ErpUpdateService::readInstalledVersion($appPath);
         $comparacao = AtualizacaoPasta::compareVersions($instalada, $alvo);
-        $incompleta = AmbienteEstado::localEmCurso() !== null;
 
-        if ($comparacao === 0 && ! $incompleta) {
+        if ($comparacao === 0) {
             self::limparFlag($appPath);
 
             return 'nada';
         }
 
         if ($comparacao > 0) {
-            return 'aguardando_servidor'; // estacao a frente do banco: o middleware protege
+            return 'aguardando_servidor'; // estacao a frente do servidor: espera o servidor alcancar
         }
 
         // Apply VIVO = lock do SO ocupado. Progresso "em andamento" sem lock e sobra de queda de energia.
@@ -74,7 +68,7 @@ final class EstacaoSync
             return ErpUpdateProcessLauncher::launch($appPath, $runId) ? 'apply_disparado' : 'sem_acao';
         }
 
-        return self::solicitarDownload($alvo, $incompleta, $appPath, $row);
+        return self::solicitarDownload($alvo, false, $appPath, $row);
     }
 
     /**

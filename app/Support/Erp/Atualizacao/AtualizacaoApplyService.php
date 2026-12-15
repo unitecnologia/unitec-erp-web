@@ -23,15 +23,6 @@ final class AtualizacaoApplyService
 {
     private string $etapa = 'inicio';
 
-    /** Arquivos da pasta viva ja foram (ou estao sendo) trocados: falha daqui em diante exige recuperacao. */
-    private bool $copiou = false;
-
-    /** Este processo alterou o estado compartilhado (drenando/atualizando). */
-    private bool $estadoCompartilhadoTocado = false;
-
-    /** Tentativa de concluir uma atualizacao que ja tinha falhado parcialmente. */
-    private bool $recuperacao = false;
-
     /** @var resource|null */
     private $lockApply = null;
 
@@ -155,8 +146,8 @@ final class AtualizacaoApplyService
             $deviceDistInPackage = DeviceServiceLauncher::packageContainsDist($source);
 
             if (! $afterCopy) {
-                // Papel + portal + drenagem ANTES de tocar em qualquer arquivo ou no banco.
-                $this->prepararPapelAntesDaCopia($version, $appPath);
+                // Papel + portal ANTES de tocar em qualquer arquivo ou no banco (sem drenagem nem espera).
+                $this->verificarPapelEPortal($version, $appPath);
 
                 if ($deviceDistInPackage) {
                     Log::info('Update inclui Device Service dist — parando Unitec.DeviceService.');
@@ -165,7 +156,6 @@ final class AtualizacaoApplyService
 
                 $this->etapa = 'Copia';
                 AtualizacaoLog::line('Copia', 'inicio', $appPath);
-                $this->copiou = true;
                 $this->copyTree($source, $appPath);
                 AtualizacaoLog::line('Copia', 'ok', $appPath);
 
@@ -179,9 +169,10 @@ final class AtualizacaoApplyService
                 return $this->continueAfterCopyInFreshProcess($appPath, $version);
             }
 
-            // Depois da copia: codigo novo no disco. Qualquer falha daqui para frente mantem o ambiente protegido.
-            $this->copiou = true;
-            $this->prepararPapelAposCopia($version, $appPath);
+            // Estacao (apply iniciado manualmente ou por codigo antigo): so segue a versao exata do servidor.
+            if (NodeRole::estacao()) {
+                $this->validarEstacao($version, $appPath);
+            }
 
             $serverExe = $this->desktopPendingRoot($appPath)
                 .DIRECTORY_SEPARATOR.'bin'.DIRECTORY_SEPARATOR.'UnitecErpServer.exe';
@@ -352,14 +343,14 @@ final class AtualizacaoApplyService
                 AtualizacaoLog::line('WhatsApp', 'nao critico — '.$e->getMessage(), $appPath);
             }
 
-            // Servidor: so agora libera estacoes e agenda (arquivos + banco + runtime + health OK).
+            // Servidor: so agora publica a versao para as estacoes (arquivos + banco + runtime + health OK).
             $this->etapa = 'Estado';
-            if (NodeRole::servidor() && AmbienteEstado::tabelaExiste()) {
+            if (NodeRole::servidor()) {
                 AmbienteEstado::concluir($installedFinal !== '' ? $installedFinal : $version);
                 AtualizacaoLog::line('Estado', 'servidor: versao '.$version.' publicada para as estacoes', $appPath);
             }
-            AmbienteEstado::limparLocalEmCurso();
             $this->limparFlagEstacao();
+            $this->limparMarcadoresAntigos($appPath);
 
             $this->etapa = 'Limpeza';
             AtualizacaoLog::line('Limpeza', 'inicio', $appPath);
@@ -397,7 +388,6 @@ final class AtualizacaoApplyService
             ]);
 
             AtualizacaoLog::line('Falha', 'etapa='.$this->etapa.' '.$hint, $appPath);
-            $this->tratarFalhaCompartilhada($hint, $appPath);
 
             throw new RuntimeException($hint, (int) $e->getCode(), $e);
         } finally {
@@ -405,122 +395,27 @@ final class AtualizacaoApplyService
         }
     }
 
-    // ------------------------------------------------------------------ papel / estado compartilhado
+    // ------------------------------------------------------------------ papel / portal
 
     /**
-     * Servidor: portal + drenagem. Estacao: so acompanha a versao exata aplicada no servidor.
+     * Antes de tocar em qualquer arquivo. Servidor: portal libera a atualizacao oficial (fail-closed).
+     * Estacao: nao consulta o portal; so segue a versao exata que o servidor ja aplicou.
      */
-    private function prepararPapelAntesDaCopia(string $version, string $appPath): void
+    private function verificarPapelEPortal(string $version, string $appPath): void
     {
         $this->etapa = 'Autorizacao';
 
-        if (NodeRole::servidor()) {
-            // Recuperacao de atualizacao ja autorizada e iniciada (estado atualizando/falha): conclui sem nova consulta,
-            // senao um bloqueio posterior no portal deixaria o ambiente protegido para sempre.
-            if (AmbienteEstado::protegido()) {
-                $this->etapa = 'Recuperacao';
-                $this->iniciarRecuperacao($version, $appPath);
-            } else {
-                $autorizacao = AtualizacaoAutorizacao::verificar(forcar: true);
-                AtualizacaoLog::line('Autorizacao', ($autorizacao['ok'] ? 'liberada' : 'negada').': '.$autorizacao['motivo'], $appPath);
-                if (! $autorizacao['ok']) {
-                    throw new RuntimeException('Atualização não autorizada pelo portal. '.$autorizacao['motivo']);
-                }
-
-                $this->etapa = 'Drenagem';
-                $this->drenarServidor($version, $appPath);
-            }
-        } else {
-            $this->validarEstacao($version, $appPath);
-        }
-
-        AmbienteEstado::marcarLocalEmCurso($version);
-    }
-
-    /**
-     * Segundo processo (--after-copy): garante a mesma protecao quando o apply foi iniciado por codigo antigo
-     * (que nao drenava) ou manualmente.
-     */
-    private function prepararPapelAposCopia(string $version, string $appPath): void
-    {
-        if (AmbienteEstado::localEmCurso() === null) {
-            AmbienteEstado::marcarLocalEmCurso($version);
-        }
-
-        if (! NodeRole::servidor()) {
-            // Estacao (apply iniciado por codigo antigo ou manualmente): so segue a versao exata do servidor.
+        if (NodeRole::estacao()) {
             $this->validarEstacao($version, $appPath);
 
             return;
         }
 
-        $this->etapa = 'Drenagem';
-        AmbienteEstado::garantirTabela();
-        $row = AmbienteEstado::ler(true);
-        $estado = (string) ($row['estado'] ?? '');
-
-        // Ja protegido (atualizando/falha, p.ex. apply anterior interrompido): nada a drenar.
-        if (in_array($estado, [AmbienteEstado::ATUALIZANDO, AmbienteEstado::FALHA], true)) {
-            $this->iniciarRecuperacao($version, $appPath);
-
-            return;
+        $autorizacao = AtualizacaoAutorizacao::verificar(forcar: true);
+        AtualizacaoLog::line('Autorizacao', ($autorizacao['ok'] ? 'liberada' : 'negada').': '.$autorizacao['motivo'], $appPath);
+        if (! $autorizacao['ok']) {
+            throw new RuntimeException('Atualização não autorizada pelo portal. '.$autorizacao['motivo']);
         }
-
-        $this->drenarServidor($version, $appPath);
-    }
-
-    /**
-     * Recuperacao: o ambiente ja esta protegido (atualizando/falha). Nao ha drenagem — os operadores ja estao
-     * barrados e uma operacao interrompida pela queda nao pode prender a recuperacao. So conclui o MESMO alvo.
-     */
-    private function iniciarRecuperacao(string $version, string $appPath): void
-    {
-        $alvo = AmbienteEstado::versaoAlvoProtegida();
-        if ($alvo !== null && AtualizacaoPasta::compareVersions($alvo, $version) !== 0) {
-            throw new RuntimeException(
-                'Há uma atualização para '.$alvo.' incompleta; o pacote em atualizacao/ é '.$version.'. '
-                .'Conclua a recuperação com o pacote da versão '.$alvo.' (portal não é reconsultado).'
-            );
-        }
-
-        $this->recuperacao = true;
-        AmbienteEstado::garantirTabela();
-        AmbienteEstado::retomarAtualizacao($version);
-        $this->estadoCompartilhadoTocado = true;
-        AtualizacaoLog::line('Recuperacao', 'ambiente ja protegido para '.$version.' (sem drenagem; portal nao reconsultado)', $appPath);
-    }
-
-    private function drenarServidor(string $version, string $appPath): void
-    {
-        AmbienteEstado::garantirTabela();
-        AmbienteEstado::iniciarDrenagem($version);
-        $this->estadoCompartilhadoTocado = true;
-
-        $timeout = max(1, (int) config('unitec.atualizacao.drenagem_timeout_segundos', 600));
-        AtualizacaoLog::line('Drenagem', 'bloqueando novas operacoes; aguardando em andamento (timeout='.$timeout.'s)', $appPath);
-
-        $ok = OperacoesEmAndamento::aguardarVazio($timeout, function (array $resumo) use ($appPath): void {
-            $texto = OperacoesEmAndamento::descrever($resumo);
-            AmbienteEstado::batimentoDrenagem('Aguardando conclusão de: '.$texto);
-            self::writeProgress($appPath, [
-                'state' => 'starting',
-                'percent' => 2,
-                'done' => 0,
-                'total' => 0,
-                'message' => 'Aguardando conclusão de: '.$texto,
-            ]);
-        }, 2, (int) config('unitec.atualizacao.drenagem_confirmacao_segundos', 5));
-
-        if (! $ok) {
-            $faltam = OperacoesEmAndamento::descrever(OperacoesEmAndamento::resumo());
-
-            throw new RuntimeException(
-                'Há operações em andamento ('.$faltam.'). A atualização foi adiada; tente novamente quando concluírem.'
-            );
-        }
-
-        AmbienteEstado::entrarAtualizando($version);
-        AtualizacaoLog::line('Drenagem', 'ok; estado=atualizando', $appPath);
     }
 
     private function validarEstacao(string $version, string $appPath): void
@@ -528,43 +423,25 @@ final class AtualizacaoApplyService
         $this->etapa = 'Estacao';
         $row = AmbienteEstado::ler(true);
 
-        if ($row === null) {
-            throw new RuntimeException('Estado do servidor indisponível. Atualize o servidor primeiro; a estação só acompanha a versão aplicada nele.');
+        $versaoServidor = $row === null ? '' : trim((string) ($row['versao_schema'] ?? ''));
+        if ($versaoServidor === '') {
+            throw new RuntimeException('O servidor ainda não publicou a versão aplicada. Atualize o servidor primeiro; a estação só acompanha a versão dele.');
         }
 
-        if (($row['estado'] ?? AmbienteEstado::OK) !== AmbienteEstado::OK) {
-            throw new RuntimeException('O servidor ainda está atualizando (estado '.($row['estado'] ?? '?').'). A estação aguarda.');
-        }
-
-        $versaoServidor = trim((string) ($row['versao_schema'] ?? ''));
-        if ($versaoServidor === '' || AtualizacaoPasta::compareVersions($version, $versaoServidor) !== 0) {
+        if (AtualizacaoPasta::compareVersions($version, $versaoServidor) !== 0) {
             throw new RuntimeException(
-                'A estação só acompanha a versão aplicada no servidor (servidor='.($versaoServidor ?: '?').', pacote='.$version.').'
+                'A estação só acompanha a versão aplicada no servidor (servidor='.$versaoServidor.', pacote='.$version.').'
             );
         }
 
         AtualizacaoLog::line('Estacao', 'acompanhando servidor na versao '.$versaoServidor, $appPath);
     }
 
-    private function tratarFalhaCompartilhada(string $mensagem, string $appPath): void
+    /** Remove marcadores das versoes 288/289 (nao sao mais lidos; so higiene). */
+    private function limparMarcadoresAntigos(string $appPath): void
     {
-        try {
-            if (NodeRole::servidor() && $this->estadoCompartilhadoTocado) {
-                if ($this->copiou || $this->recuperacao) {
-                    // Falha parcial: arquivos/banco podem estar pela metade. Protegido ate recuperar.
-                    AmbienteEstado::falhar($mensagem);
-                    AtualizacaoLog::line('Estado', 'falha parcial: ambiente protegido ate a recuperacao', $appPath);
-                } else {
-                    AmbienteEstado::cancelarDrenagem(mb_substr($mensagem, 0, 480));
-                    AtualizacaoLog::line('Estado', 'drenagem cancelada; ambiente liberado', $appPath);
-                }
-            }
-
-            if (! $this->copiou && ! $this->recuperacao) {
-                AmbienteEstado::limparLocalEmCurso();
-            }
-        } catch (\Throwable $e) {
-            AtualizacaoLog::line('Estado', 'nao foi possivel atualizar estado compartilhado: '.$e->getMessage(), $appPath);
+        foreach (['atualizacao-em-curso.json', 'atualizacao-retomada.json'] as $nome) {
+            @unlink(rtrim($appPath, '\\/').DIRECTORY_SEPARATOR.'storage'.DIRECTORY_SEPARATOR.'framework'.DIRECTORY_SEPARATOR.$nome);
         }
     }
 

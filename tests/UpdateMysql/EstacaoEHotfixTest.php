@@ -39,15 +39,27 @@ class EstacaoEHotfixTest extends ScratchMariaDbTestCase
         $this->assertSame('sem_acao', EstacaoSync::tick($this->appDir));
     }
 
-    public function test_estacao_aguarda_enquanto_o_servidor_nao_estiver_ok(): void
+    public function test_estacao_aguarda_enquanto_o_servidor_nao_publicou_versao(): void
     {
         $this->definirPapel('estacao');
-        $this->assertSame('aguardando_servidor', EstacaoSync::tick($this->appDir), 'sem estado');
+        $this->assertSame('aguardando_servidor', EstacaoSync::tick($this->appDir), 'sem linha publicada');
 
+        // Servidor ainda atualizando: so existe a versao anterior publicada (a nova so entra apos arquivos + banco).
+        $this->versaoInstalada('6.4.1.200');
         AmbienteEstado::concluir('6.4.1.200');
-        AmbienteEstado::entrarAtualizando('6.4.1.300');
-        $this->assertSame('aguardando_servidor', EstacaoSync::tick($this->appDir), 'servidor atualizando');
+        $this->assertSame('nada', EstacaoSync::tick($this->appDir), 'nada novo publicado');
         $this->assertFileDoesNotExist($this->flag());
+    }
+
+    public function test_estado_antigo_do_288_289_no_banco_nao_impede_a_estacao_de_seguir_o_servidor(): void
+    {
+        $this->definirPapel('estacao');
+        AmbienteEstado::concluir('6.4.1.200');
+        DB::table('erp_schema_estado')->where('id', 1)->update(['estado' => 'falha', 'versao_alvo' => '6.4.1.300']);
+        AmbienteEstado::esquecer();
+
+        $this->assertSame('download_solicitado', EstacaoSync::tick($this->appDir));
+        $this->assertFileExists($this->flag());
     }
 
     public function test_estacao_atras_do_servidor_pede_download_uma_vez_sem_confirmacao(): void
@@ -85,17 +97,6 @@ class EstacaoEHotfixTest extends ScratchMariaDbTestCase
         $this->assertFileDoesNotExist($this->flag());
     }
 
-    public function test_estacao_com_atualizacao_local_incompleta_forca_novo_download_mesmo_na_versao_certa(): void
-    {
-        $this->definirPapel('estacao');
-        AmbienteEstado::concluir('6.4.1.200');
-        $this->versaoInstalada('6.4.1.200');
-        AmbienteEstado::marcarLocalEmCurso('6.4.1.200');
-
-        $this->assertSame('download_solicitado', EstacaoSync::tick($this->appDir));
-        $this->assertTrue((bool) json_decode((string) file_get_contents($this->flag()), true)['forcar']);
-    }
-
     // ----------------------------------------------------------------- hotfix
 
     public function test_hotfix_da_estacao_nao_consulta_portal_e_aguarda_o_servidor(): void
@@ -113,8 +114,9 @@ class EstacaoEHotfixTest extends ScratchMariaDbTestCase
         $r = (new HotfixService)->executar();
         $this->assertSame('sem_hotfix', $r['resultado']);
 
-        // Servidor atualizando: estacao espera.
-        AmbienteEstado::entrarAtualizando('99.0.0.1');
+        // Servidor publicou outra versao (estacao ainda nao acompanhou): estacao espera.
+        DB::table('erp_schema_estado')->where('id', 1)->update(['versao_schema' => '99.0.0.1']);
+        AmbienteEstado::esquecer();
         $r = (new HotfixService)->executar();
         $this->assertSame('aguardando_servidor', $r['resultado']);
     }

@@ -1,5 +1,18 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.290 (oficial — canal `update`)
+
+Base anterior: **6.4.1.289**. Hotfixes anteriores preservados (canal próprio).
+
+### Atualização simplificada (servidor → estações)
+
+- O servidor atualiza normalmente, como antes da 6.4.1.288, e ao concluir publica a versão e o pacote para as estações baixarem pela rede local.
+- As estações acompanham automaticamente a versão e o HOTFIX do servidor, sem confirmação individual e sem executar migrations. Migrations rodam só no servidor, com proteção contra concorrência.
+- Removidas as travas das versões 288/289: drenagem de operações, bloqueios por NFC-e, vendas, caixas abertos, PIX, TEF e cupons ativos, estados persistentes de bloqueio e contadores de retomada.
+- Servidor e computador único nunca são bloqueados durante a atualização. Só uma estação com versão menor que a do servidor aguarda a própria atualização.
+- Mantidos: validação SHA256/tamanho do pacote, autorização do portal (somente no servidor), preservação de `.env`/`storage`/`tools` e recuperação em caso de falha.
+- Clientes presos nas versões 288/289 destravam assim que os arquivos desta versão entram; estados antigos (`drenando`, `falha`) são ignorados. Nenhum dado é apagado e nenhum registro fiscal é alterado ou transmitido.
+
 ## 6.4.1.289 (oficial — canal `update`)
 
 Base anterior: **6.4.1.288**. Hotfixes anteriores preservados (canal próprio).

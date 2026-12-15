@@ -4,15 +4,12 @@ namespace Tests\UpdateMysql;
 
 use App\Support\Erp\Atualizacao\AmbienteEstado;
 use App\Support\Erp\Atualizacao\AtualizacaoApplyService;
-use App\Support\Erp\Atualizacao\AtualizacaoRetomada;
 use App\Support\Erp\Atualizacao\EstacaoSync;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
-use ReflectionClass;
-use RuntimeException;
 
 /**
- * Itens da auditoria final: pacote exato, drenagem, recuperacao, progresso orfao, endpoint do pacote.
+ * Pacote exato do servidor, endpoint do pacote, progresso orfao da estacao e migrations idempotentes.
  */
 class AuditoriaFinalTest extends ScratchMariaDbTestCase
 {
@@ -59,62 +56,6 @@ class AuditoriaFinalTest extends ScratchMariaDbTestCase
         ]));
 
         return $zip;
-    }
-
-    private function naoConsole(): void
-    {
-        $app = $this->app;
-        $p = (new ReflectionClass($app))->getProperty('isRunningInConsole');
-        $p->setAccessible(true);
-        $p->setValue($app, false);
-    }
-
-    // ------------------------------------------------------ drenagem / operacoes novas
-
-    public function test_drenando_impede_iniciar_operacao_nova_mas_nao_derruba_quem_ja_opera(): void
-    {
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        $caixa = $this->abrirCaixa(5);
-        DB::table('pdv_vendas')->insert(['user_id' => 5, 'pdv_caixa_sessao_id' => $caixa, 'situacao' => 'A', 'created_at' => now(), 'updated_at' => now()]);
-        AmbienteEstado::iniciarDrenagem('99.0.0.1');
-
-        $this->assertNull(AmbienteEstado::bloqueio(5), 'quem tem venda em andamento conclui');
-        $this->assertSame('drenando', AmbienteEstado::bloqueio(6)['codigo'] ?? null, 'sem operacao: nao entra');
-
-        $this->naoConsole();
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('abrir o caixa');
-        AmbienteEstado::garantirNovaOperacao('abrir o caixa');
-    }
-
-    public function test_modelo_nao_barra_quando_ambiente_ok_ou_em_console(): void
-    {
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        $this->naoConsole();
-        AmbienteEstado::garantirNovaOperacao('abrir o caixa');
-        $this->assertTrue(true, 'ok nao barra');
-
-        AmbienteEstado::iniciarDrenagem('99.0.0.1');
-        $app = $this->app;
-        $p = (new ReflectionClass($app))->getProperty('isRunningInConsole');
-        $p->setAccessible(true);
-        $p->setValue($app, true);
-        AmbienteEstado::garantirNovaOperacao('abrir o caixa'); // console (apply/migrate/seed) nunca e barrado
-        $this->assertTrue(true);
-    }
-
-    public function test_pix_pendente_continua_sendo_consultado_na_drenagem_mas_nao_em_atualizando(): void
-    {
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        AmbienteEstado::iniciarDrenagem('99.0.0.1');
-        $this->assertFalse(AmbienteEstado::tarefasLiberadas(), 'agenda global geral pausa');
-        $this->assertTrue(AmbienteEstado::tarefasDeConclusaoLiberadas(), 'PIX/consulta pode terminar a operacao');
-
-        AmbienteEstado::entrarAtualizando('99.0.0.1');
-        $this->assertFalse(AmbienteEstado::tarefasDeConclusaoLiberadas());
     }
 
     // --------------------------------------------------------------- pacote exato
@@ -239,107 +180,6 @@ class AuditoriaFinalTest extends ScratchMariaDbTestCase
         $this->assertNotSame('', $dados['pacote']['token']);
     }
 
-    // -------------------------------------------------------------------- recuperacao
-
-    public function test_recuperacao_nao_drena_nem_reconsulta_portal_e_mantem_protegido(): void
-    {
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        $this->abrirCaixa(1); // operador "ativo" travaria uma drenagem; recuperacao nao pode esperar por ele
-        AmbienteEstado::entrarAtualizando('6.4.1.300');
-        AmbienteEstado::marcarLocalEmCurso('6.4.1.300');
-        AmbienteEstado::falhar('queda de energia');
-
-        $svc = new AtualizacaoApplyService;
-        $m = (new ReflectionClass($svc))->getMethod('iniciarRecuperacao');
-        $m->setAccessible(true);
-        $t0 = microtime(true);
-        $m->invoke($svc, '6.4.1.300', $this->appDir);
-
-        $this->assertLessThan(3.0, microtime(true) - $t0, 'sem drenagem');
-        $row = AmbienteEstado::ler(true);
-        $this->assertSame('atualizando', $row['estado'], 'continua protegido');
-        $this->assertTrue(AmbienteEstado::protegido());
-        $this->assertSame('6.4.1.300', AmbienteEstado::versaoAlvoProtegida());
-    }
-
-    public function test_recuperacao_recusa_pacote_de_outra_versao(): void
-    {
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        AmbienteEstado::entrarAtualizando('6.4.1.300');
-        AmbienteEstado::falhar('x');
-
-        $svc = new AtualizacaoApplyService;
-        $m = (new ReflectionClass($svc))->getMethod('iniciarRecuperacao');
-        $m->setAccessible(true);
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('6.4.1.300');
-        $m->invoke($svc, '6.4.1.400', $this->appDir);
-    }
-
-    public function test_retomada_so_age_com_o_pacote_da_versao_alvo_e_respeita_limites(): void
-    {
-        $this->definirPapel('servidor');
-        AmbienteEstado::concluir(AmbienteEstado::versaoLocal());
-        $this->assertSame('nada', AtualizacaoRetomada::tentar($this->appDir), 'ambiente normal: nada a retomar');
-
-        AmbienteEstado::entrarAtualizando('6.4.1.300');
-        AmbienteEstado::marcarLocalEmCurso('6.4.1.300');
-        AmbienteEstado::falhar('queda de energia');
-        $this->assertSame('sem_pacote', AtualizacaoRetomada::tentar($this->appDir));
-
-        $this->pacoteEmAtualizacao('6.4.1.400');
-        $this->assertSame('pacote_divergente', AtualizacaoRetomada::tentar($this->appDir), 'nunca aplica outra versao sobre banco meio migrado');
-        $this->assertTrue(AmbienteEstado::protegido());
-
-        // Limite de tentativas estourado: segue protegido e pede o suporte.
-        $this->pacoteEmAtualizacao('6.4.1.300');
-        File::put(AtualizacaoRetomada::caminho(), json_encode(['tentativas' => 5, 'ultima' => time() - 9999]));
-        $this->assertSame('limite_tentativas', AtualizacaoRetomada::tentar($this->appDir));
-
-        File::put(AtualizacaoRetomada::caminho(), json_encode(['tentativas' => 1, 'ultima' => time()]));
-        $this->assertSame('aguardando_backoff', AtualizacaoRetomada::tentar($this->appDir));
-
-        // apply realmente vivo: nao dispara outro
-        $lock = fopen($this->appDir.'/storage/framework/atualizacao-apply.lock', 'c');
-        flock($lock, LOCK_EX | LOCK_NB);
-        try {
-            $this->assertSame('apply_em_andamento', AtualizacaoRetomada::tentar($this->appDir));
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-        }
-    }
-
-    public function test_retomada_limpa_marcador_quando_ja_estava_concluido_e_so_faltou_limpar(): void
-    {
-        $this->definirPapel('servidor');
-        $this->versaoInstalada('6.4.1.300');
-        AmbienteEstado::concluir('6.4.1.300'); // concluiu e caiu a energia antes de limpar o marcador
-        AmbienteEstado::marcarLocalEmCurso('6.4.1.300');
-        $this->pacoteEmAtualizacao('6.4.1.300');
-
-        $this->assertSame('marcador_limpo', AtualizacaoRetomada::tentar($this->appDir));
-        $this->assertNull(AmbienteEstado::localEmCurso());
-        $this->assertFileDoesNotExist($this->appDir.'/atualizacao/artisan');
-        $this->assertFalse(AmbienteEstado::protegido());
-    }
-
-    public function test_estacao_com_marcador_e_pacote_na_versao_certa_reaplica_sem_baixar_de_novo(): void
-    {
-        $this->definirPapel('estacao');
-        $this->versaoInstalada('6.4.1.200');
-        AmbienteEstado::concluir('6.4.1.200');
-        AmbienteEstado::marcarLocalEmCurso('6.4.1.200');
-        $this->pacoteEmAtualizacao('6.4.1.200');
-
-        // Nao dispara processo real: so confere que NAO pede novo download (o pacote ja esta pronto).
-        \Illuminate\Support\Facades\Cache::put('erp.estacao.apply.backoff', 1, 180);
-        $this->assertSame('aguardando_backoff', EstacaoSync::tick($this->appDir));
-        $this->assertFileDoesNotExist(EstacaoSync::flagPath($this->appDir));
-    }
-
     /** Instalacao que ja executou a migration 220000 original (sem pacote_* e sem cupons): a 230000 completa. */
     public function test_instalacao_existente_recebe_novas_tabelas_so_pela_migration_nova(): void
     {
@@ -365,12 +205,10 @@ class AuditoriaFinalTest extends ScratchMariaDbTestCase
         AmbienteEstado::esquecer();
         $this->assertFalse(\Illuminate\Support\Facades\Schema::hasColumn('erp_schema_estado', 'pacote_token'));
 
-        AmbienteEstado::garantirTabela();
-        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasColumn('erp_schema_estado', 'pacote_token'));
-
         foreach (['2026_12_14_220000_create_erp_schema_estado_table.php', '2026_12_14_230000_complete_erp_schema_estado_and_create_cupons_ativos.php'] as $m) {
             (require database_path('migrations/'.$m))->up(); // reexecuta sem erro
         }
-        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasTable('erp_cupons_ativos'));
+        AmbienteEstado::esquecer();
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasColumn('erp_schema_estado', 'pacote_token'));
     }
 }

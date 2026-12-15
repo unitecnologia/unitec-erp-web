@@ -5,7 +5,6 @@ namespace App\Filament\Pages\Auth;
 use App\Models\Empresa;
 use App\Models\User;
 use App\Rules\DocumentoBrasileiroValido;
-use App\Support\Erp\Atualizacao\AmbienteEstado;
 use App\Support\Erp\Atualizacao\AtualizacaoApplyService;
 use App\Support\Erp\Atualizacao\AtualizacaoAutorizacao;
 use App\Support\Erp\Node\NodeRole;
@@ -145,8 +144,8 @@ class Login extends BaseLogin
 
         // Autenticado sem prompt de update: se houver pacote pronto, oferece Sim/Não.
         // Schema atrasado NÃO bloqueia — só mantém o aviso no formulário.
-        if (filament()->auth()->check() && (filled($this->schemaMigrateError) || (NodeRole::servidor() && AmbienteEstado::protegido()))) {
-            if ($this->pacoteDisponivelParaAplicar()) {
+        if (filament()->auth()->check() && filled($this->schemaMigrateError)) {
+            if (AtualizacaoPasta::ensurePendingReady()) {
                 $snapshot = $this->snapshotForAtualizacaoGate();
                 if (! $this->shouldSkipAtualizacaoPrompt($snapshot)) {
                     $version = AtualizacaoPasta::pendingVersion() ?? '';
@@ -558,7 +557,7 @@ class Login extends BaseLogin
 
         // Atualização pronta: pergunta Sim/Não, salvo se o portal bloquear a instalação.
         // Prioridade sobre schema: o apply oficial é o caminho para migrar o banco.
-        if ($this->pacoteDisponivelParaAplicar()) {
+        if (AtualizacaoPasta::ensurePendingReady()) {
             $snapshot = $this->snapshotForAtualizacaoGate();
             if ($this->shouldSkipAtualizacaoPrompt($snapshot)) {
                 session(['erp_update_choice_skipped' => true]);
@@ -776,11 +775,6 @@ class Login extends BaseLogin
             return true;
         }
 
-        // Recuperacao de atualizacao ja autorizada e iniciada (ambiente protegido): concluir e a unica saida segura.
-        if (AmbienteEstado::protegido()) {
-            return false;
-        }
-
         if ($snapshot !== null) {
             if (! $snapshot->permiteAtualizacaoOficial()) {
                 return true;
@@ -796,16 +790,6 @@ class Login extends BaseLogin
         // Autorizacao centralizada no servidor: todas as empresas ativas, confirmada no portal (fail-closed).
         // So roda quando ha pacote pronto para oferecer; resultado fica em cache curto.
         return ! AtualizacaoAutorizacao::verificar(forcar: false, cacheSegundos: 60)['ok'];
-    }
-
-    /** Pacote pronto (mais novo) ou, no servidor protegido, a arvore ainda presente para concluir a recuperacao. */
-    private function pacoteDisponivelParaAplicar(): bool
-    {
-        if (AtualizacaoPasta::ensurePendingReady()) {
-            return true;
-        }
-
-        return NodeRole::servidor() && AmbienteEstado::protegido() && AtualizacaoPasta::hasArtisanTree();
     }
 
     private function finishLoginAfterUpdateChoice(?LicencaSnapshot $snapshot = null): void

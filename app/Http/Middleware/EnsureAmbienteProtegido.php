@@ -3,23 +3,17 @@
 namespace App\Http\Middleware;
 
 use App\Support\Erp\Atualizacao\AmbienteEstado;
-use App\Support\Erp\Atualizacao\CupomAtivo;
 use Closure;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Protege servidor e estacoes que compartilham o banco durante uma atualizacao.
+ * Unica protecao entre servidor e estacoes: ESTACAO com codigo mais antigo que a versao aplicada no servidor
+ * fica na tela "Atualizando esta estacao..." ate acompanhar o servidor (o banco ja esta no schema novo).
  *
- * - Versao do codigo diferente da versao do schema no banco => tela "Atualizando..." (sem SQLite, sem polling:
- *   uma leitura da linha unica por requisicao, com memo de 3 s).
- * - Estado "drenando": so quem tem operacao em andamento continua; novas operacoes ficam pausadas.
- * - Estado "atualizando"/"falha": ambiente protegido ate o servidor concluir ou ser recuperado.
- *
- * Instalacao sem a tabela de estado (servidor unico antigo) nunca e bloqueada.
- * Usado nos paineis (authMiddleware + persistentMiddleware do Livewire) e no grupo api.
+ * Servidor e instalacao de PC unico (banco local) nunca sao bloqueados aqui: sem leitura de banco, sem custo.
+ * Nao ha trava por venda, caixa, NFC-e, PIX, TEF nem estado persistente de atualizacao.
  */
 class EnsureAmbienteProtegido
 {
@@ -30,21 +24,14 @@ class EnsureAmbienteProtegido
         }
 
         try {
-            $api = $request->is('api/*') || $request->expectsJson() && ! $request->hasHeader('X-Livewire');
-            $userId = $api ? null : Auth::id();
-            $bloqueio = AmbienteEstado::bloqueio($userId !== null ? (int) $userId : null, $api);
+            $bloqueio = AmbienteEstado::bloqueio();
         } catch (\Throwable) {
             // Nunca derruba o ERP por falha da propria verificacao.
             return $next($request);
         }
 
         if ($bloqueio === null) {
-            $resposta = $next($request);
-            if (! $api && $userId !== null) {
-                CupomAtivo::sincronizar(); // marca/desmarca "cupom em andamento" para a drenagem do servidor
-            }
-
-            return $resposta;
+            return $next($request);
         }
 
         $resposta = $this->resposta($request, $bloqueio);
