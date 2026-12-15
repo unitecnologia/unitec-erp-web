@@ -35,7 +35,32 @@ class OperacoesEmAndamentoTest extends ScratchMariaDbTestCase
         $this->assertSame([], OperacoesEmAndamento::resumo());
     }
 
-    public function test_fiscal_e_financeiro_pendentes_contam_independente_da_idade(): void
+    public function test_historico_de_tentativas_e_nfce_pendente_parada_nao_seguram_a_atualizacao_e_nada_e_alterado(): void
+    {
+        $v = $this->venda(9, 'F', now());
+
+        // Historico imutavel arquivado (status = o do momento do arquivamento) + NFC-e "gravada, nao confirmada" parada.
+        DB::table('nfce_tentativas')->insert(['status' => 'pendente', 'created_at' => now()->subDays(60)]);
+        DB::table('nfce_tentativas')->insert(['status' => 'pendente', 'created_at' => now()]);
+        DB::table('pdv_venda_nfce')->insert(['pdv_venda_id' => $v, 'status' => 'pendente', 'created_at' => now()->subDays(2), 'updated_at' => now()->subDays(2)]);
+        DB::table('pdv_venda_nfce')->insert(['pdv_venda_id' => $v, 'status' => 'pendente', 'created_at' => now()->subMinutes(20), 'updated_at' => now()->subMinutes(20)]);
+
+        $this->assertSame([], OperacoesEmAndamento::resumo());
+        $this->assertSame([], OperacoesEmAndamento::usuariosComOperacao());
+        $this->assertTrue(OperacoesEmAndamento::aguardarVazio(1, null, 1, 0), 'sem transmissao em execucao a drenagem conclui');
+
+        // Preservacao: nenhum registro fiscal foi apagado nem alterado.
+        $this->assertSame(2, DB::table('nfce_tentativas')->where('status', 'pendente')->count());
+        $this->assertSame(2, DB::table('pdv_venda_nfce')->where('status', 'pendente')->count());
+
+        // Transmissao realmente em execucao (gravada agora) volta a proteger a atualizacao e libera o operador.
+        DB::table('pdv_venda_nfce')->insert(['pdv_venda_id' => $v, 'status' => 'pendente', 'created_at' => now(), 'updated_at' => now()->subSeconds(30)]);
+        OperacoesEmAndamento::esquecer();
+        $this->assertSame(['nfce_em_transmissao' => 1], OperacoesEmAndamento::resumo());
+        $this->assertSame([9], OperacoesEmAndamento::usuariosComOperacao());
+    }
+
+    public function test_nfce_em_execucao_tef_e_pix_pendentes_contam(): void
     {
         $v = $this->venda(9, 'F', now());
 
@@ -43,15 +68,13 @@ class OperacoesEmAndamentoTest extends ScratchMariaDbTestCase
         DB::table('pdv_venda_nfce')->insert(['pdv_venda_id' => $v, 'status' => 'pendente', 'created_at' => now()->subDays(2), 'updated_at' => now()->subDays(2)]);
         DB::table('pdv_venda_nfce')->insert(['pdv_venda_id' => $v, 'status' => 'autorizada', 'created_at' => now(), 'updated_at' => now()]);
         DB::table('nfce_tentativas')->insert(['status' => 'pendente', 'created_at' => now()]);
-        DB::table('nfce_tentativas')->insert(['status' => 'pendente', 'created_at' => now()->subDays(30)]);
         DB::table('tef_intencoes')->insert(['pdv_venda_id' => $v, 'status' => 'post_enviado', 'created_at' => now()->subDays(5), 'updated_at' => now()->subDays(5)]);
         DB::table('tef_intencoes')->insert(['pdv_venda_id' => $v, 'status' => 'paga', 'created_at' => now(), 'updated_at' => now()]);
         DB::table('pix_cobrancas')->insert(['status' => 'pendente', 'created_at' => now(), 'updated_at' => now()]);
         DB::table('pix_cobrancas')->insert(['status' => 'pago', 'created_at' => now(), 'updated_at' => now()]);
 
         $this->assertSame([
-            'nfce_em_transmissao' => 2,
-            'nfce_tentativas_pendentes' => 2,
+            'nfce_em_transmissao' => 1,
             'tef_em_andamento' => 1,
             'pix_pendentes' => 1,
         ], OperacoesEmAndamento::resumo());

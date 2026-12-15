@@ -13,9 +13,13 @@ use Throwable;
  *
  * Regra: uma operacao so deixa de contar quando o PROPRIO ESTADO dela encerra
  * (venda finalizada/cancelada, caixa fechado, NFC-e autorizada/rejeitada, TEF concluido,
- * PIX pago ou com validade vencida). Tempo decorrido sozinho NUNCA encerra uma operacao:
- * registro antigo ainda pendente continua protegendo a atualizacao e aparece no diagnostico
+ * PIX pago ou com validade vencida). Tempo decorrido sozinho NAO encerra venda, TEF nem PIX: registro
+ * antigo ainda pendente continua protegendo a atualizacao e aparece no diagnostico
  * (unitec:schema-estado operacoes) para o operador resolver.
+ *
+ * Excecao deliberada, so para NFC-e: so conta a transmissao REALMENTE em execucao (registro pendente
+ * gravado dentro da janela de uma requisicao SEFAZ). NFC-e pendente parada ("gravada, nao confirmada",
+ * aguardando F5) e o historico nfce_tentativas nao seguram a atualizacao e NUNCA sao alterados ou apagados.
  *
  * Observacao: o PDV web monta o cupom na sessao do navegador e so grava a venda ao finalizar. Esse cupom
  * sem registro e coberto pelo marcador compartilhado de CupomAtivo (cupons_em_andamento): ele entra quando
@@ -73,7 +77,6 @@ final class OperacoesEmAndamento
         $colunaData = [
             'vendas_abertas' => ['v.id', 'v.created_at'],
             'nfce_em_transmissao' => ['pdv_venda_nfce.id', 'pdv_venda_nfce.updated_at'],
-            'nfce_tentativas_pendentes' => ['nfce_tentativas.id', 'nfce_tentativas.created_at'],
             'tef_em_andamento' => ['tef_intencoes.id', 'tef_intencoes.updated_at'],
             'pix_pendentes' => ['pix_cobrancas.id', 'pix_cobrancas.created_at'],
             'cupons_em_andamento' => ['erp_cupons_ativos.sessao', 'erp_cupons_ativos.atualizado_em'],
@@ -184,7 +187,6 @@ final class OperacoesEmAndamento
         $rotulos = [
             'vendas_abertas' => 'venda(s) aberta(s) em caixa aberto',
             'nfce_em_transmissao' => 'NFC-e em transmissão',
-            'nfce_tentativas_pendentes' => 'tentativa(s) de NFC-e pendente(s)',
             'tef_em_andamento' => 'pagamento(s) TEF em andamento',
             'pix_pendentes' => 'PIX aguardando pagamento',
             'cupons_em_andamento' => 'cupom(ns) em andamento no PDV',
@@ -220,12 +222,9 @@ final class OperacoesEmAndamento
                     ->join('pdv_caixa_sessoes as s', 's.id', '=', 'v.pdv_caixa_sessao_id')
                     ->where('v.situacao', 'A')->whereNull('s.fechado_em')
                 : null,
-            'nfce_em_transmissao' => static fn (): ?Builder => self::tem('pdv_venda_nfce', 'status')
-                ? DB::table('pdv_venda_nfce')->where('status', 'pendente')
-                : null,
-            'nfce_tentativas_pendentes' => static fn (): ?Builder => self::tem('nfce_tentativas', 'status')
-                ? DB::table('nfce_tentativas')->where('status', 'pendente')
-                : null,
+            // nfce_tentativas NAO entra aqui: e historico imutavel (copia de registros antigos arquivados quando a
+            // chave/XML muda); o "status" dela e o do momento do arquivamento, nunca uma transmissao em curso.
+            'nfce_em_transmissao' => static fn (): ?Builder => self::nfceEmTransmissao(),
             'tef_em_andamento' => static fn (): ?Builder => self::tem('tef_intencoes', 'status')
                 ? DB::table('tef_intencoes')->whereIn('status', ['criada', 'post_enviado', 'pendente'])
                 : null,
@@ -240,6 +239,30 @@ final class OperacoesEmAndamento
                 : null,
             'cupons_em_andamento' => static fn (): ?Builder => self::cuponsEmAndamento(),
         ];
+    }
+
+    /**
+     * NFC-e com transmissao REALMENTE em execucao. O envio e uma unica requisicao com timeout curto (SOAP 60 s,
+     * conexao 30 s, mais a consulta da chave): um registro "pendente" sem nenhuma gravacao ha mais que a janela
+     * nao tem requisicao viva — e o estado de repouso "gravada, nao confirmada" que espera o operador transmitir
+     * de novo (F5). Esse registro NAO e alterado nem apagado; so deixa de segurar a atualizacao.
+     */
+    private static function nfceEmTransmissao(): ?Builder
+    {
+        if (! self::tem('pdv_venda_nfce', 'status')) {
+            return null;
+        }
+
+        return DB::table('pdv_venda_nfce')->where('status', 'pendente')
+            ->when(self::tem('pdv_venda_nfce', 'updated_at'), static function (Builder $q): void {
+                $q->where('updated_at', '>', now()->subSeconds(self::janelaTransmissaoSegundos()));
+            });
+    }
+
+    /** Janela (s) em que um registro pendente ainda pode ter uma transmissao viva. */
+    public static function janelaTransmissaoSegundos(): int
+    {
+        return max(60, (int) config('unitec.atualizacao.nfce_em_execucao_segundos', 300));
     }
 
     /** Cupons em montagem no PDV cuja sessao ainda existe (ver CupomAtivo::validadeMinutos). */
@@ -269,7 +292,10 @@ final class OperacoesEmAndamento
         }
         if (self::tem('pdv_venda_nfce', 'pdv_venda_id') && self::tem('pdv_venda_nfce', 'status')) {
             $qs[] = DB::table('pdv_venda_nfce as x')->join('pdv_vendas as v', 'v.id', '=', 'x.pdv_venda_id')
-                ->where('x.status', 'pendente');
+                ->where('x.status', 'pendente')
+                ->when(self::tem('pdv_venda_nfce', 'updated_at'), static function (Builder $q): void {
+                    $q->where('x.updated_at', '>', now()->subSeconds(self::janelaTransmissaoSegundos()));
+                });
         }
         if (self::tem('tef_intencoes', 'pdv_venda_id') && self::tem('tef_intencoes', 'status')) {
             $qs[] = DB::table('tef_intencoes as x')->join('pdv_vendas as v', 'v.id', '=', 'x.pdv_venda_id')

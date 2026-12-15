@@ -2,7 +2,7 @@
 
 return [
     'app_name' => 'UNI SISTEMAS 3.0',
-    'versao' => '6.4.1.288',
+    'versao' => '6.4.1.289',
     'licenca' => env('UNITEC_LICENCA_LOCAL', ''),
 
     /*
@@ -115,6 +115,8 @@ return [
     'atualizacao' => [
         'drenagem_timeout_segundos' => (int) env('UNITEC_UPDATE_DRENAGEM_TIMEOUT', 600),
         'drenagem_confirmacao_segundos' => 5,
+        // NFC-e pendente so conta como "transmitindo" se gravada nesta janela (envio SEFAZ = 1 requisicao, timeout 60 s).
+        'nfce_em_execucao_segundos' => (int) env('UNITEC_UPDATE_NFCE_EM_EXECUCAO', 300),
         'estacao_flag' => 'storage/app/private/update-now.flag',
         // Endereco do ERP do servidor para a estacao baixar o pacote exato (padrao: http://DB_HOST:8765).
         'servidor_url' => env('UNITEC_SERVER_URL'),

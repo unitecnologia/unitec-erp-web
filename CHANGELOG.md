@@ -1,5 +1,15 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.289 (oficial — canal `update`)
+
+Base anterior: **6.4.1.288**. Hotfixes anteriores preservados (canal próprio).
+
+### Correção da drenagem da atualização (NFC-e)
+
+- A proteção da atualização deixou de contar `nfce_tentativas` (histórico imutável de tentativas arquivadas) como transmissão em andamento. Isso travava a atualização em 85% aguardando "tentativas de NFC-e pendentes" que já eram NFC-e autorizadas.
+- NFC-e pendente em `pdv_venda_nfce` só conta como transmissão em execução se foi gravada dentro da janela de uma requisição à SEFAZ (`unitec.atualizacao.nfce_em_execucao_segundos`, padrão 300 s / `UNITEC_UPDATE_NFCE_EM_EXECUCAO`). NFC-e "gravada, não confirmada" parada, aguardando nova transmissão pelo operador, não segura mais a atualização.
+- Nenhum registro fiscal é alterado, excluído ou transmitido; não há consulta à SEFAZ. Vendas abertas, TEF e PIX continuam protegidos pelo estado.
+
 ## 6.4.1.288 (oficial — canal `update`)
 
 Base anterior: **6.4.1.287**. Hotfixes anteriores preservados (canal próprio).
