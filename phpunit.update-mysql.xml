@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Testes tecnicos da atualizacao coordenada (servidor + estacoes) em MariaDB/MySQL REAL, sem SQLite.
+
+  ISOLAMENTO: usam SOMENTE o banco descartavel "unitec_scratch_update_test" com prefixo "t_".
+  Nunca tocam em unitec_erp. A base (tests/UpdateMysql/ScratchMariaDbTestCase.php) aborta se o
+  banco/prefixo efetivo for outro. Nenhum teste usa DROP/TRUNCATE/migrate:fresh.
+
+  Uso: tools\php\php.exe vendor\bin\phpunit -c phpunit.update-mysql.xml
+  (host/usuario/senha vem do .env; banco e prefixo sao forcados abaixo.)
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+>
+    <testsuites>
+        <testsuite name="UpdateMysql">
+            <directory>tests/UpdateMysql</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="APP_ENV" value="testing" force="true"/>
+        <env name="APP_CONFIG_CACHE" value="bootstrap/cache/phpunit-no-config.php" force="true"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="BROADCAST_CONNECTION" value="null"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <env name="DB_CONNECTION" value="mysql" force="true"/>
+        <env name="DB_DATABASE" value="unitec_scratch_update_test" force="true"/>
+        <env name="DB_PREFIX" value="t_" force="true"/>
+        <env name="DB_URL" value="" force="true"/>
+        <env name="UNITEC_NODE_ROLE" value="servidor" force="true"/>
+        <env name="MAIL_MAILER" value="array"/>
+        <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="SESSION_DRIVER" value="array"/>
+        <env name="PULSE_ENABLED" value="false"/>
+        <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="NIGHTWATCH_ENABLED" value="false"/>
+    </php>
+</phpunit>

@@ -77,6 +77,19 @@ function New-UnitecInstallTempDir {
     return (Get-Item -LiteralPath $dir).FullName
 }
 
+# Porta do banco: vazia, nao numerica ou fora de 1-65535 => 3306 (nunca grava DB_PORT em branco no .env).
+function Resolve-UnitecDbPort {
+    param([AllowNull()][AllowEmptyString()][string]$Port = '')
+
+    $text = if ($null -eq $Port) { '' } else { $Port.Trim().Trim('"').Trim("'") }
+    $n = 0
+    if ([int]::TryParse($text, [ref]$n) -and $n -ge 1 -and $n -le 65535) {
+        return [string]$n
+    }
+
+    return '3306'
+}
+
 function Get-UnitecDefaultDatabaseSettings {
     return @{
         DbHost     = '127.0.0.1'
@@ -163,7 +176,7 @@ function Get-UnitecFreshInstallEnvReplacements {
     return @{
         '__APP_URL__'                = $AppUrl
         '__DB_HOST__'                = $DbHost
-        '__DB_PORT__'                = $DbPort
+        '__DB_PORT__'                = (Resolve-UnitecDbPort -Port $DbPort)
         '__DB_DATABASE__'            = $DbName
         '__DB_USERNAME__'            = $DbUser
         '__DB_PASSWORD__'            = (Format-EnvValue $DbPassword)
@@ -581,6 +594,71 @@ function Test-UnitecLocalDatabaseHost {
     param([string]$HostName = '127.0.0.1')
 
     return -not (Test-UnitecRemoteDatabaseHost -HostName $HostName)
+}
+
+# Host do banco aponta para ESTE PC (loopback, nome do PC ou um IP desta maquina)?
+# Espelha App\Support\Erp\Node\NodeRole::hostEhLocal (PHP) e ErpNode.HostIsLocal (C#).
+function Test-UnitecHostIsThisMachine {
+    param([string]$HostName = '')
+
+    if (-not (Test-UnitecRemoteDatabaseHost -HostName $HostName)) {
+        return $true
+    }
+
+    try {
+        $h = $HostName.Trim().Trim('"').Trim("'").ToLowerInvariant()
+        $machine = $env:COMPUTERNAME.ToLowerInvariant()
+        if ($h -eq $machine -or $h.StartsWith($machine + '.')) {
+            return $true
+        }
+
+        $mine = @()
+        foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            foreach ($ua in $nic.GetIPProperties().UnicastAddresses) {
+                $mine += $ua.Address.ToString()
+            }
+        }
+
+        foreach ($addr in [System.Net.Dns]::GetHostAddresses($h)) {
+            if ([System.Net.IPAddress]::IsLoopback($addr) -or ($mine -contains $addr.ToString())) {
+                return $true
+            }
+        }
+    } catch {
+        # Nome nao resolvido: tratar como remoto.
+    }
+
+    return $false
+}
+
+# Papel desta instalacao: 'servidor' (executa migrations) ou 'estacao' (so acompanha o servidor).
+# UNITEC_NODE_ROLE no .env manda; sem ele, banco neste PC = servidor, banco em outro PC = estacao.
+function Get-UnitecNodeRole {
+    param([string]$AppPath)
+
+    $envFile = Join-Path $AppPath '.env'
+    if (Test-Path $envFile) {
+        foreach ($line in (Get-Content $envFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+            if ($line -match '^\s*UNITEC_NODE_ROLE\s*=\s*([^#\r\n]*)') {
+                $v = $matches[1].Trim().Trim('"').Trim("'").ToLowerInvariant()
+                if ($v -in @('servidor', 'server', 'principal')) { return 'servidor' }
+                if ($v -in @('estacao', 'station', 'cliente', 'terminal')) { return 'estacao' }
+            }
+        }
+    }
+
+    $db = Get-UnitecDatabaseSettingsFromEnv -AppPath $AppPath
+    if (Test-UnitecHostIsThisMachine -HostName $db.DbHost) {
+        return 'servidor'
+    }
+
+    return 'estacao'
+}
+
+function Test-UnitecNodeIsStation {
+    param([string]$AppPath)
+
+    return ((Get-UnitecNodeRole -AppPath $AppPath) -eq 'estacao')
 }
 
 function Update-UnitecMysqlIniForNetworkAccess {
@@ -1692,6 +1770,19 @@ function Publish-UnitecRuntimeUpdateToStaging {
     if (-not (Test-Path -LiteralPath (Join-Path $destBin 'Unitec.ErpCommon.dll'))) {
         throw 'runtime-update: Unitec.ErpCommon.dll ausente apos copia.'
     }
+
+    # Binarios C# desatualizados em relacao ao codigo-fonte = update "publicado" sem o conserto do servico
+    # (as instalacoes antigas continuariam com o UnitecErpServer velho). Bloqueia o pacote.
+    $csSrcDir = Join-Path $SourceRoot 'services\unitec-erp-desktop\src'
+    if (Test-Path -LiteralPath $csSrcDir) {
+        $newestCs = Get-ChildItem -LiteralPath $csSrcDir -Recurse -File -Include '*.cs', '*.csproj' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' } |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        $stagedDll = Get-Item -LiteralPath (Join-Path $destBin 'Unitec.ErpCommon.dll')
+        if ($null -ne $newestCs -and $newestCs.LastWriteTimeUtc -gt $stagedDll.LastWriteTimeUtc.AddSeconds(2)) {
+            throw ('runtime-update: binarios C# desatualizados ({0} mais novo que Unitec.ErpCommon.dll). Rode scripts\build-erp-desktop.ps1 antes de gerar o pacote.' -f $newestCs.Name)
+        }
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $destBin 'Unitec ERP.exe'))) {
         throw 'runtime-update: Unitec ERP.exe ausente apos copia.'
     }
@@ -2779,6 +2870,12 @@ function Ensure-UnitecApplicationSchema {
         return
     }
 
+    # Estacao nunca altera o schema do banco compartilhado: so o servidor roda migrations.
+    if (Test-UnitecNodeIsStation -AppPath $AppPath) {
+        Write-Host 'Estacao: tabelas sao atualizadas pelo servidor (migrate ignorado).' -ForegroundColor DarkGray
+        return
+    }
+
     # Sempre aplica migrate --force (idempotente). A assinatura de arquivos sozinha
     # nao detecta restore de dump antigo com o mesmo codigo — schema fica atras.
     Push-Location $AppPath
@@ -3458,6 +3555,10 @@ function Copy-UnitecProjectTree {
     $projectArgs += '/XD'
     $projectArgs += 'node_modules'
 
+    # Residuos de DEV por padrao de nome (ex.: _tmp_migracao_legado, ~500 MB): nunca no pacote do cliente.
+    $projectArgs += '/XD'
+    $projectArgs += '_tmp_*'
+
     $projectArgs += '/XF'
     $projectArgs += '.env'
     $projectArgs += '.env.backup'
@@ -3478,6 +3579,18 @@ function Copy-UnitecProjectTree {
         $projectArgs += '_tmp_parse_ps1.ps1'
         $projectArgs += '*.bak'
         $projectArgs += '_tmp_*.ps1'
+        $projectArgs += '_tmp_*.php'
+        $projectArgs += '_tmp_*.txt'
+        # Estado de execucao do servidor de DEV e scripts/configs so-DEV (nunca no cliente).
+        $projectArgs += '.unitec-serve.pid'
+        $projectArgs += '.unitec-serve.runtime'
+        $projectArgs += '.cursorignore'
+        $projectArgs += 'phpunit.dev-mysql.xml'
+        $projectArgs += 'phpunit.update-mysql.xml'
+        $projectArgs += 'backup-antes-*.patch'
+        $projectArgs += 'heidisql-*.sql'
+        $projectArgs += 'scv-mojibake-fix-cadastros.php'
+        $projectArgs += 'verificar-os-fiscal-lock-dev.php'
         $projectArgs += 'Gerar Instalador*.bat'
         $projectArgs += 'Gerar Pacote*.bat'
         $projectArgs += 'Gerar Staging*.bat'
@@ -4856,7 +4969,7 @@ function Sync-UnitecEnvDatabaseCredentials {
 
     $values = @{
         DB_HOST     = $DbHost
-        DB_PORT     = $DbPort
+        DB_PORT     = (Resolve-UnitecDbPort -Port $DbPort)
         DB_DATABASE = $DbName
         DB_USERNAME = $DbUser
         DB_PASSWORD = (Format-EnvValue $DbPassword)
@@ -4993,6 +5106,14 @@ function Invoke-UnitecDatabaseMigrate {
     Push-Location $AppPath
     try {
         Invoke-UnitecArtisan -AppPath $AppPath -Arguments @('config:clear') -AllowFailure | Out-Null
+
+        # Estacao (banco compartilhado em outro PC): nunca migra nem faz fresh. O servidor e a autoridade.
+        if (Test-UnitecNodeIsStation -AppPath $AppPath) {
+            Write-Host 'Estacao: migrate ignorado (somente o servidor altera o banco).' -ForegroundColor DarkGray
+            Write-InstallLog -AppPath $AppPath -Message 'Estacao: migrate ignorado; o servidor atualiza o schema.'
+            Invoke-UnitecArtisan -AppPath $AppPath -Arguments @('config:cache') | Out-Null
+            return
+        }
 
         $useFresh = [bool]$FreshInstall
         if ($useFresh) {
@@ -6410,6 +6531,8 @@ function Get-UnitecDatabaseSettingsFromEnv {
             $defaults.DbPassword = $matches[1].Trim().Trim('"').Trim("'")
         }
     }
+
+    $defaults.DbPort = Resolve-UnitecDbPort -Port ([string]$defaults.DbPort)
 
     if ([string]::IsNullOrWhiteSpace($defaults.DbPassword)) {
         $defaults.DbPassword = Get-UnitecDefaultDbPassword

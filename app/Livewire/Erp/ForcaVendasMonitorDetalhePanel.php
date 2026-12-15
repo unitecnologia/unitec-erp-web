@@ -83,6 +83,7 @@ class ForcaVendasMonitorDetalhePanel extends Component
             $this->enviarEstado,
             $this->imprimirEstado,
             $this->cancelarEstado,
+            $this->liberarEdicaoFvEstado,
         );
         $this->esquecerSituacoesSelecaoBarra();
     }

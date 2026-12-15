@@ -245,12 +245,35 @@ if (Test-Path (Join-Path $StagingDir '.env')) {
     Remove-Item (Join-Path $StagingDir '.env') -Force
 }
 
+# Gateway WhatsApp: node_modules nunca vai solto no ZIP. As dependencias de producao (Baileys fixo no
+# package-lock.json) vao num unico gateway-deps.zip + manifesto com SHA256; o cliente aplica com backup,
+# verificacao de Node e rollback (php artisan unitec:whatsapp-gateway-upgrade, chamado pelo apply).
+$stagingGateway = Join-Path $StagingDir 'services\erp-whatsapp-gateway'
+if (Test-Path (Join-Path $stagingGateway 'index.js')) {
+    Write-Host '>> Gerando dependencias do gateway WhatsApp (gateway-deps.zip)' -ForegroundColor White
+    & (Join-Path $ProjectRoot 'scripts\gerar-gateway-deps.ps1') -GatewayDir $stagingGateway
+    if (-not (Test-Path (Join-Path $stagingGateway 'gateway-deps.zip')) -or -not (Test-Path (Join-Path $stagingGateway 'gateway-deps.json'))) {
+        throw 'Pacote incompleto: gateway-deps.zip/json nao foram gerados.'
+    }
+    $leftNodeModules = Get-ChildItem -Path $stagingGateway -Directory -Filter 'node_modules' -ErrorAction SilentlyContinue
+    if ($leftNodeModules) {
+        throw 'Pacote contaminado: node_modules solto em services/erp-whatsapp-gateway.'
+    }
+}
+
 # Nunca distribuir caches gerados no PC de desenvolvimento.
 $cacheDir = Join-Path $StagingDir 'bootstrap\cache'
 if (Test-Path $cacheDir) {
     Get-ChildItem -Path $cacheDir -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -ne '.gitignore' } |
         Remove-Item -Force -ErrorAction SilentlyContinue
+    # Subpastas de cache (ex.: bootstrap/cache/filament/panels/*.php, gerado pelo composer no DEV com C:\Projetos\...).
+    Get-ChildItem -Path $cacheDir -Directory -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    $cacheSobra = @(Get-ChildItem -Path $cacheDir -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.gitignore' })
+    if ($cacheSobra.Count -gt 0) {
+        throw ('Pacote contaminado: bootstrap/cache nao esta limpo (' + (($cacheSobra | ForEach-Object Name) -join ', ') + ')')
+    }
 }
 
 # composer.json do staging deve bloquear auto-discover de pacotes DEV (Pail etc.).
@@ -352,6 +375,19 @@ if ($cachePhpLeft.Count -gt 0) {
     throw ("Pacote contaminado: bootstrap/cache ainda tem PHP: " + (($cachePhpLeft | ForEach-Object Name) -join ', '))
 }
 
+# Nenhum caminho absoluto da maquina de DEV nos arquivos de runtime do PHP.
+$devPathHits = @()
+foreach ($rel in @('bootstrap', 'config', 'vendor\composer', 'public\build')) {
+    $scanDir = Join-Path $StagingDir $rel
+    if (-not (Test-Path -LiteralPath $scanDir)) { continue }
+    $devPathHits += @(Get-ChildItem -LiteralPath $scanDir -Recurse -File -Include '*.php', '*.json' -ErrorAction SilentlyContinue |
+        Select-String -Pattern 'C:\\\\?Projetos|C:/Projetos' -List -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.Path })
+}
+if ($devPathHits.Count -gt 0) {
+    throw ('Pacote contaminado: caminho de DEV (C:\Projetos) em: ' + (($devPathHits | Select-Object -First 5) -join ', '))
+}
+
 # Guardas extras: sujeira de DEV nao pode ir ao cliente.
 $forbiddenRelative = @(
     '.env',
@@ -362,8 +398,16 @@ $forbiddenRelative = @(
     '_tmp_parse_ps1.ps1',
     '.env.appurl.local.bak',
     'importar',
-    'migracoes'
+    'migracoes',
+    '.unitec-serve.pid',
+    '.unitec-serve.runtime',
+    'phpunit.update-mysql.xml',
+    'phpunit.dev-mysql.xml'
 )
+$tmpHit = Get-ChildItem -LiteralPath $StagingDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '_tmp*' }
+if ($tmpHit) {
+    throw ("Pacote contaminado: residuo de DEV no staging (" + (($tmpHit | ForEach-Object Name) -join ', ') + ')')
+}
 foreach ($rel in $forbiddenRelative) {
     $hit = Join-Path $StagingDir $rel
     if (Test-Path $hit) {

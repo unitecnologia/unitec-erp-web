@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Api\ForcaVendas;
 
+use App\Models\ForcaVendasOrder;
 use App\Models\User;
 use App\Support\ForcaVendas\ForcaVendasEdicaoLockService;
+use App\Support\ForcaVendas\ForcaVendasSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -35,11 +37,21 @@ class OrderEdicaoController
             ], 409);
         }
 
+        // Documento como está no ERP sob o bloqueio (nada muda enquanto o app edita):
+        // o app reabre a partir dele, sem depender de cópia local antiga ou incompleta.
+        $order = ForcaVendasOrder::query()
+            ->with(['pedido.itens.product:id,descricao', 'orcamento.itens.product:id,descricao', 'venda:id,numero'])
+            ->where('uuid', $uuid)
+            ->first();
+
         return response()->json([
             'ok' => true,
             'locked' => true,
             'label' => $result['label'] ?? ForcaVendasEdicaoLockService::LABEL,
             'ja_possuia' => $result['ja_possuia'] ?? false,
+            'pedido' => $order instanceof ForcaVendasOrder
+                ? app(ForcaVendasSyncService::class)->pedidoFvParaReabertura($order)
+                : null,
         ]);
     }
 

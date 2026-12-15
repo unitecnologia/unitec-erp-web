@@ -42,7 +42,17 @@ Set-Location $AppPath
 . (Join-Path $PSScriptRoot 'unitec-install-lib.ps1')
 Initialize-UnitecRuntimePath -AppPath $AppPath
 
-if (-not $ApplyBundledSeed -and (Test-UnitecBundledSeedPresent -AppPath $AppPath)) {
+# ESTACAO (banco em OUTRO PC): o banco compartilhado pertence ao servidor. Seed/base padrao do instalador
+# NUNCA e importado aqui (o dump faz DROP/CREATE das tabelas e apagaria os dados de todos os caixas).
+$dbHospedadoNestePc = Test-UnitecHostIsThisMachine -HostName $DbHost
+if (-not $dbHospedadoNestePc) {
+    if ($ApplyBundledSeed -or (Test-UnitecBundledSeedPresent -AppPath $AppPath) -or (Test-Path -LiteralPath (Join-Path $AppPath 'installer\seed\unitec_erp.sql'))) {
+        Write-Warn ('Banco remoto ({0}): base padrao/seed do instalador NAO sera importada (estacao).' -f $DbHost)
+    }
+    $ApplyBundledSeed = $false
+}
+
+if ($dbHospedadoNestePc -and -not $ApplyBundledSeed -and (Test-UnitecBundledSeedPresent -AppPath $AppPath)) {
     $ApplyBundledSeed = $true
 }
 
@@ -57,7 +67,7 @@ if (-not $Recovery -and -not $ApplyBundledSeed -and (Test-UnitecExistingInstall 
 }
 
 $padraoSql = Join-Path $AppPath 'installer\seed\unitec_erp.sql'
-$padraoSqlPresent = (Test-Path -LiteralPath $padraoSql) -and ((Get-Item -LiteralPath $padraoSql).Length -gt 1024)
+$padraoSqlPresent = $dbHospedadoNestePc -and (Test-Path -LiteralPath $padraoSql) -and ((Get-Item -LiteralPath $padraoSql).Length -gt 1024)
 # Decisao final de restaurar a base padrao ocorre apos o MariaDB estar no ar
 # (retomada de instalacao incompleta sem usuarios). Valor inicial: instalacao nova.
 $usePadraoBase = (-not $Recovery) -and (-not $ApplyBundledSeed) -and $padraoSqlPresent
@@ -158,6 +168,9 @@ if (-not $Unattended) {
     $AppUrl = Read-Default 'Endereco do sistema (APP_URL)' $AppUrl
 }
 
+# Porta nao informada (ou invalida) = 3306, em qualquer modo (servidor ou estacao).
+$DbPort = Resolve-UnitecDbPort -Port $DbPort
+
 if ($ApplyBundledSeed) {
     Write-Ok 'Seed embutido: .env do pacote sera usado (sobrescrita permitida).'
     $isFreshInstall = $true
@@ -244,7 +257,7 @@ if (
     $usePadraoBase = $true
 }
 
-if ($ApplyBundledSeed -or $usePadraoBase) {
+if (($ApplyBundledSeed -or $usePadraoBase) -and (Test-UnitecHostIsThisMachine -HostName $DbHost)) {
     Invoke-Step 'Restaurando base do instalador' {
         Import-UnitecBundledSeedDatabase -AppPath $AppPath -DbHost $DbHost -DbPort $DbPort -DbUser $DbUser -DbPassword $DbPassword -DbName $DbName
     }
@@ -327,6 +340,11 @@ if ($ApplyBundledSeed -or $usePadraoBase) {
     }
 } elseif (Test-UnitecNeedsInitialSeed -AppPath $AppPath) {
     $runSeed = $true
+}
+
+if ($runSeed -and -not (Test-UnitecHostIsThisMachine -HostName $DbHost)) {
+    Write-Ok 'Banco remoto (estacao): dados iniciais pertencem ao servidor — seed ignorado.'
+    $runSeed = $false
 }
 
 if ($runSeed) {

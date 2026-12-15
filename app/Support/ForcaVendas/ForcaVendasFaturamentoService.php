@@ -568,6 +568,8 @@ class ForcaVendasFaturamentoService
                 throw new \RuntimeException('Pedido sem venda gerada para cancelar.');
             }
 
+            app(ForcaVendasEdicaoLockService::class)->assertNaoEmEdicaoFv($order);
+
             if ($venda->status === Venda::STATUS_CANCELADO
                 || (! $reabrir && $order->situacao === ForcaVendasOrder::SITUACAO_CANCELADO)) {
                 throw new \RuntimeException('Pedido já está cancelado.');
@@ -913,6 +915,8 @@ class ForcaVendasFaturamentoService
      */
     public function cancelarPendente(ForcaVendasOrder $order): void
     {
+        app(ForcaVendasEdicaoLockService::class)->assertNaoEmEdicaoFv($order);
+
         if ($order->situacao === ForcaVendasOrder::SITUACAO_FATURADO || $order->venda_id) {
             throw new \RuntimeException('Pedido faturado deve ser estornado, não cancelado.');
         }
@@ -949,6 +953,8 @@ class ForcaVendasFaturamentoService
      */
     public function liberarFinanceiro(ForcaVendasOrder $order, ?User $user = null): void
     {
+        app(ForcaVendasEdicaoLockService::class)->assertNaoEmEdicaoFv($order);
+
         if ($order->situacao !== ForcaVendasOrder::SITUACAO_FINANCEIRO) {
             throw new \RuntimeException('Pedido não está aguardando liberação financeira.');
         }

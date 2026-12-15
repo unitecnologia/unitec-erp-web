@@ -52,6 +52,17 @@ class PixController
                     return response()->json(['message' => 'Informe o valor do pedido.'], 422);
                 }
 
+                // Pedido reaberto que já foi pago no Pix: nunca gera nova cobrança (pagamento duplicado).
+                $jaPago = PixCobranca::pagaDoPedido((string) $data['ref']);
+                if ($jaPago !== null) {
+                    return response()->json([
+                        'message' => 'Este pedido já foi pago via Pix (R$ '.number_format((float) $jaPago->valor, 2, ',', '.').').',
+                        'code' => 'pix_ja_pago',
+                        'cobranca_id' => $jaPago->id,
+                        'valor' => (float) $jaPago->valor,
+                    ], 422);
+                }
+
                 $cobranca = $this->service->criarParaPedido(
                     orderUuid: $data['ref'],
                     valor: $valor,

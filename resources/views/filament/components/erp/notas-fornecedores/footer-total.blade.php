@@ -6,6 +6,7 @@
                 type="text"
                 readonly
                 class="erp-nfe__input erp-nfe__chave-input erp-nfe__chave-input--readonly"
+                data-nf-forn-chave
                 value="{{ $this->selectedChave }}"
                 tabindex="-1"
             >

@@ -128,11 +128,143 @@ function bindNotasFornecedoresLivewireEvents() {
         hideNfFornConsultaLoteProgress();
     });
 
+    window.Livewire.on('erp-nf-forn-selecao', (payload) => {
+        aplicarSelecaoNfForn(Array.isArray(payload) ? payload[0] : payload);
+    });
+
+    bindNfFornSingleFlightSefaz();
+
     window.Livewire.hook('message.processed', () => {
         if (nfFornProgressActive) {
             window.setTimeout(hideNfFornConsultaLoteProgress, 150);
         }
     });
+}
+
+/**
+ * Single-flight das chamadas à SEFAZ (F3, F4, Consultar por chave): enquanto uma está em andamento,
+ * F3/F4 ficam desabilitados (clique e atalho). O servidor também trava o CNPJ; aqui só se evita
+ * disparar a segunda chamada. Vale para clique e teclado, pois observa o envio do Livewire.
+ */
+const NF_FORN_SEFAZ_METHODS = ['consultarLote', 'acaoF4', 'confirmarNota', 'confirmarConsultaChave'];
+
+function setNfFornSefazBusy(ocupado) {
+    document.querySelectorAll('.erp-notas-fornecedores-page [data-erp-key="F3"], .erp-notas-fornecedores-page [data-erp-key="F4"]').forEach((botao) => {
+        if (! (botao instanceof HTMLButtonElement)) {
+            return;
+        }
+
+        if (ocupado) {
+            botao.dataset.nfBusyPrev = botao.disabled ? '1' : '0';
+            botao.disabled = true;
+
+            return;
+        }
+
+        // Se a tela foi renderizada pelo servidor no meio do caminho, o atributo some e vale o estado do servidor.
+        if (botao.dataset.nfBusyPrev !== undefined) {
+            botao.disabled = botao.dataset.nfBusyPrev === '1';
+            delete botao.dataset.nfBusyPrev;
+        }
+    });
+}
+
+function bindNfFornSingleFlightSefaz() {
+    if (window.__erpNfFornSingleFlightBound || ! window.Livewire?.hook) {
+        return;
+    }
+
+    window.__erpNfFornSingleFlightBound = true;
+
+    window.Livewire.hook('commit', ({ commit, respond, succeed, fail }) => {
+        const chamadas = Array.isArray(commit?.calls) ? commit.calls : [];
+
+        if (! chamadas.some((chamada) => NF_FORN_SEFAZ_METHODS.includes(chamada?.method))) {
+            return;
+        }
+
+        setNfFornSefazBusy(true);
+
+        let liberado = false;
+        const liberar = () => {
+            if (liberado) {
+                return;
+            }
+
+            liberado = true;
+            window.setTimeout(() => setNfFornSefazBusy(false), 0);
+        };
+
+        respond(liberar);
+        succeed(liberar);
+        fail(liberar);
+    });
+}
+
+/**
+ * Seleção pela flag sem renderizar a grade: o servidor valida a nota (empresa) e manda o quadro
+ * pronto (flag, linha, chave e estado dos botões F4/F5/DANFE). Aqui só se aplica no DOM.
+ */
+function aplicarSelecaoNfForn(dados) {
+    const page = document.querySelector('.erp-notas-fornecedores-page');
+
+    if (! page || ! dados) {
+        return;
+    }
+
+    const id = dados.id ? String(dados.id) : '';
+
+    page.querySelectorAll('input.erp-nf-forn__check').forEach((check) => {
+        const marcado = id !== '' && check.getAttribute('data-nf-forn-id') === id;
+        const linha = check.closest('tr');
+
+        if (check.checked !== marcado) {
+            check.checked = marcado;
+        }
+
+        const titulo = marcado ? 'Desmarcar nota' : 'Marcar nota';
+        check.setAttribute('title', titulo);
+        check.setAttribute('aria-label', titulo);
+
+        if (linha) {
+            linha.classList.toggle('erp-row-selected', marcado);
+        }
+    });
+
+    const chave = page.querySelector('[data-nf-forn-chave]');
+
+    if (chave instanceof HTMLInputElement) {
+        chave.value = dados.chave || '';
+    }
+
+    const botoes = dados.botoes || {};
+
+    ['f4', 'f5', 'danfe'].forEach((nome) => {
+        const botao = page.querySelector('[data-nf-forn-btn="' + nome + '"]');
+        const estado = botoes[nome];
+
+        if (! (botao instanceof HTMLButtonElement) || ! estado) {
+            return;
+        }
+
+        botao.disabled = !! estado.disabled;
+        botao.setAttribute('title', estado.title || '');
+    });
+
+    const modo = botoes.f4 ? botoes.f4.mode : null;
+
+    if (modo) {
+        const xml = page.querySelector('[data-nf-forn-f4="xml"]');
+        const confirmar = page.querySelector('[data-nf-forn-f4="confirmar"]');
+
+        if (xml) {
+            xml.style.display = modo === 'xml' ? 'contents' : 'none';
+        }
+
+        if (confirmar) {
+            confirmar.style.display = modo === 'xml' ? 'none' : 'contents';
+        }
+    }
 }
 
 function getNfFornConsultaLoteProgressOverlay() {

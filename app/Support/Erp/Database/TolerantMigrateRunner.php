@@ -20,11 +20,31 @@ final class TolerantMigrateRunner
      */
     public function run(?string $appPath = null, ?callable $write = null): array
     {
-        $root = rtrim($appPath ?: base_path(), '\\/');
-        $php = PHP_BINARY !== '' ? PHP_BINARY : 'php';
         $write ??= static function (string $line): void {
             echo $line;
         };
+
+        $recusa = MigrateGuard::recusaPorPapel() ?? MigrateGuard::adquirirLock();
+        if ($recusa !== null) {
+            $write('[ERRO] '.$recusa.PHP_EOL);
+
+            return ['ok' => false, 'rounds' => 0, 'skipped' => [], 'message' => $recusa];
+        }
+
+        try {
+            return $this->executar($appPath, $write);
+        } finally {
+            MigrateGuard::liberarLock();
+        }
+    }
+
+    /**
+     * @return array{ok: bool, rounds: int, skipped: list<string>, message: string}
+     */
+    private function executar(?string $appPath, callable $write): array
+    {
+        $root = rtrim($appPath ?: base_path(), '\\/');
+        $php = PHP_BINARY !== '' ? PHP_BINARY : 'php';
 
         $skipped = [];
         $write('Aplicando migrations pendentes (modo tolerante)...'.PHP_EOL);
@@ -35,7 +55,10 @@ final class TolerantMigrateRunner
             $write("----- rodada {$round}/".self::MAX_ROUNDS.' -----'.PHP_EOL);
 
             // UNITEC_MIGRATE_PLAIN evita loop com App\Console\Commands\MigrateCommand.
-            $env = $this->processEnvironment(['UNITEC_MIGRATE_PLAIN' => '1']);
+            $env = $this->processEnvironment([
+                'UNITEC_MIGRATE_PLAIN' => '1',
+                MigrateGuard::ENV_LOCKED => '1',
+            ]);
             $process = new Process([$php, 'artisan', 'migrate', '--force'], $root, $env);
             $process->setTimeout(600);
             $process->run(static function (string $type, string $buffer) use ($write): void {

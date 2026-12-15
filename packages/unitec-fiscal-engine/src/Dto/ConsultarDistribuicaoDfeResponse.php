@@ -16,13 +16,27 @@ final class ConsultarDistribuicaoDfeResponse
         public readonly string $xml,
     ) {}
 
+    /** cStat 138: documento(s) localizado(s). */
     public function temDocumentos(): bool
     {
-        return $this->statusCodigo === '137' || $this->documentos !== [];
+        return $this->statusCodigo === '138' || $this->documentos !== [];
+    }
+
+    /** cStat 137: nenhum documento localizado (aguardar 1 hora no distNSU). */
+    public function semDocumentos(): bool
+    {
+        return $this->statusCodigo === '137';
     }
 
     public function possuiMaisDocumentos(): bool
     {
         return $this->ultNsu !== '' && $this->maxNsu !== '' && $this->ultNsu < $this->maxNsu;
+    }
+
+    /** ultNSU == maxNSU: não há mais documentos; nova consulta distNSU só após 1 hora. */
+    public function chegouAoFimDaFila(): bool
+    {
+        return $this->semDocumentos()
+            || ($this->ultNsu !== '' && $this->maxNsu !== '' && $this->ultNsu >= $this->maxNsu);
     }
 }

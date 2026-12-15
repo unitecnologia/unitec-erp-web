@@ -158,9 +158,11 @@ internal static class Program
                 "\nIsso indica problema na aplicacao/cache, nao servidor parado.");
         }
 
-        if (!ErpStackManager.IsMariaDbListening())
+        if (!ErpStackManager.IsDatabaseUp(appPath))
         {
-            DesktopLog.Write(appPath, "MariaDB parado — iniciando via servico/stack");
+            DesktopLog.Write(appPath, ErpNode.UsesLocalDatabase(appPath)
+                ? "MariaDB parado — iniciando via servico/stack"
+                : $"Banco remoto {ErpNode.DatabaseHost(appPath)}:{ErpNode.DatabasePort(appPath)} inacessivel — abrindo o ERP mesmo assim");
         }
 
         var serviceOwnsStack = false;
@@ -242,7 +244,9 @@ internal static class Program
             var detail = health.Message;
             if (!status.MariaDbRunning)
             {
-                detail += "\nMariaDB: parado (porta 3306).";
+                detail += ErpNode.UsesLocalDatabase(appPath)
+                    ? "\nMariaDB: parado (porta " + ErpNode.DatabasePort(appPath) + ")."
+                    : "\nBanco de dados remoto inacessivel (" + ErpNode.DatabaseHost(appPath) + ":" + ErpNode.DatabasePort(appPath) + ").";
             }
 
             throw new InvalidOperationException(

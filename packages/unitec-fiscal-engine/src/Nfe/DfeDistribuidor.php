@@ -45,6 +45,15 @@ final class DfeDistribuidor
         return $this->parseResponse($soapResponse);
     }
 
+    /**
+     * Relê um retorno já recebido (retDistDFeInt guardado localmente), sem consultar a SEFAZ.
+     * Usado para regravar um bloco cuja importação falhou, sem repetir o NSU na SEFAZ.
+     */
+    public function reprocessarRetorno(string $retDistDFeInt): ConsultarDistribuicaoDfeResponse
+    {
+        return $this->parseResponse($retDistDFeInt);
+    }
+
     public static function normalizarNsu(string $nsu): string
     {
         $digits = preg_replace('/\D/', '', $nsu) ?? '';
@@ -103,11 +112,19 @@ final class DfeDistribuidor
         $maxNsu = self::normalizarNsu($this->nodeValue($dom, 'maxNSU'));
 
         if ($cStat === '656') {
+            // NT 2014.002: a 656 do distNSU devolve o último NSU consultado para o CNPJ.
+            $ultNsuSefaz = $this->nodeValue($dom, 'ultNSU');
+
             throw new FiscalEngineException(
-                'Consumo indevido: a SEFAZ exige intervalo de 1 hora entre consultas quando não há novos documentos.',
+                'Consumo indevido: a SEFAZ exige intervalo de 1 hora entre consultas quando não há novos documentos. [cStat 656]',
+                '656',
+                $motivo !== '' ? $motivo : null,
+                null,
+                $ultNsuSefaz !== '' ? self::normalizarNsu($ultNsuSefaz) : null,
             );
         }
 
+        // 137 = nenhum documento localizado; 138 = documento(s) localizado(s) (NT 2014.002 v1.30).
         if (! in_array($cStat, ['137', '138'], true)) {
             throw new FiscalEngineException(
                 $motivo !== ''

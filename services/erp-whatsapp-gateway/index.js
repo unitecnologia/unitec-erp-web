@@ -78,6 +78,57 @@ function sessionDir(empresaId) {
   return path.join(runtimeConfig.sessionsPath, String(empresaId));
 }
 
+const SESSION_QUARANTINE_KEEP = 5;
+
+/**
+ * Move a pasta da sessão para "<sessions>/_quarantine/<empresa>-<motivo>-<data>"
+ * em vez de excluí-la. A pasta _quarantine não é numérica, então o
+ * restoreSessions() a ignora. Se não conseguir mover, copia; se nem isso
+ * funcionar, deixa os arquivos onde estão (nunca apaga).
+ */
+function quarantineSessionDir(empresaId, reason) {
+  const authDir = sessionDir(empresaId);
+
+  if (!fs.existsSync(authDir)) {
+    return null;
+  }
+
+  const quarantineRoot = path.join(runtimeConfig.sessionsPath, '_quarantine');
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const target = path.join(quarantineRoot, `${empresaId}-${reason}-${stamp}`);
+
+  try {
+    fs.mkdirSync(quarantineRoot, { recursive: true });
+
+    try {
+      fs.renameSync(authDir, target);
+    } catch {
+      fs.cpSync(authDir, target, { recursive: true });
+      // Só limpa a origem (para o ERP pedir novo QR) quando a cópia foi concluída.
+      fs.rmSync(authDir, { recursive: true, force: true });
+    }
+
+    logger.warn({ empresaId, reason, target }, 'Sessão WhatsApp preservada em quarentena');
+
+    const old = fs.readdirSync(quarantineRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith(`${empresaId}-`))
+      .map((entry) => entry.name)
+      .sort()
+      .reverse()
+      .slice(SESSION_QUARANTINE_KEEP);
+
+    for (const name of old) {
+      fs.rmSync(path.join(quarantineRoot, name), { recursive: true, force: true });
+    }
+
+    return target;
+  } catch (error) {
+    logger.error({ err: error, empresaId, reason }, 'Não foi possível mover a sessão para quarentena; arquivos mantidos');
+
+    return null;
+  }
+}
+
 function digitsOnly(value) {
   return String(value ?? '').replace(/\D/g, '');
 }
@@ -253,14 +304,9 @@ async function ensureConnectedSession(empresaId) {
 }
 
 async function prepareRecipient(sock, jid) {
-  try {
-    if (typeof sock.assertSessions === 'function') {
-      await sock.assertSessions([jid], true);
-    }
-  } catch (error) {
-    logger.warn({ err: error, jid }, 'assertSessions falhou');
-  }
-
+  // Baileys 7.x: o sendMessage já busca as sessões Signal (mapeando PN→LID).
+  // O assertSessions forçado com JID de número (PN) é recusado pelo WhatsApp com
+  // "bad-request" desde a migração para LID; por isso não é mais chamado aqui.
   try {
     await sock.presenceSubscribe(jid);
   } catch (error) {
@@ -773,11 +819,9 @@ async function startSession(empresaId, options = {}) {
           current.number = '';
           sessions.delete(key);
 
-          const authDir = sessionDir(empresaId);
-
-          if (fs.existsSync(authDir)) {
-            fs.rmSync(authDir, { recursive: true, force: true });
-          }
+          // Nunca apaga a sessão automaticamente: um 401 pode ser transitório
+          // (ex.: troca de versão do Baileys). Os arquivos vão para quarentena.
+          quarantineSessionDir(empresaId, 'logged_out_401');
 
           return;
         }

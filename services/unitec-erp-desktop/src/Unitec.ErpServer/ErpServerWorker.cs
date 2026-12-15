@@ -14,6 +14,8 @@ public sealed class ErpServerWorker : BackgroundService
     private Process? _php;
     private DateTime _nextUpdateCheckUtc = DateTime.MinValue;
     private DateTime _nextScheduleRunUtc = DateTime.MinValue;
+    private DateTime _nextStationFollowUtc = DateTime.MinValue;
+    private DateTime _nextRemoteDbProbeUtc = DateTime.MinValue;
     private int _scheduleRunBusy;
     private int _stopping;
 
@@ -44,9 +46,14 @@ public sealed class ErpServerWorker : BackgroundService
                 return;
             }
 
+            var role = ErpNode.Role(_appPath);
+            DesktopLog.Write(_appPath,
+                $"Start: papel={role} banco={ErpNode.DatabaseHost(_appPath)}:{ErpNode.DatabasePort(_appPath)} "
+                + (ErpNode.UsesLocalDatabase(_appPath) ? "(local)" : "(remoto)"));
+
             DesktopLog.Write(_appPath, "Start: EnsureMariaDb");
             ErpStackManager.EnsureMariaDb(_appPath);
-            DesktopLog.Write(_appPath, "Start: MariaDB OK");
+            DesktopLog.Write(_appPath, "Start: banco verificado");
 
             if (IsStopping(stoppingToken))
             {
@@ -62,8 +69,12 @@ public sealed class ErpServerWorker : BackgroundService
                 return;
             }
 
-            CloudflaredManager.Ensure(_appPath);
-            WhatsAppGatewayProcessManager.Ensure(_appPath);
+            // Tunel e gateway WhatsApp sao do servidor; estacao nao os inicia.
+            if (ErpNode.IsServer(_appPath))
+            {
+                CloudflaredManager.Ensure(_appPath);
+                WhatsAppGatewayProcessManager.Ensure(_appPath);
+            }
 
             var health = await HealthClient.WaitHealthyAsync(
                 maxAttempts: 40,
@@ -116,14 +127,23 @@ public sealed class ErpServerWorker : BackgroundService
                     break;
                 }
 
-                if (!ErpStackManager.IsMariaDbListening())
+                if (ErpNode.UsesLocalDatabase(_appPath))
                 {
-                    if (IsStopping(stoppingToken))
+                    if (!ErpStackManager.IsDatabaseUp(_appPath))
                     {
-                        break;
-                    }
+                        if (IsStopping(stoppingToken))
+                        {
+                            break;
+                        }
 
-                    DesktopLog.Write(_appPath, "MariaDB caiu — reiniciando");
+                        DesktopLog.Write(_appPath, "MariaDB caiu — reiniciando");
+                        ErpStackManager.EnsureMariaDb(_appPath);
+                    }
+                }
+                else if (DateTime.UtcNow >= _nextRemoteDbProbeUtc)
+                {
+                    // Banco remoto: so observa (log espacado). Nunca reinicia nada nem derruba o servico.
+                    _nextRemoteDbProbeUtc = DateTime.UtcNow.AddSeconds(30);
                     ErpStackManager.EnsureMariaDb(_appPath);
                 }
 
@@ -164,13 +184,37 @@ public sealed class ErpServerWorker : BackgroundService
                     break;
                 }
 
-                CloudflaredManager.Ensure(_appPath);
-                WhatsAppGatewayProcessManager.Ensure(_appPath);
-
-                if (!IsStopping(stoppingToken) && DateTime.UtcNow >= _nextUpdateCheckUtc)
+                var isServer = ErpNode.IsServer(_appPath);
+                if (isServer)
                 {
-                    UpdateCheckService.CheckAndDownloadAsync(_appPath);
-                    _nextUpdateCheckUtc = DateTime.UtcNow.AddHours(5);
+                    CloudflaredManager.Ensure(_appPath);
+                    WhatsAppGatewayProcessManager.Ensure(_appPath);
+                }
+
+                if (!IsStopping(stoppingToken))
+                {
+                    if (isServer)
+                    {
+                        // Servidor: consulta o canal oficial (com liberacao do portal) a cada 5 h.
+                        if (DateTime.UtcNow >= _nextUpdateCheckUtc)
+                        {
+                            UpdateCheckService.CheckAndDownloadAsync(_appPath);
+                            _nextUpdateCheckUtc = DateTime.UtcNow.AddHours(5);
+                        }
+                    }
+                    else if (DateTime.UtcNow >= _nextStationFollowUtc
+                             && File.Exists(UpdateCheckService.StationFlagPath(_appPath)))
+                    {
+                        // Estacao: so baixa quando o PHP sinalizar a versao que o servidor aplicou.
+                        _nextStationFollowUtc = DateTime.UtcNow.AddMinutes(5);
+                        UpdateCheckService.StationFollowAsync(_appPath, done =>
+                        {
+                            if (done)
+                            {
+                                _nextStationFollowUtc = DateTime.MinValue;
+                            }
+                        });
+                    }
                 }
 
                 TryQueueLaravelScheduleRun();

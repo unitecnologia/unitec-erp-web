@@ -2,7 +2,7 @@
 
 return [
     'app_name' => 'UNI SISTEMAS 3.0',
-    'versao' => '6.4.1.287',
+    'versao' => '6.4.1.288',
     'licenca' => env('UNITEC_LICENCA_LOCAL', ''),
 
     /*
@@ -98,6 +98,29 @@ return [
         'https://github.com/unitecnologia/unitec-erp-web/releases/download/update/Unitec-ERP-Update.zip'
     ),
     'update_zip_name' => 'Unitec-ERP-Update.zip',
+
+    /*
+    | Papel desta instalacao quando varios PCs compartilham o mesmo banco.
+    |   servidor -> unico que roda migrations, agenda global e baixa update do GitHub
+    |   estacao  -> so acompanha a versao aplicada no servidor (sem migrate, sem agenda global)
+    |   auto     -> DB_HOST local = servidor; DB_HOST remoto = estacao
+    */
+    'node' => [
+        'role' => env('UNITEC_NODE_ROLE', 'auto'),
+    ],
+
+    /*
+    | Atualizacao coordenada (servidor + estacoes no mesmo banco).
+    */
+    'atualizacao' => [
+        'drenagem_timeout_segundos' => (int) env('UNITEC_UPDATE_DRENAGEM_TIMEOUT', 600),
+        'drenagem_confirmacao_segundos' => 5,
+        'estacao_flag' => 'storage/app/private/update-now.flag',
+        // Endereco do ERP do servidor para a estacao baixar o pacote exato (padrao: http://DB_HOST:8765).
+        'servidor_url' => env('UNITEC_SERVER_URL'),
+        // Tentativas automaticas de retomar apply interrompido (queda de energia) antes de exigir o suporte.
+        'retomada_max_tentativas' => 5,
+    ],
 
     /** ok | failed ├óÔé¼ÔÇØ status exibido no alerta de backup do dashboard. */
     'backup_last_status' => env('UNITEC_BACKUP_LAST_STATUS', 'ok'),

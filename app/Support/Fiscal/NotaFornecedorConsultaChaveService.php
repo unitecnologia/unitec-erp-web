@@ -38,13 +38,21 @@ final class NotaFornecedorConsultaChaveService
         $certificate = NfceFiscalCertificateResolver::resolve($empresa, $parametros);
         $tpAmb = NfceFiscalCertificateResolver::tpAmb($parametros);
 
-        $response = $this->engine->consultarDistribuicaoDfe(new ConsultarDistribuicaoDfeRequest(
-            certificate: $certificate,
-            cnpj: (string) $empresa->cnpj,
-            cUfAutor: DistribuicaoDfeConfig::cUfAutor($empresa, $parametros),
-            tpAmb: $tpAmb,
-            chave: $chave,
-        ));
+        // Consulta pontual: trava do CNPJ, bloqueio 656 em vigor e limite de 20 consultas/hora.
+        $response = DistribuicaoDfeControle::executar(
+            $empresa,
+            $parametros,
+            DistribuicaoDfeConfig::TIPO_CHAVE,
+            fn (): \Unitec\FiscalEngine\Dto\ConsultarDistribuicaoDfeResponse => $this->engine->consultarDistribuicaoDfe(
+                new ConsultarDistribuicaoDfeRequest(
+                    certificate: $certificate,
+                    cnpj: (string) $empresa->cnpj,
+                    cUfAutor: DistribuicaoDfeConfig::cUfAutor($empresa, $parametros),
+                    tpAmb: $tpAmb,
+                    chave: $chave,
+                ),
+            ),
+        );
 
         $resumo = $this->resolverDocumento($response->documentos, $chave);
 
@@ -78,6 +86,7 @@ final class NotaFornecedorConsultaChaveService
             }
         }
 
-        return $documentos[0] ?? null;
+        // Só vale o documento da chave consultada; nunca outro documento devolvido pela SEFAZ.
+        return null;
     }
 }

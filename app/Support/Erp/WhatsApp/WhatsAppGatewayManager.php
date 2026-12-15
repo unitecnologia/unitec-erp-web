@@ -175,6 +175,18 @@ class WhatsAppGatewayManager
             ];
         }
 
+        // Gateway parado: aproveita para concluir uma atualizacao de dependencias (Baileys) que ficou
+        // pendente depois do update oficial. Tem espera apos falha, backup e rollback; nunca bloqueia o start.
+        try {
+            $upgrader = new GatewayDepsUpgrader($this);
+
+            if ($upgrader->pendente()) {
+                $upgrader->executar();
+            }
+        } catch (\Throwable $e) {
+            report($e);
+        }
+
         $preflight = $this->preflightChecks();
 
         if (! $preflight['ok']) {

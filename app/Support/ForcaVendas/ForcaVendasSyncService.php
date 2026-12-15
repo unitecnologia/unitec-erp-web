@@ -16,6 +16,7 @@ use App\Models\Pedido;
 use App\Models\PedidoItem;
 use App\Models\Person;
 use App\Models\PersonVisitaDia;
+use App\Models\PixCobranca;
 use App\Models\PriceTable;
 use App\Models\Product;
 use App\Models\ProductEstoqueSaldo;
@@ -70,6 +71,8 @@ class ForcaVendasSyncService
                 'empresa_id' => $empresaId,
                 'ver_todos_clientes' => $verTodosClientes,
                 'alterar_preco_unitario' => $this->alterarPrecoUnitarioPermitido($empresaId),
+                // Parâmetro "Permitir Reabrir Pedido": o app atualiza o menu sem novo login.
+                'permitir_reabrir_pedido' => EmpresaParametros::forcaVendasPermitirReabrirPedido($empresaId),
                 'desconto_reais_item_modo' => $this->descontoReaisItemModo($empresaId),
                 'imp_valor_liquido' => $this->impressaoPedidoValorLiquido($empresaId),
                 'imp_sem_coluna_desconto' => $this->impressaoPedidoSemColunaDesconto($empresaId),
@@ -150,6 +153,9 @@ class ForcaVendasSyncService
         $parts[] = "vendedor_estoque:{$estoqueVendedor}";
 
         $parts[] = 'pix_api:'.(int) app(PixProviderManager::class)->apiHabilitadaParaEmpresa($empresaId);
+        // Parâmetros do meta: sem isso o ETag devolveria 304 e o app não saberia da mudança.
+        $parts[] = 'alterar_preco_unitario:'.(int) $this->alterarPrecoUnitarioPermitido($empresaId);
+        $parts[] = 'permitir_reabrir:'.(int) EmpresaParametros::forcaVendasPermitirReabrirPedido($empresaId);
         $parts[] = 'desc_reais_item:'.$this->descontoReaisItemModo($empresaId);
         $parts[] = 'imp_valor_liquido:'.(int) $this->impressaoPedidoValorLiquido($empresaId);
         $parts[] = 'imp_sem_coluna_desconto:'.(int) $this->impressaoPedidoSemColunaDesconto($empresaId);
@@ -766,47 +772,155 @@ class ForcaVendasSyncService
             ->orderByDesc('received_at')
             ->limit(2000)
             ->get()
-            ->map(function (ForcaVendasOrder $order): array {
-                $payload = is_array($order->payload) ? $order->payload : [];
-                $doc = $order->tipo === ForcaVendasOrder::TIPO_PEDIDO
-                    ? ($order->pedido ?? $order->orcamento)
-                    : ($order->orcamento ?? $order->pedido);
-
-                $itens = $doc?->itens
-                    ->map(fn ($item): array => [
-                        'product_id' => $item->product_id,
-                        'descricao' => $item->descricao ?: $item->product?->descricao,
-                        'quantidade' => (float) $item->quantidade,
-                        'preco_unitario' => (float) $item->preco_unitario,
-                        'desconto' => (float) ($item->desconto ?? 0),
-                    ])
-                    ->values()
-                    ->all() ?? [];
-
-                $locks = app(ForcaVendasEdicaoLockService::class)->flagsParaApp($order);
-
-                return [
-                    'uuid' => $order->uuid,
-                    'numero' => $doc?->numero,
-                    'numero_pedido' => $order->venda?->numero,
-                    'situacao' => $order->situacao,
-                    'status' => $order->status,
-                    'tipo' => $order->tipo,
-                    'total' => (float) $order->total,
-                    'cliente_id' => $order->cliente_id,
-                    'observacoes' => $doc?->observacoes,
-                    'desconto_valor' => (float) ($doc?->desconto_valor ?? 0),
-                    'forma_pagamento' => $doc?->forma_pagamento ?? ($payload['forma_pagamento'] ?? null),
-                    'condicao_pagamento' => $payload['condicao_pagamento'] ?? null,
-                    'itens' => $itens,
-                    'data' => optional($order->dataAberturaAt())->toDateString(),
-                    'created_at' => optional($order->client_created_at ?? $order->received_at)->toIso8601String(),
-                    'updated_at' => optional($order->updated_at)->toIso8601String(),
-                    'em_edicao_fv' => $locks['em_edicao_fv'],
-                    'em_edicao_erp' => $locks['em_edicao_erp'],
-                ];
-            })
+            ->map(fn (ForcaVendasOrder $order): array => $this->pedidoFvParaApp($order))
             ->all();
+    }
+
+    /**
+     * Campos do cabeçalho (payload original do app) devolvidos em `extra`, para o app
+     * reabrir/converter o documento sem perder tabela de preços, frete, transportadora e prazo.
+     *
+     * @var list<string>
+     */
+    private const PEDIDO_FV_EXTRA_CHAVES = [
+        'percentual_desconto',
+        'forma_pagamento',
+        'forma_pagamento_id',
+        'caixa_id',
+        'caixa_nome',
+        'tabela_prazo_id',
+        'tabela_prazo_dias',
+        'condicao_pagamento',
+        'price_table_id',
+        'lista_preco_nome',
+        'frete',
+        'transportadora_id',
+        'transportadora_nome',
+    ];
+
+    /**
+     * Campos do item (payload original do app) que não existem no item do pedido.
+     *
+     * @var list<string>
+     */
+    private const PEDIDO_FV_ITEM_EXTRA_CHAVES = [
+        'preco_original',
+        'desconto_unitario',
+        'desconto_reais_modo',
+        'price_table_id',
+        'tabela_nivel',
+        'nivel',
+    ];
+
+    /**
+     * Pedido/orçamento no formato do app (pull `pedidos_fv` e resposta do lock de edição).
+     * Os dados vêm do documento no ERP; o payload original só complementa o que o
+     * documento não guarda (e apenas quando o item não foi alterado no ERP).
+     *
+     * @return array<string, mixed>
+     */
+    public function pedidoFvParaApp(ForcaVendasOrder $order): array
+    {
+        $payload = is_array($order->payload) ? $order->payload : [];
+        $doc = $order->tipo === ForcaVendasOrder::TIPO_PEDIDO
+            ? ($order->pedido ?? $order->orcamento)
+            : ($order->orcamento ?? $order->pedido);
+
+        $payloadItens = is_array($payload['itens'] ?? null) ? array_values($payload['itens']) : [];
+
+        $itens = [];
+        foreach ($doc?->itens ?? [] as $item) {
+            $linha = [
+                'product_id' => $item->product_id,
+                'descricao' => $item->descricao ?: $item->product?->descricao,
+                'quantidade' => (float) $item->quantidade,
+                'preco_unitario' => (float) $item->preco_unitario,
+                'desconto' => (float) ($item->desconto ?? 0),
+            ];
+
+            $priceTableId = (int) ($item->price_table_id ?? 0);
+            if ($priceTableId > 0) {
+                $linha['price_table_id'] = $priceTableId;
+            }
+            $nivel = trim((string) ($item->tabela_nivel ?? ''));
+            if ($nivel !== '') {
+                $linha['tabela_nivel'] = $nivel;
+            }
+
+            foreach ($payloadItens as $idx => $original) {
+                if (! is_array($original)
+                    || (int) ($original['product_id'] ?? 0) !== (int) $item->product_id
+                    || abs((float) ($original['quantidade'] ?? 0) - $linha['quantidade']) > 0.0001
+                    || abs((float) ($original['preco_unitario'] ?? 0) - $linha['preco_unitario']) > 0.009) {
+                    continue;
+                }
+
+                foreach (self::PEDIDO_FV_ITEM_EXTRA_CHAVES as $chave) {
+                    if (! array_key_exists($chave, $linha) && isset($original[$chave]) && $original[$chave] !== '') {
+                        $linha[$chave] = $original[$chave];
+                    }
+                }
+                unset($payloadItens[$idx]);
+
+                break;
+            }
+
+            $itens[] = $linha;
+        }
+
+        $extra = [];
+        foreach (self::PEDIDO_FV_EXTRA_CHAVES as $chave) {
+            if (isset($payload[$chave]) && $payload[$chave] !== '') {
+                $extra[$chave] = $payload[$chave];
+            }
+        }
+
+        $locks = app(ForcaVendasEdicaoLockService::class)->flagsParaApp($order);
+
+        return [
+            'uuid' => $order->uuid,
+            'numero' => $doc?->numero,
+            'numero_pedido' => $order->venda?->numero,
+            'situacao' => $order->situacao,
+            'status' => $order->status,
+            'tipo' => $order->tipo,
+            'total' => (float) $order->total,
+            'cliente_id' => $order->cliente_id,
+            'observacoes' => $doc?->observacoes,
+            'desconto_valor' => (float) ($doc?->desconto_valor ?? 0),
+            'forma_pagamento' => $doc?->forma_pagamento ?? ($payload['forma_pagamento'] ?? null),
+            'condicao_pagamento' => $payload['condicao_pagamento'] ?? null,
+            'extra' => $extra,
+            'itens' => $itens,
+            'data' => optional($order->dataAberturaAt())->toDateString(),
+            'created_at' => optional($order->client_created_at ?? $order->received_at)->toIso8601String(),
+            'updated_at' => optional($order->updated_at)->toIso8601String(),
+            'em_edicao_fv' => $locks['em_edicao_fv'],
+            'em_edicao_erp' => $locks['em_edicao_erp'],
+        ];
+    }
+
+    /**
+     * Pedido para reabrir no app (resposta do bloqueio): o mesmo de `pedidoFvParaApp` mais o Pix
+     * já pago, para o app não gerar nova cobrança nem alterar o valor recebido. Uma consulta só,
+     * na reabertura (o pull continua sem ela).
+     *
+     * @return array<string, mixed>
+     */
+    public function pedidoFvParaReabertura(ForcaVendasOrder $order): array
+    {
+        $dados = $this->pedidoFvParaApp($order);
+        $pix = PixCobranca::pagaDoPedido((string) $order->uuid);
+
+        if ($pix !== null) {
+            $dados['extra'] = array_merge(is_array($dados['extra']) ? $dados['extra'] : [], [
+                'pix_pago' => true,
+                'pix_cobranca_id' => (int) $pix->id,
+                'pix_valor' => round((float) $pix->valor, 2),
+            ]);
+        }
+
+        return $dados;
     }
 
     /**
@@ -943,8 +1057,10 @@ class ForcaVendasSyncService
                 $fv = ForcaVendasOrder::query()->lockForUpdate()->findOrFail($existing->id);
                 $fv->loadMissing(['pedido', 'venda']);
 
-                $this->assertPodeReabrirPedido($fv, $user);
+                // Primeiro o bloqueio: edição liberada pelo administrador nunca é aplicada,
+                // mesmo que o pedido tenha mudado de situação no ERP depois da liberação.
                 app(ForcaVendasEdicaoLockService::class)->assertPodeAplicarReabertura($fv, $deviceUuid);
+                $this->assertPodeReabrirPedido($fv, $user);
 
                 if ((string) ($fv->tipo ?? '') !== ForcaVendasOrder::TIPO_PEDIDO) {
                     throw new \RuntimeException('Somente pedidos podem ser reabertos para edição.');
@@ -972,6 +1088,8 @@ class ForcaVendasSyncService
                 'tipo' => $existing->tipo ?? ForcaVendasOrder::TIPO_PEDIDO,
                 'status' => ForcaVendasOrder::STATUS_ERRO,
                 'erro' => $e->getMessage(),
+                // O app descarta a edição local (não reenvia) quando o bloqueio não é mais dele.
+                'codigo' => $e instanceof ForcaVendasEdicaoLiberadaException ? ForcaVendasEdicaoLiberadaException::CODIGO : null,
             ];
         }
     }
@@ -1028,6 +1146,36 @@ class ForcaVendasSyncService
     }
 
     /**
+     * Tolerância (R$) entre o valor do Pix pago e o total do app (arredondamento por item).
+     */
+    private const PIX_TOLERANCIA_TOTAL = 0.05;
+
+    /**
+     * @throws \RuntimeException
+     */
+    private function assertTotalCompativelComPixPago(ForcaVendasOrder $fv, float $total, float $frete): void
+    {
+        $pix = PixCobranca::pagaDoPedido((string) $fv->uuid);
+        if ($pix === null) {
+            return;
+        }
+
+        $pago = round((float) $pix->valor, 2);
+        // O Pix é gerado pelo total do app (itens - desconto + frete).
+        $totalApp = round($total + max(0.0, $frete), 2);
+
+        if (abs($totalApp - $pago) <= self::PIX_TOLERANCIA_TOTAL) {
+            return;
+        }
+
+        throw new \RuntimeException(
+            'Pedido já pago via Pix (R$ '.number_format($pago, 2, ',', '.').'). '
+            .'O total da reabertura (R$ '.number_format($totalApp, 2, ',', '.').') deve continuar igual ao valor pago. '
+            .'Para alterar o valor, trate o Pix no ERP.'
+        );
+    }
+
+    /**
      * Atualiza Pedido + ForcaVendasOrder in-place (mesmo DAV / número).
      *
      * @param  array<string, mixed>  $order
@@ -1064,7 +1212,6 @@ class ForcaVendasSyncService
 
         $subtotal = 0.0;
         $linha = 1;
-        $payloadItens = [];
 
         foreach ($itens as $item) {
             $productId = (int) ($item['product_id'] ?? 0);
@@ -1135,11 +1282,14 @@ class ForcaVendasSyncService
             }
 
             PedidoItem::query()->create($attrs);
-            $payloadItens[] = $attrs;
             $linha++;
         }
 
         $total = round($subtotal - $descontoValor, 2);
+
+        // Pix já pago neste pedido: o faturamento lança o Pix pelo valor da venda. Alterar o total
+        // deixaria o recebido diferente do vendido (e exigiria nova cobrança = pagamento duplicado).
+        $this->assertTotalCompativelComPixPago($fv, $total, (float) ($order['frete'] ?? 0));
 
         $pedido->update([
             'cliente_id' => $clienteId,
@@ -1158,7 +1308,9 @@ class ForcaVendasSyncService
             'origem' => 'forca_vendas_reabertura',
             'reaberto_em' => now()->toIso8601String(),
             'device_uuid' => $order['device_uuid'] ?? ($payloadAnterior['device_uuid'] ?? null),
-            'itens' => $payloadItens,
+            // Itens como o app enviou (desconto unitário, preço original, tabela...), no mesmo
+            // formato do push inicial; o documento no ERP já guarda os valores gravados.
+            'itens' => $itens,
         ]);
 
         $empresaSyncId = (int) ($user->empresa_id ?? 0);

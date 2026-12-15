@@ -27,6 +27,11 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\EnsureStorageFrameworkDirectories::class,
         ]);
 
+        // Apps (Mesas, Forca de Vendas...) tambem respeitam atualizacao em andamento / versao incompativel com o banco.
+        $middleware->api(append: [
+            \App\Http\Middleware\EnsureAmbienteProtegido::class,
+        ]);
+
         // Status/reset do update rodam sem sessão (StartSession removido na rota).
         $middleware->validateCsrfTokens(except: [
             'admin/erp-update/status',

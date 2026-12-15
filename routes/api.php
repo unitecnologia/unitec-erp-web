@@ -53,6 +53,11 @@ Route::get('health', static fn () => response()->json([
     'version' => (string) config('unitec.versao'),
 ]))->name('api.health');
 
+// Pacote exato aplicado no servidor, para as estacoes (token por versao no banco compartilhado; so papel servidor).
+Route::get('atualizacao/pacote/{versao}', \App\Http\Controllers\Api\AtualizacaoPacoteController::class)
+    ->middleware('throttle:30,1')
+    ->name('api.atualizacao.pacote');
+
 Route::post('webhooks/mercadolivre', [MercadoLivreWebhookController::class, 'handle'])
     ->name('webhooks.mercadolivre');
 

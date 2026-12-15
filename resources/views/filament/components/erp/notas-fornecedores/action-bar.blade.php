@@ -1,9 +1,8 @@
 @php
     $somenteLeituraAceitas = $this->statusFilter === 'aceita';
-    $semNotaSelecionada = (int) ($this->highlightedRecordId ?? 0) <= 0;
-    $lerXmlDesabilitado = $this->lerXmlSelecionadaDesabilitada();
-    $acaoNotaDesabilitada = $this->acaoNotaPendenteDesabilitada();
-    $botaoConfirmarExibeLerXml = $this->botaoConfirmarExibeLerXml();
+    // Estado dos botões da nota marcada (mesma regra que o cliente aplica ao marcar a flag).
+    $botoes = $this->botoesSelecaoEstado();
+    $botaoConfirmarExibeLerXml = $botoes['f4']['mode'] === 'xml';
 @endphp
 
 <div class="erp-nfe-actions erp-nf-forn-actions">
@@ -43,13 +42,15 @@
     </button>
     <button
         type="button"
-        wire:click="{{ $botaoConfirmarExibeLerXml ? 'openLerXmlSelecionada' : 'confirmarNota' }}"
+        wire:click="acaoF4"
         class="erp-nfe-actions__btn"
         data-erp-key="F4"
-        @disabled($botaoConfirmarExibeLerXml ? $lerXmlDesabilitado : $acaoNotaDesabilitada)
-        title="{{ $botaoConfirmarExibeLerXml ? ($lerXmlDesabilitado ? 'Indisponível para nota pendente, cancelada ou que já gerou compras' : 'Ler XML da nota selecionada') : ($somenteLeituraAceitas ? 'Indisponível na aba Aceitas' : ($semNotaSelecionada ? 'Selecione uma nota' : ($acaoNotaDesabilitada ? 'Nota já confirmada' : 'Confirmar a nota marcada'))) }}"
+        data-nf-forn-btn="f4"
+        @disabled($botoes['f4']['disabled'])
+        title="{{ $botoes['f4']['title'] }}"
     >
-        @if ($botaoConfirmarExibeLerXml)
+        {{-- Os dois rótulos existem sempre; o cliente alterna sem render ao marcar a flag. --}}
+        <span data-nf-forn-f4="xml" style="display: {{ $botaoConfirmarExibeLerXml ? 'contents' : 'none' }}">
             <span class="erp-nfe-actions__icon erp-nfe-actions__icon--xml">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>
@@ -59,22 +60,24 @@
                 </svg>
             </span>
             <span class="erp-nfe-actions__label"><kbd>F4</kbd> | Ler XML</span>
-        @else
+        </span>
+        <span data-nf-forn-f4="confirmar" style="display: {{ $botaoConfirmarExibeLerXml ? 'none' : 'contents' }}">
             <span class="erp-nfe-actions__icon erp-nfe-actions__icon--new">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M20 6L9 17l-5-5"/>
                 </svg>
             </span>
             <span class="erp-nfe-actions__label"><kbd>F4</kbd> | Confirmar</span>
-        @endif
+        </span>
     </button>
     <button
         type="button"
         wire:click="desconhecerNota"
         class="erp-nfe-actions__btn"
         data-erp-key="F5"
-        @disabled($acaoNotaDesabilitada)
-        title="{{ $somenteLeituraAceitas ? 'Indisponível na aba Aceitas' : ($semNotaSelecionada ? 'Selecione uma nota' : ($acaoNotaDesabilitada ? 'Somente notas pendentes podem ser desconhecidas' : '')) }}"
+        data-nf-forn-btn="f5"
+        @disabled($botoes['f5']['disabled'])
+        title="{{ $botoes['f5']['title'] }}"
     >
         <span class="erp-nfe-actions__icon erp-nfe-actions__icon--cancel">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -88,8 +91,9 @@
         type="button"
         wire:click="openNotaFornecedorVisualizarSelecionada"
         class="erp-nfe-actions__btn"
-        @disabled($semNotaSelecionada)
-        title="{{ $semNotaSelecionada ? 'Selecione uma nota' : '' }}"
+        data-nf-forn-btn="danfe"
+        @disabled($botoes['danfe']['disabled'])
+        title="{{ $botoes['danfe']['title'] }}"
     >
         <span class="erp-nfe-actions__icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

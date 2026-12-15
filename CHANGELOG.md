@@ -1,5 +1,42 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.288 (oficial — canal `update`)
+
+Base anterior: **6.4.1.287**. Hotfixes anteriores preservados (canal próprio).
+
+### Atualização coordenada servidor × estações (banco MariaDB remoto compartilhado)
+
+- **Papel do PC**: `UNITEC_NODE_ROLE` = `servidor` | `estacao` | `auto` (padrão). Em `auto`, banco local = servidor e banco remoto = estação. Instalação de PC único e acesso por navegador/Cloudflare Tunnel continuam como antes.
+- **Somente o servidor** executa migrations (`migrate`, `unitec:migrate-tolerante`, apply) e as tarefas agendadas globais. A estação nunca migra o banco compartilhado, nem na primeira atualização feita pelo atualizador antigo.
+- **Estado compartilhado** (`erp_schema_estado`): versão do schema aplicada com sucesso, estado (`ok`, `drenando`, `atualizando`, `falha`), revisão do HOTFIX e assinatura (versão, SHA256, tamanho) do pacote exato aplicado pelo servidor. O servidor é a autoridade.
+- **Estações acompanham o servidor** sem confirmação individual: baixam o pacote exato da versão do servidor (com SHA256 e tamanho), aplicam os arquivos e preservam `.env`, impressoras, balanças, terminais e séries fiscais. Estação fora da versão fica protegida com a tela "Atualizando esta estação…" até alinhar.
+- **Drenagem antes do migrate**: novas operações pausam; o que está em andamento termina (vendas abertas, cupom em andamento no PDV, NFC-e, TEF e PIX pendentes). O critério é o estado da operação, nunca o tempo ocioso. Novos cupons/aberturas de caixa ficam bloqueados; APIs que abrem operação nova (Mesas, FV, Vendas Internas, Entregas, Pix, OS) respondem 503 com `Retry-After` e os apps mantêm a fila local para reenviar.
+- **Falha parcial/queda de energia**: o ambiente fica protegido até a recuperação; retomada automática no servidor. Sincronização da revisão exata do HOTFIX, inclusive após rollback.
+- **Portal**: bloqueio e liberação de atualização são decididos no servidor; a estação acompanha uma versão já autorizada sem nova autorização.
+- **Serviço C# (UnitecErpServer/Launcher)**: corrigida a inicialização com banco remoto (não sobe MariaDB local, porta padrão 3306) e o download do pacote do servidor com validação.
+- **Instalador (modo estação)**: `DB_PORT` vazio passa a ser `3306`; banco remoto não importa base padrão nem roda seed; firewall do MariaDB só para banco local.
+- **Migrations novas**: `2026_12_14_220000` (estado) e `2026_12_14_230000` (colunas do pacote + `erp_cupons_ativos`), ambas idempotentes. Sem alterar o layout das telas.
+
+### Força de Vendas — Reabrir pedido não faturado (acabamento)
+
+Complementa a reabertura já publicada (parâmetro **Permitir Reabrir Pedido**, bloqueio `EM EDIÇÃO NO FV`, mesmo UUID/DAV, sync sem duplicar). Com o parâmetro desligado nada muda para o app nem para o Monitor.
+
+- **Monitor FV**: pedido reaberto no app mostra o status **EM EDIÇÃO NO FV** (somente apresentação; a situação interna do pedido não muda).
+- **Bloqueios no ERP enquanto o pedido está EM EDIÇÃO NO FV**: cancelar, reabrir (estorno), negar e liberar financeiro passam a ser recusados, além de editar na Tela de Venda e faturar (já bloqueados). O pedido volta a ficar livre ao sincronizar a edição ou ao cancelar a edição no app.
+- **Dados completos na reabertura**: `sync/pull` (`pedidos_fv`) e a resposta de `POST orders/{uuid}/edicao/lock` passam a devolver `extra` (tabela de preços, frete, transportadora, prazo, forma de pagamento, % de desconto) e, por item, `price_table_id`, `tabela_nivel`, `preco_original`, `desconto_unitario` e `desconto_reais_modo` (estes só quando o item não foi alterado no ERP). O lock devolve o pedido (`pedido`) como está no ERP sob o bloqueio, sem consulta extra do app.
+- Reabertura aplicada no ERP mantém no `payload` os itens como enviados pelo app (formato do envio inicial), preservando o desconto unitário e o preço original em reaberturas seguintes.
+- Situações reabríveis alinhadas entre ERP e app: **pendente, financeiro e confirmado** (faturado e cancelado nunca; "aguardando" deixa de ser oferecido no app).
+- **Liberar edição FV (Monitor)**: administrador com um único pedido EM EDIÇÃO NO FV marcado vê o botão **Liberar edição FV** (com confirmação). A liberação é gravada no histórico de operações (`FV_EDICAO_LIBERADA_ADMIN`: usuário, aparelho e horário do bloqueio). A edição antiga do aparelho **nunca é aplicada** depois disso: o push recusa (mesmo que outro aparelho ou o ERP passe a editar o pedido) com `codigo: fv_edicao_liberada` e o app descarta a edição local, sem retentar.
+- **Pix na reabertura**: o lock devolve `extra.pix_pago`, `pix_cobranca_id` e `pix_valor` quando o pedido já foi pago via Pix. O ERP recusa a reabertura se o total (itens − desconto + frete) deixar de bater com o Pix pago e `POST pix` (origem pedido) responde `pix_ja_pago` em vez de criar nova cobrança, evitando pagamento duplicado e diferença entre recebido e vendido.
+- Testes: bloqueio EM EDIÇÃO NO FV isolado do cache estático de colunas (`PreparaEdicaoFvSchema`), sem depender da ordem dos testes.
+- **App FV 1.4.36 (build 88) — publicado no GitHub Releases** (Latest em 14/12/2026): "Cancelar edição" também para pedidos da fila local; reabertura a partir da cópia do ERP com tabela de preços, preços dos itens, frete, transportadora e prazo; situações reabríveis alinhadas ao ERP; Pix já pago preservado (sem nova cobrança, total/forma travados); edição liberada pelo administrador é descartada com o aviso "A edição deste pedido foi liberada pelo administrador. As alterações locais não foram aplicadas.".
+- **Pull do FV: `permitir_reabrir_pedido` no `meta`** (mesmo padrão de `alterar_preco_unitario`): ligar/desligar **Permitir Reabrir Pedido** passa a atualizar o menu "Reabrir Pedido" do app na próxima sincronização, sem novo login. ERP antigo sem a chave não altera o valor guardado no app.
+- **ETag do pull**: a assinatura (`pullSignature`) passou a incluir `permitir_reabrir_pedido` e `alterar_preco_unitario`; antes, mudar esses parâmetros no ERP podia ser escondido por `304 Not Modified` até algum dado do catálogo mudar.
+- **App FV 1.4.37 (build 89)** — publicado no GitHub Releases (Latest): aplica `permitir_reabrir_pedido` do `meta` do pull (menu Reabrir Pedido sem novo login). Requer o ERP com o `meta`/ETag acima para refletir mudanças de parâmetro sem novo login; com ERP antigo comporta-se como a 1.4.36.
+- **Reabertura mais rápida ao salvar**: o bloqueio de edição (`POST orders/{uuid}/edicao/lock`) deixou de alterar o `updated_at` do pedido, que entra no ETag do pull. Antes, ao reabrir, o ETag mudava e o app baixava o catálogo inteiro no meio da edição (e de novo ao salvar). O bloqueio continua gravado e visível no Monitor FV. No app (próxima versão), um pedido salvo durante uma sincronização em andamento passa a ser enviado logo ao fim dela, em vez de esperar o próximo ciclo (~30s).
+- **App FV 1.4.38 (build 90)** — publicado no GitHub Releases (Latest): pedido salvo durante uma sincronização em andamento é enviado logo ao fim dela (sem esperar ~30s). Combina com o bloqueio sem alteração de ETag descrito acima. Verificado: o bloqueio entre aparelhos e ERP não depende do `updated_at` (outro aparelho recusado, ERP bloqueado, push de aparelho sem o bloqueio descartado, liberação do administrador respeitada).
+- Sem nova migration, sem polling novo.
+
 ## 6.4.1.287 (oficial — canal `update`)
 
 Publicação oficial completa com o DEV consolidado (base 6.4.1.286). Hotfixes anteriores preservados (canal próprio).

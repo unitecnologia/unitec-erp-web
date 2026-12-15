@@ -80,8 +80,20 @@ class AppServiceProvider extends ServiceProvider
 
         Event::listen(Logout::class, function (): void {
             ErpAccess::forgetSession();
+            \App\Support\Erp\Atualizacao\CupomAtivo::encerrarSessaoAtual();
         });
 
         Schema::defaultStringLength(191);
+
+        // Atualizacao coordenada: durante "drenando"/"atualizando" ninguem INICIA operacao nova (abrir caixa,
+        // abrir venda); quem ja estava operando conclui. API/console nao sao barrados aqui.
+        \App\Models\PdvCaixaSessao::creating(static function (): void {
+            \App\Support\Erp\Atualizacao\AmbienteEstado::garantirNovaOperacao('abrir o caixa');
+        });
+        \App\Models\PdvVenda::creating(static function (\App\Models\PdvVenda $venda): void {
+            if ((string) $venda->getAttribute('situacao') === 'A') {
+                \App\Support\Erp\Atualizacao\AmbienteEstado::garantirNovaOperacao('abrir uma venda');
+            }
+        });
     }
 }

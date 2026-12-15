@@ -9,10 +9,28 @@ use App\Support\ForcaVendas\ForcaVendasEdicaoLockService;
 use App\Support\ForcaVendas\ForcaVendasSyncService;
 use App\Support\ForcaVendas\ForcaVendasTelaVendaService;
 use ReflectionMethod;
+use Tests\Concerns\PreparaEdicaoFvSchema;
 use Tests\TestCase;
 
 class ForcaVendasReabrirPedidoTest extends TestCase
 {
+    use PreparaEdicaoFvSchema;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Schema e caches estáticos deterministas: o resultado não depende de outros testes do processo.
+        $this->prepararEdicaoFvSchema();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->limparCachesEdicaoFv();
+
+        parent::tearDown();
+    }
+
     public function test_parametro_reabrir_default_false(): void
     {
         $this->assertFalse(EmpresaParametros::forcaVendasPermitirReabrirPedido(null));
@@ -103,21 +121,10 @@ class ForcaVendasReabrirPedidoTest extends TestCase
     public function test_assert_pode_aplicar_reabertura_exige_lock_do_mesmo_aparelho(): void
     {
         $locks = app(ForcaVendasEdicaoLockService::class);
+        $this->assertTrue($locks->colunasDisponiveis());
 
-        // Sem colunas (sqlite memory da suíte): no-op — não quebra apps em migração.
-        if (! $locks->colunasDisponiveis()) {
-            $order = new ForcaVendasOrder([
-                'uuid' => 'u-1',
-                'em_edicao_fv' => false,
-            ]);
-            $locks->assertPodeAplicarReabertura($order, 'device-a');
-            $this->assertTrue(true);
-
-            return;
-        }
-
-        $order = new ForcaVendasOrder([
-            'uuid' => 'u-1',
+        // em_edicao_* não são fillable: o bloqueio é atribuído com forceFill.
+        $order = (new ForcaVendasOrder(['uuid' => 'u-1']))->forceFill([
             'em_edicao_fv' => true,
             'em_edicao_device_uuid' => 'device-a',
             'em_edicao_erp' => false,
@@ -133,37 +140,37 @@ class ForcaVendasReabrirPedidoTest extends TestCase
     public function test_assert_nao_em_edicao_fv_bloqueia_faturamento(): void
     {
         $locks = app(ForcaVendasEdicaoLockService::class);
+        $this->assertTrue($locks->colunasDisponiveis());
 
-        if (! $locks->colunasDisponiveis()) {
-            $this->assertFalse($locks->estaEmEdicao(null));
-            $this->assertTrue(true);
-
-            return;
-        }
-
-        $livre = new ForcaVendasOrder(['em_edicao_fv' => false]);
+        $livre = (new ForcaVendasOrder)->forceFill(['em_edicao_fv' => false]);
         $locks->assertNaoEmEdicaoFv($livre);
 
-        $bloqueado = new ForcaVendasOrder(['em_edicao_fv' => true]);
+        $bloqueado = (new ForcaVendasOrder)->forceFill(['em_edicao_fv' => true]);
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessageMatches('/EM EDIÇÃO NO FV/i');
         $locks->assertNaoEmEdicaoFv($bloqueado);
     }
 
+    public function test_assert_pode_aplicar_reabertura_sem_colunas_e_no_op(): void
+    {
+        // Banco ainda sem as colunas (migração pendente): não quebra o sync de apps em campo.
+        \Illuminate\Support\Facades\Schema::drop('forca_vendas_orders');
+        $this->limparCachesEdicaoFv();
+
+        $locks = app(ForcaVendasEdicaoLockService::class);
+        $this->assertFalse($locks->colunasDisponiveis());
+
+        $locks->assertPodeAplicarReabertura(new ForcaVendasOrder(['uuid' => 'u-1']), 'device-a');
+        $this->assertFalse($locks->estaEmEdicao(null));
+    }
+
     public function test_liberar_apos_sync_so_limpa_quando_em_edicao(): void
     {
         $locks = app(ForcaVendasEdicaoLockService::class);
-
-        if (! $locks->colunasDisponiveis()) {
-            $order = new ForcaVendasOrder(['em_edicao_fv' => true]);
-            $locks->liberarAposSync($order);
-            $this->assertTrue(true);
-
-            return;
-        }
+        $this->assertTrue($locks->colunasDisponiveis());
 
         // Sem persistência: apenas garante que o método é idempotente em objeto solto.
-        $order = new ForcaVendasOrder([
+        $order = (new ForcaVendasOrder)->forceFill([
             'em_edicao_fv' => false,
             'em_edicao_device_uuid' => null,
         ]);

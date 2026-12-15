@@ -2,8 +2,10 @@
 
 namespace App\Support\Erp\Hotfix;
 
-use App\Models\Empresa;
+use App\Support\Erp\Atualizacao\AmbienteEstado;
 use App\Support\Erp\Atualizacao\AtualizacaoApplyService;
+use App\Support\Erp\Atualizacao\AtualizacaoAutorizacao;
+use App\Support\Erp\Node\NodeRole;
 use App\Support\Erp\ErpUpdateProcessLauncher;
 use App\Support\Erp\ErpUpdateService;
 use App\Support\Erp\License\LicencaHttpClient;
@@ -81,7 +83,13 @@ final class HotfixService
         try {
             HotfixPortao::fechar();
 
-            return $this->executarComLock($agendado);
+            $resultado = $this->executarComLock($agendado);
+
+            if ($resultado['resultado'] === 'aplicado') {
+                $this->publicarNoServidor();
+            }
+
+            return $resultado;
         } catch (\Throwable $e) {
             HotfixLog::line('Erro', $e->getMessage());
 
@@ -103,6 +111,24 @@ final class HotfixService
             return $this->resultado('em_andamento', 'Outra operação de hotfix está em andamento.');
         }
 
+        try {
+            $resultado = $this->reverterSemLock();
+
+            if ($resultado['resultado'] === 'revertido') {
+                $this->publicarNoServidor();
+            }
+
+            return $resultado;
+        } finally {
+            HotfixEstado::liberarLock();
+        }
+    }
+
+    /**
+     * @return array{resultado: string, mensagem: string}
+     */
+    private function reverterSemLock(): array
+    {
         try {
             $estado = HotfixEstado::ler();
             $backup = (string) ($estado['backup'] ?? '');
@@ -140,8 +166,16 @@ final class HotfixService
             HotfixLog::line('Erro', 'reverter: '.$e->getMessage());
 
             return $this->resultado('erro', $e->getMessage());
-        } finally {
-            HotfixEstado::liberarLock();
+        }
+    }
+
+    /** Servidor: publica no banco a revisao em vigor para as estacoes acompanharem. */
+    private function publicarNoServidor(): void
+    {
+        try {
+            AmbienteEstado::sincronizarServidor();
+        } catch (\Throwable $e) {
+            HotfixLog::line('Servidor', 'nao foi possivel publicar o hotfix no banco: '.$e->getMessage());
         }
     }
 
@@ -184,10 +218,69 @@ final class HotfixService
 
         HotfixEstado::atualizar(['ultima_verificacao_ts' => time()]);
 
+        // ESTACAO: o servidor e a autoridade sobre a revisao do HOTFIX. A estacao acompanha exatamente o que
+        // o servidor aplicou (inclusive reverter), sem consultar o portal: a autorizacao e centralizada no servidor.
+        $alvoServidor = null;
+
+        if (NodeRole::estacao()) {
+            $alvoServidor = AmbienteEstado::hotfixDoServidor($versao);
+
+            if ($alvoServidor === null) {
+                return $this->resultado('aguardando_servidor', 'Estado do servidor indisponível ou em atualização; hotfix da estação aguarda.');
+            }
+
+            $local = HotfixEstado::ler();
+            $localAtivo = ($local['versao_base'] ?? null) === $versao && (int) ($local['revisao'] ?? 0) >= 1;
+
+            if ($alvoServidor['revisao'] === 0) {
+                if (! $localAtivo) {
+                    return $this->resultado('sem_hotfix', 'Servidor sem hotfix para a versão '.$versao.'.');
+                }
+
+                HotfixLog::line('Estacao', 'servidor sem hotfix; revertendo revisao local');
+                $resultado = $this->reverterSemLock();
+
+                return $resultado['resultado'] === 'revertido'
+                    ? $this->resultado('revertido', 'Estação acompanhou o servidor: hotfix revertido.')
+                    : $resultado;
+            }
+
+            // Servidor voltou para uma revisao anterior (rollback): a estacao desfaz as revisoes a mais, uma a uma
+            // (cada revisao tem backup proprio), ate igualar a revisao exata do servidor.
+            $passos = 0;
+            while ($localAtivo && (int) ($local['revisao'] ?? 0) > $alvoServidor['revisao'] && $passos++ < 10) {
+                HotfixLog::line('Estacao', 'servidor na revisao '.$alvoServidor['revisao'].'; revertendo revisao local '.($local['revisao'] ?? '?'));
+                $passo = $this->reverterSemLock();
+
+                if ($passo['resultado'] !== 'revertido') {
+                    return $passo;
+                }
+
+                $local = HotfixEstado::ler();
+                $localAtivo = ($local['versao_base'] ?? null) === $versao && (int) ($local['revisao'] ?? 0) >= 1;
+            }
+
+            if ($localAtivo && (int) ($local['revisao'] ?? 0) > $alvoServidor['revisao']) {
+                return $this->resultado('erro', 'Não foi possível igualar a revisão do hotfix do servidor ('.$alvoServidor['revisao'].').');
+            }
+
+            if ($alvoServidor['sha256'] === null) {
+                return $this->resultado('aguardando_servidor', 'Servidor ainda não publicou a assinatura do hotfix aplicado.');
+            }
+
+            if ($localAtivo && ($local['sha256_pacote'] ?? null) === $alvoServidor['sha256']) {
+                return $this->resultado('ja_aplicado', 'Hotfix '.($local['id'] ?? '').' já aplicado (igual ao servidor).');
+            }
+        }
+
         $integridade = $this->buscarIntegridade($versao);
 
         if ($integridade === null) {
             return $this->resultado('sem_hotfix', 'Nenhum hotfix publicado para a versão '.$versao.'.');
+        }
+
+        if ($alvoServidor !== null && $integridade['sha256'] !== $alvoServidor['sha256']) {
+            return $this->resultado('aguardando_servidor', 'Pacote publicado difere do hotfix aplicado no servidor; a estação aguarda o servidor.');
         }
 
         $estado = HotfixEstado::ler();
@@ -197,6 +290,11 @@ final class HotfixService
         }
 
         $recusado = is_array($estado['recusado'] ?? null) ? $estado['recusado'] : [];
+
+        // Reversao manual pertence a quem a fez; se o servidor voltou a ter este pacote, a estacao acompanha.
+        if ($alvoServidor !== null && ($recusado['motivo'] ?? '') === 'revertido manualmente') {
+            $recusado = [];
+        }
 
         if (($recusado['sha256'] ?? null) === $integridade['sha256']) {
             $desde = strtotime((string) ($recusado['em'] ?? '')) ?: 0;
@@ -213,8 +311,12 @@ final class HotfixService
         }
 
         // Portal só é consultado quando existe pacote novo para esta instalação.
-        $negado = $agendado ? $this->negadoRecentemente($integridade['sha256'], $estado) : null;
-        $negado ??= $this->autorizarInstalacao($integridade['sha256']);
+        $negado = null;
+
+        if ($alvoServidor === null) {
+            $negado = $agendado ? $this->negadoRecentemente($integridade['sha256'], $estado) : null;
+            $negado ??= $this->autorizarInstalacao($integridade['sha256']);
+        }
 
         if ($negado !== null) {
             return $this->resultado('nao_autorizado', $negado);
@@ -916,24 +1018,7 @@ final class HotfixService
      */
     private function cnpjsEmpresasAtivas(): array
     {
-        $empresa = new Empresa;
-        $query = Empresa::query()->withoutGlobalScopes()->whereNotNull('cnpj')->where('cnpj', '!=', '');
-
-        if (Schema::hasColumn($empresa->getTable(), 'ativo')) {
-            $query->where(fn ($q) => $q->whereNull('ativo')->orWhere('ativo', true));
-        }
-
-        $cnpjs = [];
-
-        foreach ($query->pluck('cnpj') as $cnpj) {
-            $digitos = preg_replace('/\D/', '', (string) $cnpj) ?? '';
-
-            if (strlen($digitos) === 14) {
-                $cnpjs[] = $digitos;
-            }
-        }
-
-        return array_values(array_unique($cnpjs));
+        return AtualizacaoAutorizacao::cnpjsEmpresasAtivas();
     }
 
     private function atualizacaoOficialAtiva(): bool

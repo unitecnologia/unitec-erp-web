@@ -63,6 +63,23 @@ class PixCobranca extends Model
         return $this->belongsTo(Venda::class, 'venda_id');
     }
 
+    /**
+     * Cobrança Pix paga de um pedido do app (verdade do servidor, casada pelo uuid do pedido).
+     */
+    public static function pagaDoPedido(string $orderUuid): ?self
+    {
+        if ($orderUuid === '') {
+            return null;
+        }
+
+        return static::query()
+            ->where('order_uuid', $orderUuid)
+            ->where('origem', self::ORIGEM_PEDIDO)
+            ->where('status', self::STATUS_PAGO)
+            ->latest('id')
+            ->first();
+    }
+
     public function isPago(): bool
     {
         return $this->status === self::STATUS_PAGO;

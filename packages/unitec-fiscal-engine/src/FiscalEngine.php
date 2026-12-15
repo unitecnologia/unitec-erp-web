@@ -156,4 +156,10 @@ final class FiscalEngine
     {
         return $this->dfeDistribuidor->consultar($request);
     }
+
+    /** Relê um retorno de Distribuição DF-e já recebido (sem chamar a SEFAZ). */
+    public function reprocessarRetornoDistribuicaoDfe(string $retDistDFeInt): ConsultarDistribuicaoDfeResponse
+    {
+        return $this->dfeDistribuidor->reprocessarRetorno($retDistDFeInt);
+    }
 }

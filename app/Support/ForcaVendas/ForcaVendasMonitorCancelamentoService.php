@@ -43,6 +43,9 @@ final class ForcaVendasMonitorCancelamentoService
 
         $avancar('Validando pedido');
 
+        // Pedido reaberto no app (EM EDIÇÃO NO FV): o ERP não cancela até sincronizar ou cancelar a edição.
+        app(ForcaVendasEdicaoLockService::class)->assertNaoEmEdicaoFv($order);
+
         if ($order->situacao === ForcaVendasOrder::SITUACAO_CANCELADO) {
             throw new RuntimeException('Pedido já está cancelado.');
         }
@@ -121,6 +124,8 @@ final class ForcaVendasMonitorCancelamentoService
 
         $avancar('Validando pedido');
 
+        app(ForcaVendasEdicaoLockService::class)->assertNaoEmEdicaoFv($order);
+
         $venda = $order->venda_id ? Venda::query()->find($order->venda_id) : null;
 
         // Já reaberto (pendente + venda aberta): idempotente — não estorna de novo.
@@ -195,6 +200,8 @@ final class ForcaVendasMonitorCancelamentoService
                 throw new RuntimeException('Pedido não encontrado.');
             }
 
+            app(ForcaVendasEdicaoLockService::class)->assertNaoEmEdicaoFv($locked);
+
             if ($locked->situacao === ForcaVendasOrder::SITUACAO_PENDENTE) {
                 throw new RuntimeException('Pedido já está pendente.');
             }
@@ -249,6 +256,8 @@ final class ForcaVendasMonitorCancelamentoService
             if (! $locked instanceof ForcaVendasOrder) {
                 throw new RuntimeException('Pedido não encontrado.');
             }
+
+            app(ForcaVendasEdicaoLockService::class)->assertNaoEmEdicaoFv($locked);
 
             if ($locked->venda_id) {
                 throw new RuntimeException('Pedido mudou durante o cancelamento. Tente novamente.');

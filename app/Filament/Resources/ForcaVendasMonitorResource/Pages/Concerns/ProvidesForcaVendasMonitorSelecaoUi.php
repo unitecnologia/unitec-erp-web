@@ -16,6 +16,7 @@ use App\Support\Erp\Nfce\NfceRegularizacaoService;
 use App\Support\Erp\Nfe\NfeClienteCadastro;
 use App\Support\Erp\Nfe\NfeVendaMercadoriaService;
 use App\Support\Fiscal\VendaFiscalLock;
+use App\Support\ForcaVendas\ForcaVendasEdicaoLockService;
 use App\Support\ForcaVendas\ForcaVendasFaturamentoService;
 use App\Support\ForcaVendas\ForcaVendasMargemVendaCalculator;
 use Illuminate\Database\Eloquent\Builder;
@@ -789,6 +790,37 @@ trait ProvidesForcaVendasMonitorSelecaoUi
         return [
             'enabled' => true,
             'title' => 'Reabrir o pedido selecionado (volta para Pendente).',
+        ];
+    }
+
+    /**
+     * Botão "Liberar edição FV": só aparece para administrador, com um único pedido marcado
+     * que esteja EM EDIÇÃO NO FV (nada é exibido nem consultado nos demais casos).
+     *
+     * @return array{enabled: bool, title: string}|null
+     */
+    #[Computed]
+    public function liberarEdicaoFvEstado(): ?array
+    {
+        if (! auth()->user()?->is_admin || count($this->selecionados) !== 1) {
+            return null;
+        }
+
+        if (! app(ForcaVendasEdicaoLockService::class)->colunasDisponiveis()) {
+            return null;
+        }
+
+        $order = ForcaVendasMonitorResource::ordersQuery()
+            ->whereKey((int) $this->selecionados[0])
+            ->first();
+
+        if (! $order instanceof ForcaVendasOrder || ! ForcaVendasMonitorResource::emEdicaoFv($order)) {
+            return null;
+        }
+
+        return [
+            'enabled' => true,
+            'title' => 'Liberar o bloqueio EM EDIÇÃO NO FV deste pedido (a edição não enviada pelo aparelho será descartada).',
         ];
     }
 

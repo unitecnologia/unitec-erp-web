@@ -20,6 +20,10 @@
 /auth.json
 /node_modules
 /services/erp-whatsapp-gateway/node_modules
+/services/erp-whatsapp-gateway/gateway-deps.zip
+/services/erp-whatsapp-gateway/gateway-deps.json
+/services/erp-whatsapp-gateway/.stg
+/services/erp-whatsapp-gateway/.node_modules-falhou
 /tools/node
 /public/build
 /public/fonts-manifest.dev.json

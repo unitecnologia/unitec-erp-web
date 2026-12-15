@@ -10,6 +10,7 @@ use App\Support\Erp\ErpAccess;
 use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\ErpTimezone;
+use App\Support\ForcaVendas\ForcaVendasEdicaoLockService;
 use BackedEnum;
 use Illuminate\Database\Eloquent\Builder;
 use Filament\Resources\Resource;
@@ -154,16 +155,22 @@ class ForcaVendasMonitorResource extends Resource
                 TextColumn::make('situacao')
                     ->label('Status')
                     ->badge()
-                    ->formatStateUsing(fn (ForcaVendasOrder $record): string => self::isTiktokShop($record)
-                        ? self::statusTiktok($record)['label']
-                        : $record->situacaoLabel())
-                    ->color(fn (ForcaVendasOrder $record): string => self::isTiktokShop($record)
-                        ? self::statusTiktok($record)['color']
-                        : $record->situacaoColor())
+                    ->formatStateUsing(fn (ForcaVendasOrder $record): string => self::emEdicaoFv($record)
+                        ? ForcaVendasEdicaoLockService::LABEL
+                        : (self::isTiktokShop($record)
+                            ? self::statusTiktok($record)['label']
+                            : $record->situacaoLabel()))
+                    ->color(fn (ForcaVendasOrder $record): string => self::emEdicaoFv($record)
+                        ? 'warning'
+                        : (self::isTiktokShop($record)
+                            ? self::statusTiktok($record)['color']
+                            : $record->situacaoColor()))
                     // Só pedidos TikTok: motivo/situação na plataforma ao passar o mouse (nada muda nas demais origens).
-                    ->tooltip(fn (ForcaVendasOrder $record): ?string => self::isTiktokShop($record)
-                        ? self::statusTiktok($record)['detalhe']
-                        : null)
+                    ->tooltip(fn (ForcaVendasOrder $record): ?string => self::emEdicaoFv($record)
+                        ? 'Pedido reaberto no aplicativo Força de Vendas. Cancelamento, reabertura, edição e faturamento ficam bloqueados até sincronizar ou cancelar a edição no app. Status no ERP: '.$record->situacaoLabel()
+                        : (self::isTiktokShop($record)
+                            ? self::statusTiktok($record)['detalhe']
+                            : null))
                     ->alignCenter(),
                 ViewColumn::make('local')
                     ->label('Local')
@@ -315,6 +322,16 @@ class ForcaVendasMonitorResource extends Resource
         return [
             'index' => Pages\ListForcaVendasMonitor::route('/'),
         ];
+    }
+
+    /**
+     * Pedido reaberto no App Força de Vendas (bloqueio persistente EM EDIÇÃO NO FV).
+     * Só apresentação: a situação interna do pedido não muda.
+     */
+    public static function emEdicaoFv(ForcaVendasOrder $record): bool
+    {
+        return (bool) $record->em_edicao_fv
+            && ! in_array($record->situacao, [ForcaVendasOrder::SITUACAO_CANCELADO, ForcaVendasOrder::SITUACAO_FATURADO], true);
     }
 
     public static function plataformaLabel(ForcaVendasOrder $record): string

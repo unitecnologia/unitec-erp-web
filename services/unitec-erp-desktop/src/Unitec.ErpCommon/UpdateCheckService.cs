@@ -126,6 +126,25 @@ public static class UpdateCheckService
 
     public static void CheckAndDownload(string appPath)
     {
+        // Estacao nunca consulta o GitHub por conta propria: acompanha exatamente a versao
+        // aplicada no servidor (ver StationFollow). Evita baixar versao que o servidor nao aplicou.
+        if (ErpNode.IsStation(appPath))
+        {
+            if (ErpNode.ShouldLog("update-estacao", TimeSpan.FromHours(6)))
+            {
+                DesktopLog.Write(appPath, "UpdateCheck: estacao acompanha o servidor — sem consulta propria.");
+            }
+
+            return;
+        }
+
+        // Portal e a autoridade: sem liberacao (bloqueado/hotfix/offline) nao baixa nada.
+        if (!IsOfficialUpdateAllowedByPortal(appPath, out var motivo))
+        {
+            DesktopLog.Write(appPath, "UpdateCheck: nao baixa — " + motivo);
+            return;
+        }
+
         var zipUrl = ResolveZipUrl(appPath);
         DesktopLog.Write(appPath, "UpdateCheck: canal ZIP " + zipUrl);
 
@@ -146,7 +165,185 @@ public static class UpdateCheckService
             return;
         }
 
-        var expected = FetchIntegrity(appPath, zipUrl);
+        DownloadAndExtract(appPath, zipUrl, remoteVersion);
+    }
+
+    /// <summary>
+    /// Estacao: chamada pelo servico enquanto existir o arquivo-sinal gravado pelo PHP
+    /// (storage/app/private/update-now.flag, JSON {"versao": "..."}). Baixa somente se o canal
+    /// oficial estiver exatamente na versao que o servidor aplicou. Sem autorizacao propria:
+    /// a liberacao do portal ja foi verificada pelo servidor.
+    /// Retorna true quando nao ha mais nada a fazer (sinal consumido).
+    /// </summary>
+    public static bool StationFollow(string appPath)
+    {
+        var flag = StationFlagPath(appPath);
+        if (!File.Exists(flag))
+        {
+            return true;
+        }
+
+        string? target = null;
+        string? pkgUrl = null, pkgSha = null, pkgToken = null;
+        long pkgSize = 0;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(flag));
+            if (doc.RootElement.TryGetProperty("versao", out var v))
+            {
+                target = v.GetString()?.Trim();
+            }
+
+            if (doc.RootElement.TryGetProperty("pacote", out var p) && p.ValueKind == JsonValueKind.Object)
+            {
+                pkgUrl = p.TryGetProperty("url", out var u) ? u.GetString() : null;
+                pkgSha = p.TryGetProperty("sha256", out var s) ? s.GetString()?.ToLowerInvariant() : null;
+                pkgToken = p.TryGetProperty("token", out var t) ? t.GetString() : null;
+                pkgSize = p.TryGetProperty("size", out var z) && z.TryGetInt64(out var zz) ? zz : 0;
+            }
+        }
+        catch
+        {
+            // sinal ilegivel: descarta; o PHP grava de novo no proximo minuto se ainda for preciso.
+        }
+
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            TryDeleteFile(flag);
+            return true;
+        }
+
+        var installed = ReadInstalledVersion(appPath) ?? "0";
+        if (CompareVersions(target, installed) <= 0 || IsAtualizacaoReady(appPath, target))
+        {
+            TryDeleteFile(flag);
+            return true;
+        }
+
+        var hasPkg = !string.IsNullOrWhiteSpace(pkgUrl) && !string.IsNullOrWhiteSpace(pkgToken)
+            && pkgSha is { Length: 64 } && pkgSize > 1024;
+
+        // 1) Pacote EXATO que o servidor aplicou (mesmo SHA256 gravado no banco), direto do servidor.
+        if (hasPkg)
+        {
+            try
+            {
+                DesktopLog.Write(appPath, $"UpdateCheck(estacao): baixando {target} do servidor (pacote exato)");
+                DownloadAndExtract(appPath, pkgUrl!, target, new Integrity(pkgSha!, pkgSize), pkgToken, target);
+                TryDeleteFile(flag);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                DesktopLog.Write(appPath, "UpdateCheck(estacao): servidor nao entregou o pacote — " + ex.Message);
+            }
+        }
+
+        // 2) Canal oficial, so se ele estiver exatamente na versao do servidor (e, quando conhecido, no mesmo SHA256).
+        var zipUrl = ResolveZipUrl(appPath);
+        var remote = ResolveRemoteVersion(appPath, zipUrl);
+        if (string.IsNullOrWhiteSpace(remote))
+        {
+            DesktopLog.Write(appPath, "UpdateCheck(estacao): versao remota indisponivel — tenta de novo depois.");
+            return false;
+        }
+
+        if (CompareVersions(remote, target) != 0)
+        {
+            DesktopLog.Write(appPath,
+                $"UpdateCheck(estacao): canal em {remote}, servidor em {target} — aguardando o pacote do servidor.");
+            return false;
+        }
+
+        var channel = FetchIntegrity(appPath, zipUrl);
+        if (hasPkg && !string.Equals(channel.Sha256, pkgSha, StringComparison.OrdinalIgnoreCase))
+        {
+            DesktopLog.Write(appPath,
+                "UpdateCheck(estacao): canal na mesma versao, mas com pacote diferente do aplicado no servidor — aguardando.");
+            return false;
+        }
+
+        DesktopLog.Write(appPath, $"UpdateCheck(estacao): baixando {remote} (versao aplicada no servidor)");
+        DownloadAndExtract(appPath, zipUrl, remote, channel, null, target);
+        TryDeleteFile(flag);
+        return true;
+    }
+
+    public static void StationFollowAsync(string appPath, Action<bool>? done = null)
+    {
+        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            var ok = false;
+            try
+            {
+                ok = StationFollow(appPath);
+            }
+            catch (Exception ex)
+            {
+                DesktopLog.Write(appPath, "UpdateCheck(estacao) erro: " + ex.Message);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _running, 0);
+                done?.Invoke(ok);
+            }
+        });
+    }
+
+    public static string StationFlagPath(string appPath)
+        => Path.Combine(appPath, "storage", "app", "private", "update-now.flag");
+
+    /// <summary>
+    /// Pergunta ao PHP (unitec:atualizacao-permitida) se o portal libera a atualizacao oficial para
+    /// todas as empresas ativas. Fail-closed: qualquer falha, timeout ou portal offline = nao baixa.
+    /// </summary>
+    private static bool IsOfficialUpdateAllowedByPortal(string appPath, out string motivo)
+    {
+        motivo = string.Empty;
+        try
+        {
+            var php = ErpPaths.ResolvePhpExe(appPath);
+            using var proc = ProcessHelper.StartHidden(php, "artisan unitec:atualizacao-permitida", appPath);
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            var stderr = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(120_000))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                motivo = "verificacao do portal excedeu o tempo.";
+                return false;
+            }
+
+            if (proc.ExitCode == 0)
+            {
+                return true;
+            }
+
+            var text = (stdout.GetAwaiter().GetResult() + " " + stderr.GetAwaiter().GetResult())
+                .Replace("\r", " ").Replace("\n", " ").Trim();
+            motivo = "portal nao liberou (exit " + proc.ExitCode + ") " + (text.Length > 300 ? text[..300] : text);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            motivo = "falha ao consultar o portal: " + ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Baixa (retomavel), valida SHA256+tamanho e extrai em atualizacao/. Para o servidor, o ZIP validado fica
+    /// retido em storage/app/private/updates/pacote-servidor/ para as estacoes baixarem o pacote EXATO.
+    /// <paramref name="preset"/>/<paramref name="bearer"/>: download do pacote do servidor (assinatura vem do banco).
+    /// </summary>
+    private static void DownloadAndExtract(string appPath, string zipUrl, string? remoteVersion,
+        Integrity? preset = null, string? bearer = null, string? requiredVersion = null)
+    {
+        var expected = preset ?? FetchIntegrity(appPath, zipUrl);
         DesktopLog.Write(appPath,
             $"UpdateCheck: baixando ZIP (size={expected.Size}, sha={expected.Sha256[..12]}…) remoto={remoteVersion ?? "?"}");
 
@@ -155,8 +352,17 @@ public static class UpdateCheckService
         var partial = Path.Combine(updatesDir, "Unitec-ERP-Update.zip.partial");
         var zipPath = Path.Combine(updatesDir, "Unitec-ERP-Update.zip");
 
-        DownloadResumable(appPath, zipUrl, partial, expected);
-        AssertIntegrity(partial, expected);
+        DownloadResumable(appPath, zipUrl, partial, expected, bearer);
+        try
+        {
+            AssertIntegrity(partial, expected);
+        }
+        catch
+        {
+            // Parcial corrompido nunca e reaproveitado: a proxima tentativa recomeca do zero.
+            TryDeleteFile(partial);
+            throw;
+        }
 
         if (File.Exists(zipPath))
         {
@@ -168,11 +374,78 @@ public static class UpdateCheckService
         DesktopLog.Write(appPath, "UpdateCheck: ZIP OK — extraindo para atualizacao/");
         var extractedVersion = ExtractZipToAtualizacao(appPath, zipPath);
 
+        if (!string.IsNullOrWhiteSpace(requiredVersion)
+            && !string.Equals(extractedVersion, requiredVersion, StringComparison.OrdinalIgnoreCase))
+        {
+            // Nunca deixa uma versao diferente da autorizada pronta para o login aplicar.
+            try { ClearAtualizacaoContents(AtualizacaoDir(appPath)); } catch { /* ignore */ }
+            TryDeleteFile(zipPath);
+            throw new InvalidOperationException(
+                $"Pacote contem {extractedVersion ?? "?"}, esperado {requiredVersion}.");
+        }
+
+        if (ErpNode.IsServer(appPath))
+        {
+            RetainServerPackage(appPath, zipPath, extractedVersion, expected);
+        }
+
         TryDeleteFile(zipPath);
         TryDeleteFile(partial);
 
         DesktopLog.Write(appPath,
             $"UpdateCheck: atualizacao/ COMPLETA v{extractedVersion ?? remoteVersion ?? "ok"} (ZIP removido)");
+    }
+
+    /// <summary>
+    /// Servidor: guarda o ZIP validado + {versao, sha256, size}. Mantem so a versao instalada e a recem-baixada.
+    /// Falha aqui nao derruba a atualizacao (as estacoes cairiam no canal oficial).
+    /// </summary>
+    private static void RetainServerPackage(string appPath, string zipPath, string? version, Integrity integrity)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(version) || version == "desconhecida")
+            {
+                return;
+            }
+
+            var dir = Path.Combine(appPath, "storage", "app", "private", "updates", "pacote-servidor");
+            Directory.CreateDirectory(dir);
+            var safe = Regex.Replace(version, @"[^0-9A-Za-z._-]", "");
+            var target = Path.Combine(dir, $"Unitec-ERP-Update-{safe}.zip");
+            var meta = target + ".json";
+
+            File.Copy(zipPath, target + ".tmp", overwrite: true);
+            File.Move(target + ".tmp", target, overwrite: true);
+            var json = JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["versao"] = version,
+                ["sha256"] = integrity.Sha256,
+                ["size"] = integrity.Size,
+                ["retido_em"] = DateTime.UtcNow.ToString("O"),
+            });
+            File.WriteAllText(meta, json, new UTF8Encoding(false));
+
+            var installed = ReadInstalledVersion(appPath) ?? "";
+            foreach (var f in Directory.GetFiles(dir, "Unitec-ERP-Update-*.zip"))
+            {
+                var name = Path.GetFileNameWithoutExtension(f).Replace("Unitec-ERP-Update-", "");
+                if (string.Equals(name, safe, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, installed, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                TryDeleteFile(f);
+                TryDeleteFile(f + ".json");
+            }
+
+            DesktopLog.Write(appPath, $"UpdateCheck: pacote {version} retido para as estacoes.");
+        }
+        catch (Exception ex)
+        {
+            DesktopLog.Write(appPath, "UpdateCheck: nao reteve o pacote do servidor — " + ex.Message);
+        }
     }
 
     /// <summary>
@@ -377,7 +650,8 @@ public static class UpdateCheckService
         return new Integrity(sha256, size);
     }
 
-    private static void DownloadResumable(string appPath, string url, string partialPath, Integrity expected)
+    private static void DownloadResumable(string appPath, string url, string partialPath, Integrity expected,
+        string? bearer = null)
     {
         long existing = 0;
         if (File.Exists(partialPath))
@@ -402,6 +676,11 @@ public static class UpdateCheckService
         }
 
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrWhiteSpace(bearer))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        }
+
         if (existing > 0)
         {
             req.Headers.Range = new RangeHeaderValue(existing, null);
@@ -414,7 +693,7 @@ public static class UpdateCheckService
             // Servidor ignorou Range — recomeça
             TryDeleteFile(partialPath);
             existing = 0;
-            DownloadResumable(appPath, url, partialPath, expected);
+            DownloadResumable(appPath, url, partialPath, expected, bearer);
             return;
         }
 

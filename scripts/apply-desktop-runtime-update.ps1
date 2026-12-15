@@ -179,6 +179,55 @@ function Test-HealthVersion([string]$Body, [string]$Expected) {
     }
 }
 
+function Get-TreeCopyMismatches([string]$SourceRoot, [string]$TargetRoot) {
+    # Confere arquivo a arquivo (tamanho + SHA256) se o destino ficou identico ao pendente.
+    $problems = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $SourceRoot)) {
+        return @()
+    }
+    $base = (Get-Item -LiteralPath $SourceRoot).FullName.TrimEnd('\')
+    Get-ChildItem -LiteralPath $SourceRoot -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+        $rel = $_.FullName.Substring($base.Length).TrimStart('\')
+        $dest = Join-Path $TargetRoot $rel
+        if (-not (Test-Path -LiteralPath $dest)) {
+            $problems.Add("ausente: $rel")
+            return
+        }
+        if ((Get-Item -LiteralPath $dest).Length -ne $_.Length) {
+            $problems.Add("tamanho diferente: $rel")
+            return
+        }
+        $a = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        $b = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+        if ($a -ne $b) {
+            $problems.Add("sha256 diferente: $rel")
+        }
+    }
+    return @($problems)
+}
+
+function Restore-RuntimeBackup {
+    # Desfaz copia parcial: devolve bin\ e tools\frankenphp\ do backup e religa o servico.
+    try {
+        if ($script:backupDirUsed -and (Test-Path (Join-Path $script:backupDirUsed 'bin'))) {
+            Copy-Item (Join-Path $script:backupDirUsed 'bin\*') $targetBin -Force -Recurse -ErrorAction SilentlyContinue
+            Write-Log 'rollback: bin restaurado do backup'
+        }
+        if ($script:backupDirUsed -and (Test-Path (Join-Path $script:backupDirUsed 'frankenphp'))) {
+            Copy-Item (Join-Path $script:backupDirUsed 'frankenphp\*') $targetFranken -Force -Recurse -ErrorAction SilentlyContinue
+            Write-Log 'rollback: frankenphp restaurado do backup'
+        }
+        Start-Service -Name $serviceName -ErrorAction SilentlyContinue
+        & sc.exe start $serviceName | Out-Null
+    } catch {
+        Write-Log ("rollback falhou: {0}" -f $_.Exception.Message)
+    }
+}
+
+$script:backupDirUsed = ''
+$script:copyPhaseStarted = $false
+$script:copyPhaseDone = $false
+
 function Clear-PendingFolder {
     # Da tempo ao PHP (poll ~500ms) ler completed no pending\status.json legado
     # antes de apagar a pasta. O status persistente em framework\ ja foi gravado.
@@ -266,21 +315,26 @@ try {
 
     $backupDir = Join-Path $AppPath ('storage\backups\desktop-service-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     if (Test-Path $targetBin) {
-        New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $backupDir 'bin') -Force | Out-Null
         Copy-Item (Join-Path $targetBin '*') (Join-Path $backupDir 'bin') -Force -Recurse -ErrorAction SilentlyContinue
         Write-Log "backup bin -> $backupDir\bin"
     }
     if (Test-Path $targetFranken) {
-        New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $backupDir 'frankenphp') -Force | Out-Null
         Copy-Item (Join-Path $targetFranken '*') (Join-Path $backupDir 'frankenphp') -Force -Recurse -ErrorAction SilentlyContinue
         Write-Log "backup frankenphp -> $backupDir\frankenphp"
     }
 
     Write-Status -State 'running' -Message 'Copiando FrankenPHP e binarios pendentes.'
 
+    $script:backupDirUsed = $backupDir
+    $script:copyPhaseStarted = $true
+
+    $frankenCopied = $false
     if (Test-Path (Join-Path $pendingFranken 'frankenphp.exe')) {
         New-Item -ItemType Directory -Path $targetFranken -Force | Out-Null
         Copy-Item (Join-Path $pendingFranken '*') $targetFranken -Force -Recurse
+        $frankenCopied = $true
         Write-Log "frankenphp aplicado de $pendingFranken"
     } else {
         Write-Log 'frankenphp pendente ausente - mantendo tools\frankenphp atual'
@@ -293,6 +347,19 @@ try {
     if (-not (Test-Path $serverExe)) {
         throw "Falha ao instalar $serverExe."
     }
+
+    # Garantia de que os binarios C# (e o FrankenPHP) realmente foram trocados: confere SHA256 do
+    # destino contra o pendente. Qualquer divergencia aborta e restaura o backup (nunca fica meio-termo).
+    Write-Status -State 'running' -Message 'Verificando integridade dos binarios copiados.'
+    $mismatch = @(Get-TreeCopyMismatches -SourceRoot $pendingBin -TargetRoot $targetBin)
+    if ($frankenCopied) {
+        $mismatch += @(Get-TreeCopyMismatches -SourceRoot $pendingFranken -TargetRoot $targetFranken)
+    }
+    if ($mismatch.Count -gt 0) {
+        throw ('Verificacao SHA256 falhou apos copiar binarios: ' + (($mismatch | Select-Object -First 5) -join '; '))
+    }
+    Write-Log 'verificacao SHA256 dos binarios: OK'
+    $script:copyPhaseDone = $true
 
     $binPath = "`"$serverExe`""
     if ($service) {
@@ -362,6 +429,11 @@ try {
 } catch {
     $msg = $_.Exception.Message
     Write-Log ("FALHA: {0}" -f $msg)
+    if ($script:copyPhaseStarted -and -not $script:copyPhaseDone) {
+        # Falhou na copia/verificacao: volta aos binarios anteriores e religa o servico.
+        Restore-RuntimeBackup
+        $msg = $msg + ' (binarios anteriores restaurados)'
+    }
     Write-Status -State 'failed' -Message $msg
     exit 1
 }

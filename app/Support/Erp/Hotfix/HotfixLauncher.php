@@ -4,6 +4,7 @@ namespace App\Support\Erp\Hotfix;
 
 use App\Support\Erp\ErpUpdateProcessLauncher;
 use App\Support\Erp\License\LicencaSnapshot;
+use App\Support\Erp\Node\NodeRole;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 
@@ -19,16 +20,19 @@ final class HotfixLauncher
     public static function aposLogin(?string $cnpj, ?LicencaSnapshot $snapshot): void
     {
         try {
-            $cnpj = preg_replace('/\D/', '', (string) $cnpj) ?? '';
+            // Estacao: acompanha o hotfix do servidor; a autorizacao do portal e centralizada la.
+            if (! NodeRole::estacao()) {
+                $cnpj = preg_replace('/\D/', '', (string) $cnpj) ?? '';
 
-            if (strlen($cnpj) !== 14 || $snapshot === null) {
-                return;
-            }
+                if (strlen($cnpj) !== 14 || $snapshot === null) {
+                    return;
+                }
 
-            HotfixEstado::lembrarPermissao($cnpj, $snapshot->modoAtualizacao);
+                HotfixEstado::lembrarPermissao($cnpj, $snapshot->modoAtualizacao);
 
-            if (! $snapshot->permiteHotfix() || ! $snapshot->isAllowed()) {
-                return;
+                if (! $snapshot->permiteHotfix() || ! $snapshot->isAllowed()) {
+                    return;
+                }
             }
 
             $desde = HotfixEstado::segundosDesdeUltimaVerificacao();

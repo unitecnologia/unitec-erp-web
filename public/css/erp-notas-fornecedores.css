@@ -188,8 +188,9 @@
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(3),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(3) {
-    width: 5.25rem;
-    max-width: 5.5rem;
+    width: 5.25rem !important;
+    min-width: 5.25rem !important;
+    max-width: 5.5rem !important;
 }
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-nome .fi-ta-col {
@@ -264,8 +265,10 @@
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(8),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-nsu,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-nsu {
-    width: 4.75rem;
-    max-width: 5.25rem;
+    /* Sobrescreve regra da NF-e (46ch no 8º filho) */
+    width: 4.75rem !important;
+    min-width: 4.75rem !important;
+    max-width: 5.25rem !important;
 }
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(9),
@@ -274,16 +277,19 @@
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-situacao,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-status,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-status {
-    width: 6.25rem;
-    max-width: 6.75rem;
+    /* Sobrescreve regra da NF-e (17ch no 9º filho) */
+    width: 6.25rem !important;
+    min-width: 6.25rem !important;
+    max-width: 6.75rem !important;
 }
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(10),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(10),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-total,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-total {
-    width: 6.75rem;
-    max-width: 7.25rem;
+    width: 6.75rem !important;
+    min-width: 6.75rem !important;
+    max-width: 7.25rem !important;
 }
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-total .fi-ta-col {

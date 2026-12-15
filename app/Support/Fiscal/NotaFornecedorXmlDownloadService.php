@@ -25,6 +25,9 @@ final class NotaFornecedorXmlDownloadService
 
     private const CODIGOS_CIENCIA_OK = ['135', '136', '573', '650'];
 
+    /** Motivo pelo qual a busca no lote foi pulada (espera de 1 hora, consulta em andamento, bloqueio). */
+    private ?string $avisoLoteIndisponivel = null;
+
     public function __construct(
         private readonly FiscalEngine $engine = new FiscalEngine(),
         private readonly XmlSigner $signer = new XmlSigner(),
@@ -33,6 +36,7 @@ final class NotaFornecedorXmlDownloadService
 
     public function ensureProcNfe(NotaFornecedor $nota, Empresa $empresa): NotaFornecedor
     {
+        $this->avisoLoteIndisponivel = null;
         $nota->refresh();
 
         if ($this->hasItens($nota->xml)) {
@@ -53,7 +57,7 @@ final class NotaFornecedorXmlDownloadService
             throw new FiscalEngineException('Nota sem chave de acesso válida para baixar o XML.');
         }
 
-        $xml = $this->consultarXmlPorChave($empresa, $certificate, $tpAmb, $cUfAutor, $chave);
+        $xml = $this->consultarXmlPorChave($empresa, $parametros, $certificate, $tpAmb, $cUfAutor, $chave);
 
         if ($this->hasItens($xml)) {
             return $this->persistXml($nota, $xml);
@@ -87,13 +91,15 @@ final class NotaFornecedorXmlDownloadService
             throw $exception;
         }
 
-        $xml = $this->consultarXmlPorChave($empresa, $certificate, $tpAmb, $cUfAutor, $chave);
+        $xml = $this->consultarXmlPorChave($empresa, $parametros, $certificate, $tpAmb, $cUfAutor, $chave);
 
         if ($this->hasItens($xml)) {
             return $this->persistXml($nota, $xml);
         }
 
-        $xml = $this->buscarProcNfeNoLote($empresa, $parametros, $certificate, $tpAmb, $cUfAutor, $chave);
+        // Recuperação pelo lote (distNSU) usa o mesmo controle da Consulta Lote: grava os documentos
+        // recebidos e avança o NSU. Em espera de 1 hora ela não consulta a SEFAZ.
+        $xml = $this->buscarProcNfeNoLote($nota, $empresa, $parametros, $chave);
 
         if ($this->hasItens($xml)) {
             return $this->persistXml($nota, $xml);
@@ -101,7 +107,8 @@ final class NotaFornecedorXmlDownloadService
 
         throw new FiscalEngineException(
             'A SEFAZ ainda não liberou o XML completo desta NF-e. '
-            .'Aguarde alguns minutos e tente novamente, ou use Consulta por Chave (F2).',
+            .'Aguarde alguns minutos e tente novamente, ou use Consulta por Chave (F2).'
+            .($this->avisoLoteIndisponivel !== null ? ' '.$this->avisoLoteIndisponivel : ''),
         );
     }
 
@@ -131,18 +138,25 @@ final class NotaFornecedorXmlDownloadService
 
     private function consultarXmlPorChave(
         Empresa $empresa,
+        VendasParametro $parametros,
         Certificate $certificate,
         int $tpAmb,
         string $cUfAutor,
         string $chave,
     ): ?string {
-        $response = $this->engine->consultarDistribuicaoDfe(new ConsultarDistribuicaoDfeRequest(
-            certificate: $certificate,
-            cnpj: (string) $empresa->cnpj,
-            cUfAutor: $cUfAutor,
-            tpAmb: $tpAmb,
-            chave: $chave,
-        ));
+        // Consulta pontual (consChNFe): trava do CNPJ, bloqueio 656 e limite de 20/hora.
+        $response = DistribuicaoDfeControle::executar(
+            $empresa,
+            $parametros,
+            DistribuicaoDfeConfig::TIPO_CHAVE,
+            fn () => $this->engine->consultarDistribuicaoDfe(new ConsultarDistribuicaoDfeRequest(
+                certificate: $certificate,
+                cnpj: (string) $empresa->cnpj,
+                cUfAutor: $cUfAutor,
+                tpAmb: $tpAmb,
+                chave: $chave,
+            )),
+        );
 
         foreach ($response->documentos as $documento) {
             if ($documento->chave === $chave && $this->hasItens($documento->xml)) {
@@ -156,46 +170,37 @@ final class NotaFornecedorXmlDownloadService
             }
         }
 
-        return $response->documentos[0]->xml ?? null;
-    }
-
-    private function buscarProcNfeNoLote(
-        Empresa $empresa,
-        VendasParametro $parametros,
-        Certificate $certificate,
-        int $tpAmb,
-        string $cUfAutor,
-        string $chave,
-    ): ?string {
-        $ultNsu = DistribuicaoDfeConfig::ultimoNsu($parametros);
-
-        for ($i = 0; $i < 3; $i++) {
-            $response = $this->engine->consultarDistribuicaoDfe(new ConsultarDistribuicaoDfeRequest(
-                certificate: $certificate,
-                cnpj: (string) $empresa->cnpj,
-                cUfAutor: $cUfAutor,
-                tpAmb: $tpAmb,
-                ultNsu: $ultNsu,
-            ));
-
-            // NSU só avança em memória nesta busca. Persistir aqui faria a Consulta Lote pular as outras NF-e.
-            $ultNsu = $response->ultNsu;
-
-            foreach ($response->documentos as $documento) {
-                if ($documento->chave === $chave && $this->hasItens($documento->xml)) {
-                    return $documento->xml;
-                }
-            }
-
-            if ($response->statusCodigo === DistribuicaoDfeMensagens::CSTAT_SEM_DOCUMENTOS
-                || ! $response->possuiMaisDocumentos()) {
-                break;
-            }
-        }
-
+        // Sem documento da chave consultada: nunca usa outro documento devolvido pela SEFAZ.
         return null;
     }
 
+    /**
+     * Procura o procNFe pelo lote oficial. Usa {@see DistribuicaoDfeService::consultarLote()}
+     * (trava, espera de 1 hora, NSU sequencial e gravação segura), no máximo 3 blocos.
+     * Se a espera estiver em vigor, a SEFAZ não é consultada e segue a mensagem final.
+     */
+    private function buscarProcNfeNoLote(
+        NotaFornecedor $nota,
+        Empresa $empresa,
+        VendasParametro $parametros,
+        string $chave,
+    ): ?string {
+        try {
+            (new DistribuicaoDfeService($this->engine))->consultarLote($empresa, $parametros, 3);
+        } catch (FiscalEngineException $exception) {
+            if (! DistribuicaoDfeMensagens::isBloqueioLocalException($exception)) {
+                throw $exception;
+            }
+
+            $this->avisoLoteIndisponivel = $exception->getMessage();
+
+            return null;
+        }
+
+        $nota->refresh();
+
+        return $this->hasItens($nota->xml) ? (string) $nota->xml : null;
+    }
     private function enviarCiencia(
         Empresa $empresa,
         Certificate $certificate,
@@ -343,6 +348,18 @@ final class NotaFornecedorXmlDownloadService
 
     private function persistXml(NotaFornecedor $nota, string $xml): NotaFornecedor
     {
+        // O XML só é vinculado à nota se for da mesma chave de acesso.
+        $chaveNota = preg_replace('/\D/', '', (string) $nota->chave) ?? '';
+        $chaveXml = preg_match('/<infNFe\b[^>]*\bId=["\']NFe(\d{44})["\']/', $xml, $m) === 1 ? $m[1] : '';
+
+        if ($chaveXml === '' && preg_match('/<chNFe>\s*(\d{44})\s*<\/chNFe>/', $xml, $m) === 1) {
+            $chaveXml = $m[1];
+        }
+
+        if ($chaveNota === '' || $chaveXml !== $chaveNota) {
+            throw new FiscalEngineException('O XML recebido não corresponde à chave de acesso desta nota e não foi gravado.');
+        }
+
         $nota->forceFill(['xml' => $xml])->save();
         $nota = $nota->fresh() ?? $nota;
 

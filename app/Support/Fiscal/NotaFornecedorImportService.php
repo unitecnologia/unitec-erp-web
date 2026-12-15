@@ -7,6 +7,7 @@ use App\Models\NotaFornecedor;
 use App\Support\ContadorCloud\ContadorCloudPortalHookService;
 use App\Support\Erp\NotaFornecedor\NotaFornecedorItensSyncService;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Unitec\FiscalEngine\Dto\DfeResumoNfe;
 
 final class NotaFornecedorImportService
@@ -20,12 +21,19 @@ final class NotaFornecedorImportService
             throw new \InvalidArgumentException('Documento sem chave de acesso.');
         }
 
+        // Uma gravação por NF-e e empresa por vez (evita nota duplicada por chamadas simultâneas).
+        return Cache::lock('nf-forn-import:'.(int) $empresa->id.':'.$documento->chave, 20)
+            ->block(5, fn (): array => $this->importarResumoComTrava($documento, $empresa, $syncImmediate));
+    }
+
+    /**
+     * @return array{nota: NotaFornecedor, criada: bool}
+     */
+    private function importarResumoComTrava(DfeResumoNfe $documento, Empresa $empresa, bool $syncImmediate): array
+    {
         $existente = NotaFornecedor::query()
             ->where('chave', $documento->chave)
-            ->where(function ($query) use ($empresa): void {
-                $query->where('empresa_id', $empresa->id)
-                    ->orWhereNull('empresa_id');
-            })
+            ->daEmpresa((int) $empresa->id)
             ->orderByRaw('empresa_id IS NULL')
             ->first();
 

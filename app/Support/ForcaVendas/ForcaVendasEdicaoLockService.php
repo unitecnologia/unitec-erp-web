@@ -4,6 +4,7 @@ namespace App\Support\ForcaVendas;
 
 use App\Models\ForcaVendasOrder;
 use App\Models\User;
+use App\Support\Erp\Audit\ErpOperacaoLogService;
 use App\Support\Erp\EmpresaParametros;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -151,6 +152,10 @@ class ForcaVendasEdicaoLockService
                 ];
             }
 
+            // Sem alterar updated_at: o bloqueio já volta na resposta do lock e o ETag do pull
+            // (usa o maior updated_at) não pode mudar no meio da edição, senão o app baixa o
+            // catálogo inteiro de novo enquanto o vendedor edita e quando ele salva.
+            $order->timestamps = false;
             $order->forceFill([
                 'em_edicao_fv' => true,
                 'em_edicao_fv_at' => now(),
@@ -219,23 +224,93 @@ class ForcaVendasEdicaoLockService
             return;
         }
 
+        // Sem o bloqueio deste aparelho a edição está obsoleta (liberada pelo administrador,
+        // cancelada ou de outro aparelho): nunca é aplicada, e o app a descarta.
+        if (! $order->em_edicao_fv) {
+            throw new ForcaVendasEdicaoLiberadaException(
+                'Edição liberada no ERP: o documento não está mais bloqueado para edição no Força de Vendas. '
+                .'As alterações não enviadas foram descartadas.'
+            );
+        }
+
+        if ($deviceUuid === '' || ! hash_equals((string) $order->em_edicao_device_uuid, $deviceUuid)) {
+            throw new ForcaVendasEdicaoLiberadaException(
+                'Documento em edição em outro aparelho ('.self::LABEL.'). Não é possível sincronizar alterações daqui.'
+            );
+        }
+
         $this->limparErpSeExpirado($order);
 
         if ($this->estaEmEdicaoErp($order, respeitarTtl: false)) {
             throw new \RuntimeException(self::MSG_APP);
         }
+    }
 
-        if (! $order->em_edicao_fv) {
-            throw new \RuntimeException(
-                'Documento não está bloqueado para edição no Força de Vendas. Reabra o pedido com conexão ao ERP.'
-            );
+    /**
+     * Libera pelo Monitor FV o bloqueio EM EDIÇÃO NO FV (aparelho perdido, offline ou esquecido).
+     * Só administrador. A edição ainda não enviada pelo aparelho passa a ser recusada
+     * pelo ERP (assertPodeAplicarReabertura) e é descartada pelo app.
+     *
+     * @return array{ok: bool, code?: string, message: string}
+     */
+    public function liberarPeloAdmin(ForcaVendasOrder $order, User $admin): array
+    {
+        if (! (bool) $admin->is_admin) {
+            return [
+                'ok' => false,
+                'code' => 'forbidden',
+                'message' => 'Somente o administrador pode liberar a edição no Força de Vendas.',
+            ];
         }
 
-        if ($deviceUuid === '' || ! hash_equals((string) $order->em_edicao_device_uuid, $deviceUuid)) {
-            throw new \RuntimeException(
-                'Documento em edição em outro aparelho ('.self::LABEL.'). Não é possível sincronizar alterações daqui.'
-            );
+        if (! $this->colunasDisponiveis()) {
+            return ['ok' => false, 'code' => 'unavailable', 'message' => 'Bloqueio de edição indisponível. Execute as migrações.'];
         }
+
+        return DB::transaction(function () use ($order, $admin): array {
+            /** @var ForcaVendasOrder|null $locked */
+            $locked = ForcaVendasOrder::query()
+                ->whereKey($order->getKey())
+                ->lockForUpdate()
+                ->first();
+
+            if ($locked === null) {
+                return ['ok' => false, 'code' => 'not_found', 'message' => 'Pedido não encontrado.'];
+            }
+
+            if (! $locked->em_edicao_fv) {
+                return ['ok' => false, 'code' => 'livre', 'message' => 'O pedido não está em edição no Força de Vendas.'];
+            }
+
+            $donoId = (int) ($locked->em_edicao_user_id ?? 0);
+            $detalhes = [
+                'uuid' => $locked->uuid,
+                'aparelho' => $locked->em_edicao_device_uuid,
+                'usuario_edicao_id' => $donoId > 0 ? $donoId : null,
+                'usuario_edicao' => $donoId > 0 ? User::query()->whereKey($donoId)->value('name') : null,
+                'bloqueado_em' => $locked->em_edicao_fv_at?->toIso8601String(),
+            ];
+
+            $this->limparLockFv($locked);
+
+            $numero = (string) ($locked->pedido?->numero ?? $locked->id);
+
+            app(ErpOperacaoLogService::class)->registrar(
+                operacao: 'FV_EDICAO_LIBERADA_ADMIN',
+                resumo: 'Edição do pedido '.$numero.' no Força de Vendas liberada pelo administrador. '
+                    .'Alterações não enviadas pelo aparelho serão descartadas.',
+                resultado: 'ok',
+                origem: 'monitor_fv',
+                documentoTipo: 'forca_vendas_order',
+                documentoId: (int) $locked->id,
+                documentoNumero: $numero,
+                detalhes: $detalhes,
+                empresaId: $locked->empresa_id ? (int) $locked->empresa_id : null,
+                user: $admin,
+            );
+
+            return ['ok' => true, 'message' => 'Edição no Força de Vendas liberada.'];
+        });
     }
 
     public function adquirirErp(ForcaVendasOrder $order, User $user): void

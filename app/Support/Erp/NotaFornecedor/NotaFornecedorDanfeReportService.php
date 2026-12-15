@@ -10,6 +10,7 @@ use App\Support\Erp\Fiscal\CfopEntradaResolver;
 use DOMDocument;
 use DOMElement;
 use Illuminate\Support\Facades\Auth;
+use Unitec\FiscalEngine\Util\ChaveAcesso;
 
 class NotaFornecedorDanfeReportService
 {
@@ -200,6 +201,11 @@ class NotaFornecedorDanfeReportService
             return 'NF-e cancelada (evento 110111). A importação foi recusada.';
         }
 
+        // Resumo da Distribuição DF-e (resNFe): cSitNFe 3 = cancelada.
+        if (preg_match('/<cSitNFe>\s*3\s*<\/cSitNFe>/', $xml) === 1) {
+            return 'NF-e cancelada (situação 3). A operação foi recusada.';
+        }
+
         $dom = new DOMDocument();
         if (! @$dom->loadXML($xml)) {
             return null;
@@ -220,6 +226,47 @@ class NotaFornecedorDanfeReportService
             '110', '301', '302', '303' => 'NF-e denegada (cStat '.$cStat.'). A importação foi recusada.',
             default => 'NF-e com situação fiscal incompatível (cStat '.$cStat.'). A importação foi recusada.',
         };
+    }
+
+    /**
+     * Valida a chave de acesso do XML antes de vincular a uma nota: 44 dígitos, modelo 55, dígito
+     * verificador, protocolo com a mesma chave e CNPJ do emitente e número conferindo com a chave.
+     *
+     * @param  array<string, mixed>  $parsed  retorno de {@see self::parseXml()}
+     */
+    public function motivoChaveInvalida(string $xml, array $parsed): ?string
+    {
+        $chave = preg_replace('/\D/', '', (string) ($parsed['chave'] ?? '')) ?? '';
+
+        if (strlen($chave) !== 44) {
+            return 'O XML não traz uma chave de acesso válida (44 dígitos).';
+        }
+
+        if (substr($chave, 20, 2) !== '55') {
+            return 'A chave de acesso do XML não é de NF-e (modelo 55).';
+        }
+
+        if ((int) $chave[43] !== ChaveAcesso::digitoVerificador(substr($chave, 0, 43))) {
+            return 'Dígito verificador da chave de acesso do XML inválido.';
+        }
+
+        if (preg_match('/<infProt\b[^>]*>[\s\S]*?<chNFe>\s*(\d{44})\s*<\/chNFe>/', $xml, $m) === 1 && $m[1] !== $chave) {
+            return 'A chave do protocolo de autorização é diferente da chave da NF-e do XML.';
+        }
+
+        $docEmit = preg_replace('/\D/', '', (string) ($parsed['emitente']['cnpj'] ?? '')) ?? '';
+
+        if ($docEmit !== '' && substr($chave, 6, 14) !== str_pad($docEmit, 14, '0', STR_PAD_LEFT)) {
+            return 'O CNPJ do emitente não confere com a chave de acesso do XML.';
+        }
+
+        $numero = preg_replace('/\D/', '', (string) ($parsed['numero'] ?? '')) ?? '';
+
+        if ($numero !== '' && (int) substr($chave, 25, 9) !== (int) $numero) {
+            return 'O número da NF-e não confere com a chave de acesso do XML.';
+        }
+
+        return null;
     }
 
     public function parseXml(string $xml): ?array

@@ -13,6 +13,7 @@ use App\Models\NotaFornecedor;
 use App\Models\Person;
 use App\Models\Product;
 use App\Support\Erp\BrDecimal;
+use App\Support\Erp\ProductPayloadSanitizer;
 use App\Support\Erp\Compra\GerarCompraFromNotaService;
 use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpScreen;
@@ -25,7 +26,9 @@ use App\Support\Fiscal\NotaFornecedorImportService;
 use App\Support\Fiscal\NotaFornecedorXmlDownloadService;
 use DomainException;
 use Filament\Notifications\Notification;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Computed;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
@@ -399,7 +402,10 @@ trait ManagesImportarXmlModal
                 default => $this->concluirProgressoImportXml(),
             };
         } catch (\Throwable $exception) {
-            $this->falharProgressoImportXml('Falha ao importar XML', $exception->getMessage());
+            $this->falharProgressoImportXml(
+                'Falha ao importar XML',
+                $this->mensagemAmigavelErroImportarXml($exception, 'importar o XML'),
+            );
 
             return false;
         }
@@ -431,12 +437,47 @@ trait ManagesImportarXmlModal
             return false;
         }
 
+        $chaveInvalida = (new NotaFornecedorDanfeReportService())->motivoChaveInvalida($xml, $parsed);
+        if ($chaveInvalida !== null) {
+            $this->falharProgressoImportXml('Chave de acesso inválida', $chaveInvalida, 'warning');
+
+            return false;
+        }
+
         session(['erp_importar_xml_parsed_ok' => true]);
 
         return true;
     }
 
+    /**
+     * Uma importação por NF-e e empresa por vez: duplo clique/dois terminais não criam a nota duas vezes.
+     */
     protected function stepImportXmlSalvarNota(string $xml): bool
+    {
+        $chaveLock = preg_match('/Id=["\']NFe(\d{44})["\']/', $xml, $m) === 1 ? $m[1] : md5($xml);
+        $empresaId = (int) ($this->resolveEmpresaAtivaForImportarXml()?->id ?? 0);
+        $lock = Cache::lock('nf-forn-import:'.$empresaId.':'.$chaveLock, 20);
+
+        try {
+            $lock->block(5);
+        } catch (LockTimeoutException) {
+            $this->falharProgressoImportXml(
+                'Importação em andamento',
+                'Esta NF-e já está sendo importada. Aguarde alguns segundos e tente novamente.',
+                'warning',
+            );
+
+            return false;
+        }
+
+        try {
+            return $this->stepImportXmlSalvarNotaComTrava($xml);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    protected function stepImportXmlSalvarNotaComTrava(string $xml): bool
     {
         $this->importarXmlImportProgressStep = 2;
         $this->importarXmlImportProgressPercent = 55;
@@ -467,11 +508,43 @@ trait ManagesImportarXmlModal
             $chave = $m[1];
         }
 
+        // Nunca grava nota sem chave válida (impediria detectar duplicidade).
+        $chaveInvalida = $danfe->motivoChaveInvalida($xml, [...$parsed, 'chave' => $chave]);
+
+        if ($chaveInvalida !== null) {
+            $this->falharProgressoImportXml('Chave de acesso inválida', $chaveInvalida, 'warning');
+
+            return false;
+        }
+
         $empresa = $this->resolveEmpresaAtivaForImportarXml();
+
+        // Sem empresa ativa não se grava nota (ficaria sem empresa e visível para outras).
+        if (! $empresa) {
+            $this->falharProgressoImportXml(
+                'Empresa não identificada',
+                'Selecione uma empresa ativa antes de importar o XML.',
+                'warning',
+            );
+
+            return false;
+        }
+
         $cnpj = preg_replace('/\D/', '', (string) ($emitente['cnpj'] ?? '')) ?? '';
         $numero = (string) ($parsed['numero'] ?? '');
 
         $nota = $this->findNotaFornecedorPorChaveNoEscopo($chave, $empresa?->id ? (int) $empresa->id : null);
+
+        // Nota que o usuário marcou como desconhecida não volta a aceita por importação de XML.
+        if ($nota && $nota->status === NotaFornecedor::STATUS_DESCONHECIDA) {
+            $this->falharProgressoImportXml(
+                'Nota marcada como desconhecida',
+                'Esta NF-e foi marcada como desconhecida e não pode ser importada por XML.',
+                'warning',
+            );
+
+            return false;
+        }
 
         $dataEmissao = $this->parseImportarXmlDate($parsed['data_emissao'] ?? null);
         $rawEmissao = is_string($parsed['data_emissao'] ?? null) ? trim((string) $parsed['data_emissao']) : '';
@@ -504,7 +577,7 @@ trait ManagesImportarXmlModal
             'data_entrada' => now()->toDateString(),
             'data_emissao' => $dataEmissao,
             'numero' => $numero !== '' ? $numero : null,
-            'chave' => strlen($chave) === 44 ? $chave : null,
+            'chave' => $chave,
             'cnpj' => $cnpj !== '' ? $cnpj : null,
             'nome' => (string) ($emitente['nome'] ?? ''),
             'total' => $total,
@@ -515,10 +588,12 @@ trait ManagesImportarXmlModal
         if ($nota) {
             $payload['xml'] = (new NotaFornecedorImportService())->preservarXmlCompleto($nota->xml, $xml);
 
-            // Não rebaixa nota que já gerou compra/estoque.
+            // Não rebaixa nota que já gerou compra/estoque; a data de entrada original é mantida.
             if ($nota->status === NotaFornecedor::STATUS_GEROU_COMPRAS) {
                 unset($payload['status']);
             }
+
+            unset($payload['data_entrada']);
 
             $nota->forceFill($payload)->save();
         } else {
@@ -620,18 +695,7 @@ trait ManagesImportarXmlModal
      */
     protected function findNotaFornecedorParaLeitura(int $notaId): ?NotaFornecedor
     {
-        $query = NotaFornecedor::query()->whereKey($notaId);
-        $empresaId = ErpContext::currentEmpresaId();
-
-        if ($empresaId !== null) {
-            $query->where(function ($empresaQuery) use ($empresaId): void {
-                $empresaQuery
-                    ->where('empresa_id', $empresaId)
-                    ->orWhereNull('empresa_id');
-            });
-        }
-
-        return $query->first();
+        return NotaFornecedor::query()->whereKey($notaId)->daEmpresa(ErpContext::currentEmpresaId())->first();
     }
 
     protected function findNotaFornecedorPorChaveNoEscopo(string $chave, ?int $empresaId): ?NotaFornecedor
@@ -640,17 +704,11 @@ trait ManagesImportarXmlModal
             return null;
         }
 
-        $query = NotaFornecedor::query()->where('chave', $chave);
-
-        if ($empresaId) {
-            $query->where(function ($empresaQuery) use ($empresaId): void {
-                $empresaQuery
-                    ->where('empresa_id', $empresaId)
-                    ->orWhereNull('empresa_id');
-            })->orderByRaw('empresa_id IS NULL');
-        }
-
-        return $query->first();
+        return NotaFornecedor::query()
+            ->where('chave', $chave)
+            ->daEmpresa($empresaId ?: null)
+            ->orderByRaw('empresa_id IS NULL')
+            ->first();
     }
 
     protected function motivoRecusaXmlImportacao(?string $xml): ?string
@@ -872,9 +930,18 @@ trait ManagesImportarXmlModal
 
             return;
         } catch (\Throwable $exception) {
-            report($exception);
+            $tecnico = $exception instanceof \Illuminate\Database\QueryException
+                || str_contains($exception->getMessage(), 'SQLSTATE[');
 
-            $this->flashImportarXml('Erro ao gerar a compra.', $exception->getMessage(), 'error');
+            if (! $tecnico) {
+                report($exception);
+            }
+
+            $this->flashImportarXml(
+                'Erro ao gerar a compra.',
+                $this->mensagemAmigavelErroImportarXml($exception, 'gerar a compra e cadastrar os produtos'),
+                'error',
+            );
 
             return;
         }
@@ -1112,7 +1179,7 @@ trait ManagesImportarXmlModal
         } catch (\Throwable $exception) {
             $this->flashImportarXml(
                 'Falha ao cadastrar os itens',
-                $exception->getMessage(),
+                $this->mensagemAmigavelErroImportarXml($exception, 'verificar os produtos'),
                 'error',
             );
 
@@ -1283,7 +1350,26 @@ trait ManagesImportarXmlModal
             }
         }
 
-        return Product::query()->create($payload);
+        // Campos vazios do formulário-padrão (ex.: dimensões '') viram NULL/default da coluna.
+        return Product::query()->create(ProductPayloadSanitizer::paraBanco($payload));
+    }
+
+    /**
+     * Mensagem curta para o usuário; o detalhe técnico (SQL) fica só no log.
+     */
+    protected function mensagemAmigavelErroImportarXml(\Throwable $exception, string $acao): string
+    {
+        $tecnico = $exception instanceof \Illuminate\Database\QueryException
+            || str_contains($exception->getMessage(), 'SQLSTATE[');
+
+        if (! $tecnico) {
+            return $exception->getMessage();
+        }
+
+        report($exception);
+
+        return "Não foi possível {$acao} por um erro nos dados. Nada foi gravado; "
+            .'confira os dados do XML e tente novamente. O detalhe técnico foi registrado no log do sistema.';
     }
 
     public function openPesquisarProdutoXml(): void
@@ -1828,13 +1914,17 @@ trait ManagesImportarXmlModal
         $cnpj = preg_replace('/\D/', '', (string) ($this->importarXmlHeader['cnpj'] ?? '')) ?? '';
         $fornecedor = (new NotaFornecedorXmlProdutoMatcher())->resolveFornecedorByCnpj($cnpj);
         $empresa = $this->resolveEmpresaAtivaForImportarXml();
+        $matcher = new NotaFornecedorXmlProdutoMatcher();
 
         foreach ($itens as $index => $item) {
             if (empty($item['cadastro_pendente']) || ! empty($item['product_id'])) {
                 continue;
             }
 
-            $produto = $this->criarProdutoAutomaticoDoItemXml($item, $fornecedor, $empresa);
+            // Item repetido no mesmo XML (mesmo EAN/código) reaproveita o produto recém-criado:
+            // evita cadastro duplicado. Roda dentro da transação da compra (tudo ou nada).
+            $produto = $matcher->findExistingForItem($item, $cnpj)
+                ?? $this->criarProdutoAutomaticoDoItemXml($item, $fornecedor, $empresa);
             $itens[$index]['vinculado'] = true;
             $itens[$index]['cadastro_pendente'] = false;
             $itens[$index]['product_id'] = (int) $produto->id;

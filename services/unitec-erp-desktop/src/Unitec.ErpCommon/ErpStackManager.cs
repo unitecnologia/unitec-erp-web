@@ -14,7 +14,7 @@ public static class ErpStackManager
 {
     public static StackStatus GetStatus(string appPath)
     {
-        var maria = IsMariaDbListening();
+        var maria = IsDatabaseUp(appPath);
         var health = HealthClient.ProbeAsync().GetAwaiter().GetResult();
         return new StackStatus
         {
@@ -38,9 +38,32 @@ public static class ErpStackManager
         }
     }
 
+    /// <summary>
+    /// Banco acessivel? Local: porta do MariaDB embutido. Remoto: teste TCP ao host/porta do .env.
+    /// </summary>
+    public static bool IsDatabaseUp(string appPath)
+        => ErpNode.UsesLocalDatabase(appPath)
+            ? IsMariaDbListening(ErpNode.DatabasePort(appPath))
+            : ErpNode.IsDatabaseReachable(appPath);
+
     public static void EnsureMariaDb(string appPath)
     {
-        if (IsMariaDbListening())
+        // Banco remoto/compartilhado: nunca sobe mysqld local e nunca derruba o servico.
+        // O ERP abre normalmente; sem banco, as telas informam a falha de conexao.
+        if (!ErpNode.UsesLocalDatabase(appPath))
+        {
+            if (!ErpNode.IsDatabaseReachable(appPath, 3000)
+                && ErpNode.ShouldLog("db-remoto-indisponivel", TimeSpan.FromMinutes(5)))
+            {
+                DesktopLog.Write(appPath,
+                    $"Banco remoto {ErpNode.DatabaseHost(appPath)}:{ErpNode.DatabasePort(appPath)} inacessivel "
+                    + "— ERP segue ativo e tenta novamente.");
+            }
+
+            return;
+        }
+
+        if (IsMariaDbListening(ErpNode.DatabasePort(appPath)))
         {
             return;
         }
@@ -67,7 +90,7 @@ public static class ErpStackManager
 
         for (var i = 0; i < 40; i++)
         {
-            if (IsMariaDbListening())
+            if (IsMariaDbListening(ErpNode.DatabasePort(appPath)))
             {
                 return;
             }

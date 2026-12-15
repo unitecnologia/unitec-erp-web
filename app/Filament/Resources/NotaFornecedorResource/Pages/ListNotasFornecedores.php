@@ -26,6 +26,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Js;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
 
@@ -77,6 +78,14 @@ class ListNotasFornecedores extends ListRecords
     public bool $notaFornecedorDanfeModalOpen = false;
 
     public ?int $notaFornecedorDanfeId = null;
+
+    /**
+     * Dados leves da nota marcada (id, status, chave, cancelada), validados no escopo da empresa.
+     *
+     * @var array<string, mixed>
+     */
+    #[Locked]
+    public array $selecaoInfo = [];
 
     public function mount(): void
     {
@@ -151,30 +160,26 @@ class ListNotasFornecedores extends ListRecords
 
     protected function customErpListKeyboardConfig(): array
     {
-        $f4LerXml = $this->botaoConfirmarExibeLerXml();
-        $extraKeys = [];
-
-        // Na aba Aceitas, só Ler XML / DANFE / Atualizar / Fechar ficam ativos.
+        // Config estática: o script da lista é registrado uma única vez, então o atalho
+        // não pode depender do estado da seleção. O erp-list.js já ignora a tecla quando o
+        // botão `data-erp-key` correspondente está desabilitado, e o F4 decide no servidor
+        // (acaoF4) entre Confirmar e Ler XML conforme a nota marcada.
         // create/edit/delete/refresh ficam nulos para o F2–F5 não caírem em método inexistente.
-        if ($this->statusFilter !== 'aceita') {
-            $extraKeys = [
-                'F2' => ['method' => 'openConsultaChaveModal'],
-                'F3' => ['method' => 'consultarLote'],
-                'F4' => ['method' => $f4LerXml ? 'openLerXmlSelecionada' : 'confirmarNota'],
-                'F5' => ['method' => 'desconhecerNota'],
-            ];
-        } elseif ($f4LerXml) {
-            $extraKeys['F4'] = ['method' => 'openLerXmlSelecionada'];
-        }
-
         return [
             'searchInput' => '.erp-nfe__period-from, .erp-nfe__search-text, .erp-nfe__search-date-from',
             'searchFocusKey' => 'F12',
+            // Seleção só pela flag: clique em célula não marca nem destaca a linha.
+            'rowSelection' => false,
             'create' => null,
             'edit' => null,
             'delete' => null,
             'refresh' => null,
-            'extraKeys' => $extraKeys,
+            'extraKeys' => [
+                'F2' => ['method' => 'openConsultaChaveModal'],
+                'F3' => ['method' => 'consultarLote'],
+                'F4' => ['method' => 'acaoF4'],
+                'F5' => ['method' => 'desconhecerNota'],
+            ],
         ];
     }
 
@@ -219,19 +224,13 @@ class ListNotasFornecedores extends ListRecords
             return true;
         }
 
-        $id = (int) ($this->highlightedRecordId ?? 0);
+        $info = $this->selecaoAtual();
 
-        if ($id <= 0) {
+        if ($info === null) {
             return true;
         }
 
-        $nota = $this->findNotaNoEscopo($id);
-
-        if (! $nota) {
-            return true;
-        }
-
-        return $nota->status !== NotaFornecedor::STATUS_PENDENTE;
+        return ($info['status'] ?? '') !== NotaFornecedor::STATUS_PENDENTE;
     }
 
     /**
@@ -239,19 +238,13 @@ class ListNotasFornecedores extends ListRecords
      */
     public function botaoConfirmarExibeLerXml(): bool
     {
-        $id = (int) ($this->highlightedRecordId ?? 0);
+        $info = $this->selecaoAtual();
 
-        if ($id <= 0) {
+        if ($info === null) {
             return false;
         }
 
-        $nota = $this->findNotaNoEscopo($id);
-
-        if (! $nota) {
-            return false;
-        }
-
-        return in_array($nota->status, [
+        return in_array($info['status'] ?? '', [
             NotaFornecedor::STATUS_ACEITA,
             NotaFornecedor::STATUS_GEROU_COMPRAS,
         ], true);
@@ -262,26 +255,231 @@ class ListNotasFornecedores extends ListRecords
      */
     public function lerXmlSelecionadaDesabilitada(): bool
     {
-        $id = (int) ($this->highlightedRecordId ?? 0);
+        $info = $this->selecaoAtual();
 
-        if ($id <= 0) {
+        if ($info === null) {
             return true;
         }
 
-        $nota = $this->findNotaNoEscopo($id);
-
-        if (! $nota) {
-            return false;
-        }
-
-        if (in_array($nota->status, [
+        if (in_array($info['status'] ?? '', [
             NotaFornecedor::STATUS_PENDENTE,
             NotaFornecedor::STATUS_GEROU_COMPRAS,
         ], true)) {
             return true;
         }
 
-        return $this->xmlIndicaNfeCancelada((string) ($nota->xml ?? ''));
+        return (bool) ($info['cancelada'] ?? false);
+    }
+
+    /**
+     * Dados leves da nota marcada (guardados na seleção; nenhuma consulta no render).
+     * Só vale quando batem com a nota efetivamente marcada na flag.
+     *
+     * @return array{id: int, status: string, chave: string, cancelada: bool}|null
+     */
+    protected function selecaoAtual(): ?array
+    {
+        $id = (int) ($this->highlightedRecordId ?? 0);
+
+        if ($id <= 0 || (int) ($this->selecaoInfo['id'] ?? 0) !== $id) {
+            return null;
+        }
+
+        return $this->selecaoInfo;
+    }
+
+    /**
+     * Estado dos botões que dependem da nota marcada (mesma regra do render e do sync pelo cliente).
+     *
+     * @return array{f4: array{mode: string, disabled: bool, title: string}, f5: array{disabled: bool, title: string}, danfe: array{disabled: bool, title: string}}
+     */
+    public function botoesSelecaoEstado(): array
+    {
+        $somenteLeituraAceitas = $this->statusFilter === 'aceita';
+        $semNota = $this->selecaoAtual() === null;
+        $exibeLerXml = $this->botaoConfirmarExibeLerXml();
+        $lerXmlDesabilitado = $this->lerXmlSelecionadaDesabilitada();
+        $acaoDesabilitada = $this->acaoNotaPendenteDesabilitada();
+
+        if ($exibeLerXml) {
+            $f4Title = $lerXmlDesabilitado
+                ? 'Indisponível para nota pendente, cancelada ou que já gerou compras'
+                : 'Ler XML da nota selecionada';
+        } elseif ($somenteLeituraAceitas) {
+            $f4Title = 'Indisponível na aba Aceitas';
+        } elseif ($semNota) {
+            $f4Title = 'Selecione uma nota';
+        } elseif ($acaoDesabilitada) {
+            $f4Title = 'Nota já confirmada';
+        } else {
+            $f4Title = 'Confirmar a nota marcada';
+        }
+
+        if ($somenteLeituraAceitas) {
+            $f5Title = 'Indisponível na aba Aceitas';
+        } elseif ($semNota) {
+            $f5Title = 'Selecione uma nota';
+        } elseif ($acaoDesabilitada) {
+            $f5Title = 'Somente notas pendentes podem ser desconhecidas';
+        } else {
+            $f5Title = '';
+        }
+
+        return [
+            'f4' => [
+                'mode' => $exibeLerXml ? 'xml' : 'confirmar',
+                'disabled' => $exibeLerXml ? $lerXmlDesabilitado : $acaoDesabilitada,
+                'title' => $f4Title,
+            ],
+            'f5' => ['disabled' => $acaoDesabilitada, 'title' => $f5Title],
+            'danfe' => ['disabled' => $semNota, 'title' => $semNota ? 'Selecione uma nota' : ''],
+        ];
+    }
+
+    /**
+     * Quadro completo da seleção para o cliente (flag, linha, chave e botões).
+     *
+     * @return array<string, mixed>
+     */
+    protected function selecaoPayload(): array
+    {
+        $info = $this->selecaoAtual();
+
+        return [
+            'id' => $info['id'] ?? null,
+            'chave' => $info['chave'] ?? '',
+            'botoes' => $this->botoesSelecaoEstado(),
+        ];
+    }
+
+    /**
+     * Atualiza só a flag/linha/botões no navegador, sem renderizar a grade de novo.
+     */
+    protected function sincronizarSelecaoNoCliente(): void
+    {
+        $this->dispatch('erp-nf-forn-selecao', ...$this->selecaoPayload());
+        $this->skipRender();
+    }
+
+    /**
+     * Lê só o necessário da nota (sem o XML) no escopo da empresa e guarda na seleção.
+     * O XML só é lido para nota aceita, para saber se a NF-e foi cancelada.
+     */
+    protected function carregarSelecaoInfo(int $id): bool
+    {
+        $nota = $this->findNotaLeveNoEscopo($id);
+
+        if (! $nota) {
+            $this->selecaoInfo = [];
+
+            return false;
+        }
+
+        $cancelada = false;
+
+        if ($nota->status === NotaFornecedor::STATUS_ACEITA) {
+            $xml = (string) (NotaFornecedor::query()->whereKey($nota->id)->value('xml') ?? '');
+            $cancelada = $this->xmlIndicaNfeCancelada($xml);
+        }
+
+        $this->selecaoInfo = [
+            'id' => (int) $nota->id,
+            'status' => (string) $nota->status,
+            'chave' => (string) ($nota->chave ?? ''),
+            'cancelada' => $cancelada,
+        ];
+
+        return true;
+    }
+
+    /**
+     * Cada botão só age sobre a nota efetivamente marcada na flag.
+     * Se o servidor e a flag divergirem, a seleção é limpa e o usuário marca de novo.
+     */
+    protected function idNotaMarcadaOuNotifica(string $acao): ?int
+    {
+        $id = $this->highlightedRecordIdOrNotify($acao);
+
+        if (! $id) {
+            return null;
+        }
+
+        if ($this->selecaoAtual() === null) {
+            $this->clearListSelection();
+
+            Notification::make()
+                ->title('Marque a nota (flag) novamente.')
+                ->warning()
+                ->send();
+
+            return null;
+        }
+
+        return (int) $id;
+    }
+
+    /**
+     * F4: Ler XML (nota aceita) ou Confirmar (nota pendente), sempre conforme a nota marcada.
+     */
+    public function acaoF4(): void
+    {
+        if ($this->botaoConfirmarExibeLerXml()) {
+            $id = $this->idNotaMarcadaOuNotifica('ler o XML');
+
+            if ($id && ! $this->lerXmlSelecionadaDesabilitada()) {
+                $this->openLerXml($id);
+            }
+
+            return;
+        }
+
+        $this->confirmarNota();
+    }
+
+    protected function clearListSelection(): void
+    {
+        $this->highlightedRecordId = null;
+        $this->selecaoInfo = [];
+    }
+
+    /**
+     * Compatibilidade com chamadas antigas: marcar é sempre pela flag, validado no escopo.
+     */
+    public function highlightRecord(int|string $recordId): void
+    {
+        $this->alternarSelecionado($recordId, true);
+    }
+
+    public function refreshTable(): void
+    {
+        $this->clearListSelection();
+        $this->resetTable();
+        $this->syncErpListSyncVersionFromStore();
+
+        Notification::make()
+            ->title('Lista atualizada.')
+            ->success()
+            ->send();
+    }
+
+    /**
+     * Notifica e devolve true quando o XML/resumo da nota indica NF-e cancelada, denegada ou incompatível.
+     */
+    private function bloquearConfirmacaoNfeCancelada(NotaFornecedor $nota): bool
+    {
+        $xml = trim((string) $nota->xml);
+
+        if ($xml === '' || ! $this->xmlIndicaNfeCancelada($xml)) {
+            return false;
+        }
+
+        Notification::make()
+            ->title('NF-e cancelada')
+            ->body('A SEFAZ informa que esta NF-e está cancelada. A nota não pode ser confirmada nem gerar compra.')
+            ->danger()
+            ->send();
+
+        return true;
     }
 
     private function xmlIndicaNfeCancelada(string $xml): bool
@@ -303,38 +501,63 @@ class ListNotasFornecedores extends ListRecords
 
     /**
      * Marca/desmarca a nota pela flag. Só uma nota fica marcada por vez.
+     *
+     * Idempotente: o checkbox informa o estado desejado ($marcar). Sem ele, alterna.
+     * Valida a nota no escopo da empresa, lê só id/status/chave (sem XML) e atualiza o
+     * navegador por evento, sem renderizar a grade de novo.
      */
-    public function alternarSelecionado(int|string $recordId): void
+    public function alternarSelecionado(int|string $recordId, ?bool $marcar = null): void
     {
         $id = (int) $recordId;
+        $atual = (int) ($this->highlightedRecordId ?? 0);
+        $marcar ??= $atual !== $id;
 
-        if ((int) $this->highlightedRecordId === $id) {
-            $this->highlightedRecordId = null;
-
-            return;
+        if (! $marcar) {
+            // Desmarcar só vale para a nota que está marcada; outro id não mexe na seleção.
+            if ($atual === $id) {
+                $this->clearListSelection();
+            }
+        } elseif ($id > 0 && $atual === $id && $this->selecaoAtual() !== null) {
+            // Já marcada: nada a refazer.
+        } elseif ($id > 0 && $this->carregarSelecaoInfo($id)) {
+            $this->highlightedRecordId = $id;
+        } else {
+            $this->clearListSelection();
+            Notification::make()->title('Nota não encontrada.')->danger()->send();
         }
 
-        $this->highlightedRecordId = $id;
+        $this->sincronizarSelecaoNoCliente();
     }
 
+    /**
+     * A grade não carrega o XML (longText): só as colunas exibidas. O XML é lido sob demanda.
+     */
     protected function getTableQuery(): Builder
     {
-        return $this->buildListQuery();
+        $table = (new NotaFornecedor())->getTable();
+
+        return $this->buildListQuery()->select([
+            "{$table}.id",
+            "{$table}.empresa_id",
+            "{$table}.data_entrada",
+            "{$table}.data_emissao",
+            "{$table}.numero",
+            "{$table}.chave",
+            "{$table}.cnpj",
+            "{$table}.nome",
+            "{$table}.nsu",
+            "{$table}.total",
+            "{$table}.status",
+            "{$table}.compra_id",
+        ]);
     }
 
     protected function buildListQuery(): Builder
     {
         $query = parent::getTableQuery();
 
-        $empresaId = ErpContext::currentEmpresaId();
-
-        if ($empresaId !== null) {
-            $query->where(function (Builder $empresaQuery) use ($empresaId): void {
-                $empresaQuery
-                    ->where('empresa_id', $empresaId)
-                    ->orWhereNull('empresa_id');
-            });
-        }
+        // Escopo central: sem empresa ativa não há acesso; nota sem empresa só em instalação de empresa única.
+        $query->daEmpresa(ErpContext::currentEmpresaId());
 
         if ($this->statusFilter !== 'todas') {
             $query->where('status', $this->statusFilter);
@@ -495,11 +718,32 @@ class ListNotasFornecedores extends ListRecords
         $this->statusFilter = $this->normalizeStatusFilter($status);
         $this->clearListSelection();
         $this->resetTable();
+        $this->sincronizarAbaStatus();
+    }
+
+    /**
+     * Quando o filtro vem de fora do clique (URL, servidor), valida e volta à 1ª página.
+     */
+    public function updatedStatusFilter(): void
+    {
+        $this->statusFilter = $this->normalizeStatusFilter($this->statusFilter);
+        $this->clearListSelection();
+        $this->resetTable();
+        $this->sincronizarAbaStatus();
+    }
+
+    /**
+     * As abas ficam fora do morph (wire:ignore); o servidor avisa qual é a aba real.
+     */
+    protected function sincronizarAbaStatus(): void
+    {
+        $this->dispatch('erp-nf-forn-status', status: $this->statusFilter);
     }
 
     public function updatedLocalSearch(): void
     {
         $this->clearListSelection();
+        $this->resetPage();
     }
 
     public function updatedTableRecordsPerPage(): void
@@ -626,7 +870,16 @@ class ListNotasFornecedores extends ListRecords
 
     public function openNotaFornecedorVisualizar(int $notaId): void
     {
-        $nota = $this->findNotaNoEscopo($notaId);
+        // Só a nota efetivamente marcada na flag; a chave vem da seleção (sem ler o XML).
+        $info = $this->selecaoAtual();
+
+        if ($info === null || (int) $info['id'] !== $notaId) {
+            Notification::make()->title('Marque a nota (flag) para visualizar o DANFE.')->warning()->send();
+
+            return;
+        }
+
+        $nota = $this->findNotaLeveNoEscopo($notaId);
 
         if (! $nota) {
             $this->clearListSelection();
@@ -634,9 +887,6 @@ class ListNotasFornecedores extends ListRecords
 
             return;
         }
-
-        // Não usar highlightRecord(): ele faz skipRender() e o modal DANFE não aparece.
-        $this->highlightedRecordId = (int) $nota->id;
 
         if (blank($nota->chave)) {
             Notification::make()
@@ -688,9 +938,9 @@ class ListNotasFornecedores extends ListRecords
 
     public function openNotaFornecedorVisualizarSelecionada(): void
     {
-        $id = (int) ($this->highlightedRecordId ?? 0);
+        $id = $this->idNotaMarcadaOuNotifica('visualizar');
 
-        if ($id <= 0) {
+        if (! $id) {
             return;
         }
 
@@ -699,15 +949,11 @@ class ListNotasFornecedores extends ListRecords
 
     public function confirmarNota(): void
     {
-        if (! $this->highlightedRecordId) {
-            return;
-        }
-
         if ($this->bloquearAcaoNaAbaAceitas('Confirmar')) {
             return;
         }
 
-        $id = $this->highlightedRecordIdOrNotify('confirmar');
+        $id = $this->idNotaMarcadaOuNotifica('confirmar');
 
         if (! $id) {
             return;
@@ -727,6 +973,11 @@ class ListNotasFornecedores extends ListRecords
                 ->warning()
                 ->send();
 
+            return;
+        }
+
+        // NF-e cancelada (resumo/XML já recebido): não envia Ciência nem confirma.
+        if ($this->bloquearConfirmacaoNfeCancelada($nota)) {
             return;
         }
 
@@ -766,6 +1017,16 @@ class ListNotasFornecedores extends ListRecords
                     'Ciência da Operação',
                     'warning',
                 );
+            } elseif (
+                DistribuicaoDfeMensagens::isBloqueioLocalException($exception)
+                || $exception->sefazCodigo === DistribuicaoDfeMensagens::CSTAT_CONSUMO_INDEVIDO
+            ) {
+                // Consulta à Distribuição DF-e recusada (espera de 1 hora, 656, limite ou consulta em andamento).
+                $falha = $this->overlayFalhaDistribuicao($exception, 'Falha na Ciência da Operação');
+
+                $this->showNfFornFiscalOverlay($falha['titulo'], $falha['mensagem'], $falha['codigo'], 'Distribuição DF-e');
+
+                return;
             } else {
                 $this->showNfFornFiscalOverlay(
                     'Falha na Ciência da Operação',
@@ -787,12 +1048,39 @@ class ListNotasFornecedores extends ListRecords
             return;
         }
 
-        $nota->update(['status' => NotaFornecedor::STATUS_ACEITA]);
+        // O XML baixado pode revelar cancelamento: não confirma.
+        if ($this->bloquearConfirmacaoNfeCancelada($nota->fresh() ?? $nota)) {
+            return;
+        }
+
+        // Só confirma se a nota continua pendente (outro terminal pode ter mudado a situação durante a consulta).
+        $confirmou = NotaFornecedor::query()
+            ->whereKey($nota->getKey())
+            ->where('status', NotaFornecedor::STATUS_PENDENTE)
+            ->update(['status' => NotaFornecedor::STATUS_ACEITA, 'updated_at' => now()]);
+
+        if ($confirmou === 0) {
+            Notification::make()
+                ->title('A situação da nota mudou')
+                ->body('Outro usuário alterou esta nota durante a confirmação. A lista foi atualizada.')
+                ->warning()
+                ->send();
+
+            $this->clearListSelection();
+            $this->resetTable();
+
+            return;
+        }
 
         // A nota sai da aba Pendentes; em Todas ela continua na grade, já marcada.
         if ($this->statusFilter === NotaFornecedor::STATUS_PENDENTE) {
             $this->statusFilter = 'todas';
+            $this->resetPage();
+            $this->sincronizarAbaStatus();
         }
+
+        // A nota segue marcada, agora como aceita: o F4 passa a ser Ler XML.
+        $this->carregarSelecaoInfo((int) $id);
 
         if ($xmlLiberado) {
             Notification::make()
@@ -819,6 +1107,34 @@ class ListNotasFornecedores extends ListRecords
     public function closeConsultaChaveModal(): void
     {
         $this->consultaChaveModalOpen = false;
+    }
+
+    /**
+     * Falha da Distribuição DF-e para o overlay. Espera de 1 hora, bloqueio 656, limite pontual e
+     * consulta em andamento têm título próprio e mostram quando a próxima consulta fica disponível.
+     *
+     * @return array{titulo: string, mensagem: string, codigo: ?string}
+     */
+    protected function overlayFalhaDistribuicao(FiscalEngineException $exception, string $tituloPadrao): array
+    {
+        $codigo = $exception->sefazCodigo;
+
+        if (DistribuicaoDfeMensagens::isBloqueioLocalException($exception) || $codigo === DistribuicaoDfeMensagens::CSTAT_CONSUMO_INDEVIDO) {
+            $real656 = in_array($codigo, [
+                DistribuicaoDfeMensagens::CSTAT_CONSUMO_INDEVIDO,
+                DistribuicaoDfeMensagens::CODIGO_BLOQUEIO_656,
+            ], true);
+
+            return [
+                'titulo' => 'Consulta temporariamente indisponível',
+                'mensagem' => $exception->getMessage(),
+                'codigo' => $real656 ? DistribuicaoDfeMensagens::CSTAT_CONSUMO_INDEVIDO : null,
+            ];
+        }
+
+        $overlay = DistribuicaoDfeMensagens::mensagemOverlay($exception);
+
+        return ['titulo' => $tituloPadrao, 'mensagem' => $overlay['mensagem'], 'codigo' => $overlay['codigo']];
     }
 
     public function confirmarConsultaChave(): void
@@ -849,38 +1165,9 @@ class ListNotasFornecedores extends ListRecords
         try {
             $resultado = (new NotaFornecedorConsultaChaveService())->consultar($empresa, $chave);
         } catch (FiscalEngineException $exception) {
-            $consumoIndevido = DistribuicaoDfeMensagens::isConsumoIndevidoException($exception);
+            $falha = $this->overlayFalhaDistribuicao($exception, 'Falha na consulta por chave');
 
-            if ($consumoIndevido) {
-                $parametros = VendasParametro::forEmpresa((int) $empresa->id);
-                DistribuicaoDfeConfig::registrarBloqueioConsumoIndevido($parametros);
-                $parametros->refresh();
-
-                $mensagem = DistribuicaoDfeMensagens::consumoIndevido();
-                $proximaTentativa = DistribuicaoDfeMensagens::mensagemProximaTentativa($parametros->dfe_bloqueado_ate);
-
-                if ($proximaTentativa !== '') {
-                    $mensagem .= "\n\n" . $proximaTentativa;
-                }
-
-                $this->showNfFornFiscalOverlay(
-                    'Consulta temporariamente bloqueada',
-                    $mensagem,
-                    DistribuicaoDfeMensagens::CSTAT_CONSUMO_INDEVIDO,
-                    'Distribuição DF-e',
-                );
-
-                return;
-            }
-
-            $overlay = DistribuicaoDfeMensagens::mensagemOverlay($exception);
-
-            $this->showNfFornFiscalOverlay(
-                'Falha na consulta por chave',
-                $overlay['mensagem'],
-                $overlay['codigo'],
-                'Distribuição DF-e',
-            );
+            $this->showNfFornFiscalOverlay($falha['titulo'], $falha['mensagem'], $falha['codigo'], 'Distribuição DF-e');
 
             return;
         }
@@ -927,34 +1214,9 @@ class ListNotasFornecedores extends ListRecords
         try {
             $resultado = (new DistribuicaoDfeService())->consultarLote($empresa);
         } catch (FiscalEngineException $exception) {
-            $consumoIndevido = DistribuicaoDfeMensagens::isConsumoIndevidoException($exception);
-            $parametros = VendasParametro::forEmpresa((int) $empresa->id);
+            $falha = $this->overlayFalhaDistribuicao($exception, 'Falha na consulta de lote');
 
-            if ($consumoIndevido) {
-                DistribuicaoDfeConfig::registrarBloqueioConsumoIndevido($parametros);
-                $parametros->refresh();
-            }
-
-            $overlay = DistribuicaoDfeMensagens::mensagemOverlay($exception);
-
-            $mensagem = $consumoIndevido
-                ? DistribuicaoDfeMensagens::consumoIndevido()
-                : $overlay['mensagem'];
-
-            if ($consumoIndevido) {
-                $proximaTentativa = DistribuicaoDfeMensagens::mensagemProximaTentativa($parametros->dfe_bloqueado_ate);
-
-                if ($proximaTentativa !== '') {
-                    $mensagem .= "\n\n" . $proximaTentativa;
-                }
-            }
-
-            $this->showNfFornFiscalOverlay(
-                $consumoIndevido ? 'Consulta temporariamente bloqueada' : 'Falha na consulta de lote',
-                $mensagem,
-                $consumoIndevido ? DistribuicaoDfeMensagens::CSTAT_CONSUMO_INDEVIDO : $overlay['codigo'],
-                'Distribuição DF-e',
-            );
+            $this->showNfFornFiscalOverlay($falha['titulo'], $falha['mensagem'], $falha['codigo'], 'Distribuição DF-e');
 
             $this->dispatch('erp-nf-forn-hide-consulta-progress');
 
@@ -968,11 +1230,25 @@ class ListNotasFornecedores extends ListRecords
 
         $importadas = (int) $resultado['importadas'];
         $atualizadas = (int) $resultado['atualizadas'];
+        $falhas = (array) ($resultado['falhas'] ?? []);
+
+        if ($falhas !== []) {
+            Notification::make()
+                ->title('Alguns documentos não foram gravados')
+                ->body(
+                    'Separados para conferência: ' . implode(', ', array_slice($falhas, 0, 5))
+                    . (count($falhas) > 5 ? ' e mais ' . (count($falhas) - 5) : '')
+                    . '. Use a Consulta por Chave (F2) para recuperá-los.',
+                )
+                ->warning()
+                ->persistent()
+                ->send();
+        }
 
         if ($importadas === 0 && $atualizadas === 0) {
             Notification::make()
                 ->title('Consulta de lote concluída')
-                ->body($resultado['mensagem'] . ' Último NSU: ' . $resultado['ultimo_nsu'] . '.')
+                ->body(trim($resultado['mensagem'] . ' Último NSU: ' . $resultado['ultimo_nsu'] . '. ' . ($resultado['proxima'] ?? '')))
                 ->info()
                 ->send();
 
@@ -982,12 +1258,13 @@ class ListNotasFornecedores extends ListRecords
         Notification::make()
             ->title('Consulta de lote concluída.')
             ->body(
-                sprintf(
-                    '%d nota(s) nova(s), %d já existente(s) atualizada(s) (mesma chave). NSU: %s',
+                trim(sprintf(
+                    '%d nota(s) nova(s), %d já existente(s) atualizada(s) (mesma chave). NSU: %s. %s',
                     $importadas,
                     $atualizadas,
                     $resultado['ultimo_nsu'],
-                ),
+                    $resultado['proxima'] ?? '',
+                )),
             )
             ->success()
             ->send();
@@ -995,15 +1272,11 @@ class ListNotasFornecedores extends ListRecords
 
     public function desconhecerNota(): void
     {
-        if (! $this->highlightedRecordId) {
-            return;
-        }
-
         if ($this->bloquearAcaoNaAbaAceitas('Desconhecer')) {
             return;
         }
 
-        $id = $this->highlightedRecordIdOrNotify('desconhecer');
+        $id = $this->idNotaMarcadaOuNotifica('desconhecer');
 
         if (! $id) {
             return;
@@ -1026,7 +1299,24 @@ class ListNotasFornecedores extends ListRecords
             return;
         }
 
-        $nota->update(['status' => NotaFornecedor::STATUS_DESCONHECIDA]);
+        $alterou = NotaFornecedor::query()
+            ->whereKey($nota->getKey())
+            ->where('status', NotaFornecedor::STATUS_PENDENTE)
+            ->update(['status' => NotaFornecedor::STATUS_DESCONHECIDA, 'updated_at' => now()]);
+
+        if ($alterou === 0) {
+            Notification::make()
+                ->title('A situação da nota mudou')
+                ->body('Outro usuário alterou esta nota. A lista foi atualizada.')
+                ->warning()
+                ->send();
+
+            $this->clearListSelection();
+            $this->resetTable();
+
+            return;
+        }
+
         $this->clearListSelection();
 
         Notification::make()->title('Nota marcada como desconhecida.')->success()->send();
@@ -1058,21 +1348,21 @@ class ListNotasFornecedores extends ListRecords
     #[Computed]
     public function selectedChave(): string
     {
-        if (! $this->highlightedRecordId) {
-            return '';
-        }
+        // Vem da seleção validada na marcação da flag: sem varrer a grade nem consultar o banco.
+        return (string) ($this->selecaoAtual()['chave'] ?? '');
+    }
 
-        $records = $this->getTableRecords();
+    /**
+     * Mesmo recorte da grade, só com as colunas usadas pela seleção (sem o XML).
+     */
+    protected function findNotaLeveNoEscopo(int $id): ?NotaFornecedor
+    {
+        $query = NotaFornecedor::query()
+            ->select(['id', 'empresa_id', 'status', 'chave'])
+            ->whereKey($id);
+        $query->daEmpresa(ErpContext::currentEmpresaId());
 
-        if (is_object($records) && method_exists($records, 'getCollection')) {
-            $records = $records->getCollection();
-        }
-
-        $nota = $records->first(
-            fn ($record): bool => (int) $record->getKey() === (int) $this->highlightedRecordId
-        );
-
-        return (string) ($nota->chave ?? '');
+        return $query->first();
     }
 
     /**
@@ -1081,15 +1371,7 @@ class ListNotasFornecedores extends ListRecords
     protected function findNotaNoEscopo(int $id): ?NotaFornecedor
     {
         $query = NotaFornecedor::query()->whereKey($id);
-        $empresaId = ErpContext::currentEmpresaId();
-
-        if ($empresaId !== null) {
-            $query->where(function (Builder $empresaQuery) use ($empresaId): void {
-                $empresaQuery
-                    ->where('empresa_id', $empresaId)
-                    ->orWhereNull('empresa_id');
-            });
-        }
+        $query->daEmpresa(ErpContext::currentEmpresaId());
 
         return $query->first();
     }

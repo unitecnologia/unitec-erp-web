@@ -8,6 +8,8 @@
     $nfceBtn = $temMarcados ? $this->nfceEmitirEstado : null;
     $faturarBtn = $temMarcados ? $this->faturarEstado : null;
     $reabrirBtn = $temMarcados ? $this->reabrirEstado : null;
+    // Só administrador e só com um pedido EM EDIÇÃO NO FV marcado (senão null: botão oculto).
+    $liberarFvBtn = $temMarcados ? $this->liberarEdicaoFvEstado : null;
     $enviarBtn = $temMarcados ? $this->enviarEstado : null;
     $imprimirBtn = $temMarcados ? $this->imprimirEstado : null;
     $cancelarBtn = $temMarcados ? $this->cancelarEstado : null;
@@ -153,6 +155,23 @@
             </span>
             <span class="erp-nfe-actions__label">Reabrir</span>
         </button>
+        @if ($liberarFvBtn)
+            <button
+                type="button"
+                wire:click="{{ $actionWire }}liberarEdicaoFv"
+                wire:confirm="Liberar a edição deste pedido no Força de Vendas? O aparelho perde o bloqueio e a edição ainda não enviada será descartada. A liberação fica registrada no histórico."
+                class="erp-nfe-actions__btn is-warning"
+                title="{{ $liberarFvBtn['title'] }}"
+            >
+                <span class="erp-nfe-actions__icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="5" y="11" width="14" height="9" rx="2"/>
+                        <path d="M8 11V8a4 4 0 0 1 7.5-2"/>
+                    </svg>
+                </span>
+                <span class="erp-nfe-actions__label">Liberar edição FV</span>
+            </button>
+        @endif
         <button
             type="button"
             wire:click="{{ $actionWire }}faturarSelecionados"

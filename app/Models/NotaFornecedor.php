@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -58,6 +59,46 @@ class NotaFornecedor extends Model
             self::STATUS_ACEITA,
             self::STATUS_DESCONHECIDA,
         ];
+    }
+
+    /**
+     * Notas visíveis/alteráveis pela empresa ativa. Sem empresa ativa não há acesso.
+     * Nota legada sem empresa (empresa_id nulo) só é compartilhada em instalação de empresa única.
+     */
+    public function scopeDaEmpresa(Builder $query, ?int $empresaId): Builder
+    {
+        if ($empresaId === null) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->where(function (Builder $q) use ($empresaId): void {
+            $q->where('empresa_id', $empresaId);
+
+            if (self::instalacaoDeEmpresaUnica()) {
+                $q->orWhereNull('empresa_id');
+            }
+        });
+    }
+
+    /** Mesma regra do escopo, para uma nota já carregada. */
+    public static function acessivelPelaEmpresa(?int $empresaDaNota, ?int $empresaAtiva): bool
+    {
+        if ($empresaAtiva === null) {
+            return false;
+        }
+
+        if ($empresaDaNota === null) {
+            return self::instalacaoDeEmpresaUnica();
+        }
+
+        return $empresaDaNota === $empresaAtiva;
+    }
+
+    private static function instalacaoDeEmpresaUnica(): bool
+    {
+        static $unica = null;
+
+        return $unica ??= Empresa::query()->count() <= 1;
     }
 
     public function empresa(): BelongsTo

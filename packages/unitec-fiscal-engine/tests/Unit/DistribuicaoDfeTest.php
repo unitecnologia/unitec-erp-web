@@ -98,7 +98,7 @@ XML;
 <retDistDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
   <tpAmb>2</tpAmb>
   <verAplic>1.7.6</verAplic>
-  <cStat>137</cStat>
+  <cStat>138</cStat>
   <xMotivo>Documento localizado</xMotivo>
   <dhResp>2026-01-06T10:00:00-03:00</dhResp>
   <ultNSU>000000000000001</ultNSU>
@@ -117,11 +117,86 @@ XML;
         /** @var \Unitec\FiscalEngine\Dto\ConsultarDistribuicaoDfeResponse $response */
         $response = $method->invoke(new DfeDistribuidor(), $soap);
 
-        $this->assertSame('137', $response->statusCodigo);
+        $this->assertSame('138', $response->statusCodigo);
+        $this->assertTrue($response->temDocumentos());
+        $this->assertFalse($response->semDocumentos());
+        // ultNSU = maxNSU: fim da fila, nova consulta distNSU só após 1 hora.
+        $this->assertTrue($response->chegouAoFimDaFila());
         $this->assertCount(1, $response->documentos);
         $this->assertSame('15230', $response->documentos[0]->numero);
     }
 
+    private function parseDistribuicao(string $retorno): mixed
+    {
+        $soap = '<soap:Envelope><soap:Body><nfeDistDFeInteresseResult>' . $retorno . '</nfeDistDFeInteresseResult></soap:Body></soap:Envelope>';
+        $method = new ReflectionMethod(DfeDistribuidor::class, 'parseResponse');
+        $method->setAccessible(true);
+
+        return $method->invoke(new DfeDistribuidor(), $soap);
+    }
+
+    public function test_cstat_137_significa_nenhum_documento_localizado(): void
+    {
+        /** @var \Unitec\FiscalEngine\Dto\ConsultarDistribuicaoDfeResponse $response */
+        $response = $this->parseDistribuicao(<<<'XML'
+<retDistDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
+  <tpAmb>2</tpAmb><verAplic>1.7.6</verAplic>
+  <cStat>137</cStat><xMotivo>Nenhum documento localizado</xMotivo>
+  <ultNSU>000000000000857</ultNSU><maxNSU>000000000000857</maxNSU>
+</retDistDFeInt>
+XML);
+
+        $this->assertSame('137', $response->statusCodigo);
+        $this->assertTrue($response->semDocumentos());
+        $this->assertFalse($response->temDocumentos());
+        $this->assertTrue($response->chegouAoFimDaFila());
+        $this->assertSame('000000000000857', $response->ultNsu);
+    }
+
+    public function test_cstat_138_com_ultnsu_menor_que_maxnsu_continua_a_fila(): void
+    {
+        /** @var \Unitec\FiscalEngine\Dto\ConsultarDistribuicaoDfeResponse $response */
+        $response = $this->parseDistribuicao(<<<'XML'
+<retDistDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
+  <tpAmb>2</tpAmb><verAplic>1.7.6</verAplic>
+  <cStat>138</cStat><xMotivo>Documento localizado</xMotivo>
+  <ultNSU>000000000000050</ultNSU><maxNSU>000000000000120</maxNSU>
+</retDistDFeInt>
+XML);
+
+        $this->assertTrue($response->temDocumentos());
+        $this->assertTrue($response->possuiMaisDocumentos());
+        $this->assertFalse($response->chegouAoFimDaFila());
+    }
+
+    public function test_rejeicao_656_carrega_codigo_e_ultnsu_da_sefaz(): void
+    {
+        try {
+            $this->parseDistribuicao(<<<'XML'
+<retDistDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
+  <tpAmb>2</tpAmb><verAplic>1.7.6</verAplic>
+  <cStat>656</cStat><xMotivo>Rejeicao: Consumo Indevido. Tente apos 1 hora</xMotivo>
+  <ultNSU>000000000000900</ultNSU><maxNSU>000000000000900</maxNSU>
+</retDistDFeInt>
+XML);
+            $this->fail('A rejeição 656 deveria lançar exceção.');
+        } catch (\Unitec\FiscalEngine\Exception\FiscalEngineException $e) {
+            $this->assertSame('656', $e->sefazCodigo);
+            $this->assertSame('000000000000900', $e->sefazUltNsu);
+        }
+    }
+
+    public function test_outras_rejeicoes_mantem_codigo_na_mensagem(): void
+    {
+        $this->expectException(\Unitec\FiscalEngine\Exception\FiscalEngineException::class);
+        $this->expectExceptionMessage('[cStat 589]');
+
+        $this->parseDistribuicao(<<<'XML'
+<retDistDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
+  <cStat>589</cStat><xMotivo>Rejeicao: NSU informado superior ao maximo</xMotivo>
+</retDistDFeInt>
+XML);
+    }
     public function test_interpreta_consulta_situacao_nfe(): void
     {
         $chave = '42260122469772000100550010000152301234567890';

@@ -40,10 +40,7 @@ final class GerarCompraFromNotaService
      */
     public function gerar(NotaFornecedor $nota, array $itensVinculados, ?callable $materializarPendentes = null): Compra
     {
-        $empresaAtual = ErpContext::currentEmpresaId();
-        if ($empresaAtual !== null && $nota->empresa_id !== null && (int) $nota->empresa_id !== (int) $empresaAtual) {
-            throw new DomainException('Esta nota pertence a outra empresa.');
-        }
+        $this->exigirAcessoDaEmpresa($nota);
 
         if ($nota->status === NotaFornecedor::STATUS_GEROU_COMPRAS) {
             $compraExistente = $nota->compra_id
@@ -62,6 +59,8 @@ final class GerarCompraFromNotaService
         if ($nota->status === NotaFornecedor::STATUS_PENDENTE) {
             throw new DomainException('Confirme a nota (F4) antes de gerar a compra.');
         }
+
+        $this->recusarNfeCancelada($nota);
 
         $naoVinculados = collect($itensVinculados)->filter(
             fn (array $row): bool => empty($row['vinculado'])
@@ -94,10 +93,7 @@ final class GerarCompraFromNotaService
                 throw new DomainException('Nota não encontrada.');
             }
 
-            $empresaAtual = ErpContext::currentEmpresaId();
-            if ($empresaAtual !== null && $notaTravada->empresa_id !== null && (int) $notaTravada->empresa_id !== (int) $empresaAtual) {
-                throw new DomainException('Esta nota pertence a outra empresa.');
-            }
+            $this->exigirAcessoDaEmpresa($notaTravada);
 
             if ($notaTravada->compra_id) {
                 $compraExistente = Compra::query()
@@ -116,6 +112,25 @@ final class GerarCompraFromNotaService
 
             if ($notaTravada->status === NotaFornecedor::STATUS_PENDENTE) {
                 throw new DomainException('Confirme a nota (F4) antes de gerar a compra.');
+            }
+
+            $this->recusarNfeCancelada($notaTravada);
+
+            // Outra compra ativa (de qualquer origem) já lançada com a mesma chave na empresa.
+            $chaveNota = preg_replace('/\D/', '', (string) $notaTravada->chave) ?? '';
+            $empresaDaNota = $notaTravada->empresa_id ?: ErpContext::currentEmpresaId();
+
+            if (strlen($chaveNota) === 44) {
+                $duplicada = Compra::query()
+                    ->where('chave_nfe', $chaveNota)
+                    ->where('status', '!=', Compra::STATUS_CANCELADA)
+                    ->when($empresaDaNota, fn ($query) => $query->where('empresa_id', $empresaDaNota))
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($duplicada) {
+                    throw new DomainException('Já existe a compra #'.$duplicada->numero.' para esta NF-e.');
+                }
             }
 
             $fornecedorId = $this->resolveFornecedorId($notaTravada);
@@ -229,6 +244,38 @@ final class GerarCompraFromNotaService
         );
 
         return $compra;
+    }
+
+    /** Sem empresa ativa não gera; nota de outra empresa não gera; nota sem empresa só em empresa única. */
+    private function exigirAcessoDaEmpresa(NotaFornecedor $nota): void
+    {
+        $empresaAtual = ErpContext::currentEmpresaId();
+
+        if ($empresaAtual === null) {
+            throw new DomainException('Nenhuma empresa ativa para gerar a compra.');
+        }
+
+        $empresaNota = $nota->empresa_id !== null ? (int) $nota->empresa_id : null;
+
+        if (! NotaFornecedor::acessivelPelaEmpresa($empresaNota, (int) $empresaAtual)) {
+            throw new DomainException('Esta nota pertence a outra empresa.');
+        }
+    }
+
+    /** NF-e cancelada, denegada ou com protocolo incompatível não gera compra. */
+    private function recusarNfeCancelada(NotaFornecedor $nota): void
+    {
+        $xml = trim((string) $nota->xml);
+
+        if ($xml === '') {
+            return;
+        }
+
+        $motivo = (new NotaFornecedorDanfeReportService())->motivoRecusaImportacao($xml);
+
+        if ($motivo !== null) {
+            throw new DomainException($motivo.' Não é possível gerar compra desta nota.');
+        }
     }
 
     /**

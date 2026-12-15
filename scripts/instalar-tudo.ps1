@@ -311,7 +311,8 @@ try {
 
     Write-InstallStep -Progress $progress -LeigoMode:$LeigoMode -AppPath $AppPath -Message 'Liberando portas no firewall (estacoes da rede)...' -Percent 70
 
-    Register-UnitecNetworkFirewallRules -IncludeMariaDb
+    # Porta 3306 so e aberta no PC que HOSPEDA o banco; estacao (banco remoto) nao expoe MariaDB.
+    Register-UnitecNetworkFirewallRules -IncludeMariaDb:(Test-UnitecHostIsThisMachine -HostName $DbHost)
 
     Write-InstallStep -Progress $progress -LeigoMode:$LeigoMode -AppPath $AppPath -Message 'Criando atalho na Area de Trabalho...' -Percent 72
 
@@ -351,6 +352,12 @@ try {
     Sync-UnitecEnvAppUrl -AppPath $AppPath -AppUrl $AppUrl | Out-Null
 
     if (-not $serviceInstalled) {
+        Start-UnitecApplicationServer -AppPath $AppPath
+    } elseif (-not (Wait-UnitecApplicationReady -AppUrl $AppUrl -MaxAttempts 12 -DelaySeconds 2 -Quiet)) {
+        # Servico registrado mas a porta web nao subiu (ex.: servico antigo caiu por banco remoto/estacao).
+        # Start-UnitecApplicationServer e idempotente: so sobe o FrankenPHP se ainda nao estiver ativo.
+        Write-Warn 'Servico instalado, mas a porta web nao respondeu; iniciando o servidor web diretamente.'
+        Write-InstallLog -AppPath $AppPath -Message ('Servico sem resposta na porta web (banco remoto={0}); fallback Start-UnitecApplicationServer' -f $remoteDb)
         Start-UnitecApplicationServer -AppPath $AppPath
     }
 

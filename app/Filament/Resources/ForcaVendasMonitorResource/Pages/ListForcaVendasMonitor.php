@@ -33,6 +33,7 @@ use App\Support\Erp\Pdv\PdvConfig;
 use App\Support\Erp\Pdv\PdvEstornoMotivo;
 use App\Support\Erp\Pdv\PdvNfceCupomPrinter;
 use App\Support\ForcaVendas\ForcaVendasCancelamentoBoletoPendenteException;
+use App\Support\ForcaVendas\ForcaVendasEdicaoLockService;
 use App\Support\ForcaVendas\ForcaVendasFaturamentoService;
 use App\Support\ForcaVendas\ForcaVendasMonitorCancelamentoService;
 use App\Support\ForcaVendas\ForcaVendasMonitorTotaisAggregator;
@@ -2278,6 +2279,46 @@ class ListForcaVendasMonitor extends ListRecords
                 }
             });
         JS);
+    }
+
+    /**
+     * Administrador libera o bloqueio EM EDIÇÃO NO FV (confirmação no botão, registro no histórico).
+     */
+    public function liberarEdicaoFv(): void
+    {
+        $admin = auth()->user();
+
+        if (! $admin instanceof \App\Models\User || ! $admin->is_admin) {
+            $this->avisa('Somente o administrador pode liberar a edição no Força de Vendas.', 'warning');
+
+            return;
+        }
+
+        if (count($this->selecionados) !== 1) {
+            $this->avisa('Selecione um único pedido em edição no Força de Vendas.', 'warning');
+
+            return;
+        }
+
+        $order = ForcaVendasMonitorResource::ordersQuery()->find((int) $this->selecionados[0]);
+
+        if (! $order instanceof ForcaVendasOrder) {
+            $this->avisa('Pedido não encontrado.', 'warning');
+
+            return;
+        }
+
+        try {
+            $r = app(ForcaVendasEdicaoLockService::class)->liberarPeloAdmin($order, $admin);
+        } catch (\Throwable $e) {
+            report($e);
+            $this->avisa('Não foi possível liberar a edição: '.$e->getMessage(), 'danger');
+
+            return;
+        }
+
+        $this->avisa($r['message'], $r['ok'] ? 'success' : 'warning');
+        $this->pushSelecaoToDetalhePanel();
     }
 
     /**

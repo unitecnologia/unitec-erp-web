@@ -20,6 +20,7 @@ use App\Support\Erp\Nfse\Ipm\NfseIpmMunicipios;
 use App\Support\Erp\Nfse\NfseDpsNumeracaoRecusada;
 use App\Support\Erp\Nfse\NfseRegimeTributario;
 use App\Support\Erp\Nfse\NfseSefinAmbiente;
+use App\Support\Fiscal\DistribuicaoDfeConfig;
 use App\Support\Fiscal\NfceNumeracao;
 use App\Support\Fiscal\NfceTerminalSequencia;
 use Unitec\FiscalEngine\Nfe\DfeDistribuidor;
@@ -58,6 +59,9 @@ class ConfigFiscaisPage extends Page
 
     /** @var array<string, mixed> */
     public array $form = [];
+
+    /** NSU exibido quando a tela foi carregada/gravada: distingue edição manual de valor desatualizado. */
+    public string $dfeNsuCarregado = '';
 
     /**
      * Série NFC-e por caixa emissor (aba PDVs Offline). Aparelhos de app (Força de Vendas…) não entram.
@@ -98,6 +102,7 @@ class ConfigFiscaisPage extends Page
         $params = VendasParametro::forEmpresa($empresaId);
         NfeFiscalConfig::ensureDefaults($params, $empresa);
         $this->form = NfeFiscalConfig::toFormArray($params->fresh());
+        $this->dfeNsuCarregado = (string) ($this->form['dfe_ultimo_nsu'] ?? '');
         $this->loadNfseRegime($empresa);
         $this->syncNfeStoragePathsToForm();
         $this->refreshCertificadoInfo();
@@ -694,7 +699,14 @@ class ConfigFiscaisPage extends Page
             'logomarca' => $this->form['logomarca'] ?: null,
             'serie_nfe' => (int) ($this->form['serie_nfe'] ?? 1),
             'numero_nfe' => (int) ($this->form['numero_nfe'] ?? 1),
-            'dfe_ultimo_nsu' => DfeDistribuidor::normalizarNsu((string) ($this->form['dfe_ultimo_nsu'] ?? '')),
+            // NSU é por CNPJ + ambiente (dfe_distribuicao_controle); aqui só o espelho do ambiente em uso.
+            'dfe_ultimo_nsu' => DistribuicaoDfeConfig::nsuDaConfiguracao(
+                Empresa::query()->findOrFail($empresaId),
+                $params,
+                (int) $this->form['ambiente'],
+                (string) ($this->form['dfe_ultimo_nsu'] ?? ''),
+                $this->dfeNsuCarregado,
+            ),
             'email_host' => $this->form['email_host'] ?: null,
             'email_porta' => $this->form['email_porta'] ?: null,
             'email_user' => $this->form['email_user'] ?: null,
@@ -769,6 +781,7 @@ class ConfigFiscaisPage extends Page
         }
 
         $this->form = NfeFiscalConfig::toFormArray($params);
+        $this->dfeNsuCarregado = (string) ($this->form['dfe_ultimo_nsu'] ?? '');
         // Proxy: não reexibe após gravar. Senha do A1 permanece no formulário (mascarada) se já cadastrada.
         $this->form['proxy_senha'] = '';
         $this->loadNfseRegime(Empresa::query()->find($empresaId));

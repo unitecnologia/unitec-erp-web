@@ -3,23 +3,66 @@
 namespace App\Support\Fiscal;
 
 use App\Support\Erp\ErpTimezone;
-use Illuminate\Support\Carbon;
+use Carbon\CarbonInterface;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
 
 final class DistribuicaoDfeMensagens
 {
     public const CSTAT_CONSUMO_INDEVIDO = '656';
 
-    public const CSTAT_SEM_DOCUMENTOS = '138';
+    /** NT 2014.002 v1.30: 137 = nenhum documento localizado (aguardar 1 hora). */
+    public const CSTAT_SEM_DOCUMENTOS = '137';
 
-    public const CSTAT_COM_DOCUMENTOS = '137';
+    /** NT 2014.002 v1.30: 138 = documento(s) localizado(s). */
+    public const CSTAT_COM_DOCUMENTOS = '138';
 
     public const CSTAT_NFE_INEXISTENTE = '217';
 
+    /** Códigos internos (não são cStat da SEFAZ) para bloqueios decididos pelo próprio ERP. */
+    public const CODIGO_ESPERA_LOCAL = 'ESPERA_LOCAL';
+
+    public const CODIGO_EM_ANDAMENTO = 'EM_ANDAMENTO';
+
+    /** Bloqueio 656 anterior ainda em vigor: nova chamada à SEFAZ seria recusada e zeraria o prazo. */
+    public const CODIGO_BLOQUEIO_656 = 'BLOQUEIO_656';
+
+    public const CODIGO_LIMITE_PONTUAL = 'LIMITE_PONTUAL';
+
+    /** Rejeição 656 real devolvida pela SEFAZ. */
     public static function consumoIndevido(): string
     {
-        return 'A SEFAZ bloqueou a consulta por consumo indevido. '
-            . 'Quando não há novos documentos, é necessário aguardar 1 hora antes de consultar novamente.';
+        return 'A SEFAZ bloqueou temporariamente as consultas deste CNPJ por consumo indevido (656). '
+            . 'O bloqueio dura 1 hora.';
+    }
+
+    /** Espera preventiva do próprio ERP: a SEFAZ não foi consultada. */
+    public static function esperaLocal(): string
+    {
+        return 'Consulta de documentos já realizada. A SEFAZ só deve ser consultada novamente após 1 hora.';
+    }
+
+    public static function limitePontual(): string
+    {
+        return 'Limite de 20 consultas por chave/NSU na última hora atingido.';
+    }
+
+    public static function consultaEmAndamento(): string
+    {
+        return 'Já existe uma consulta à SEFAZ em andamento para este CNPJ. Aguarde alguns segundos e tente novamente.';
+    }
+
+    /**
+     * Consulta recusada pelo próprio ERP (espera de 1 hora, bloqueio 656 em vigor, limite pontual
+     * ou consulta em andamento). A SEFAZ não foi consultada e nenhum prazo é renovado.
+     */
+    public static function isBloqueioLocalException(FiscalEngineException $exception): bool
+    {
+        return in_array($exception->sefazCodigo, [
+            self::CODIGO_ESPERA_LOCAL,
+            self::CODIGO_EM_ANDAMENTO,
+            self::CODIGO_BLOQUEIO_656,
+            self::CODIGO_LIMITE_PONTUAL,
+        ], true);
     }
 
     public static function semDocumentosNovos(): string
@@ -39,7 +82,7 @@ final class DistribuicaoDfeMensagens
         return match ($cStat) {
             self::CSTAT_CONSUMO_INDEVIDO => self::consumoIndevido(),
             self::CSTAT_SEM_DOCUMENTOS => self::semDocumentosNovos(),
-            self::CSTAT_COM_DOCUMENTOS => 'Documentos localizados na Distribuição DF-e.',
+            self::CSTAT_COM_DOCUMENTOS => 'Documento(s) localizado(s) na Distribuição DF-e.',
             self::CSTAT_NFE_INEXISTENTE => self::nfeInexistente(),
             default => self::limparMotivoSefaz($motivoSefaz) ?: 'Retorno da SEFAZ.',
         };
@@ -87,7 +130,8 @@ final class DistribuicaoDfeMensagens
     {
         $message = mb_strtolower($exception->getMessage(), 'UTF-8');
 
-        return str_contains($message, 'consumo indevido')
+        return $exception->sefazCodigo === self::CSTAT_CONSUMO_INDEVIDO
+            || str_contains($message, 'consumo indevido')
             || str_contains($message, 'cstat 656')
             || str_contains($message, 'cstat656');
     }
@@ -101,9 +145,9 @@ final class DistribuicaoDfeMensagens
         return trim($motivo);
     }
 
-    public static function mensagemProximaTentativa(?Carbon $bloqueadoAte): string
+    public static function mensagemProximaTentativa(?CarbonInterface $bloqueadoAte): string
     {
-        if (! $bloqueadoAte instanceof Carbon) {
+        if (! $bloqueadoAte instanceof CarbonInterface) {
             return '';
         }
 
@@ -120,6 +164,6 @@ final class DistribuicaoDfeMensagens
             ? $liberacao->format('H:i')
             : $liberacao->format('d/m/Y H:i');
 
-        return "Aguarde {$minutos} minuto(s). Próxima tentativa às {$hora}.";
+        return "Próxima consulta disponível às {$hora} (em {$minutos} minuto(s)).";
     }
 }
