@@ -1,5 +1,17 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.291 (oficial — canal `update`)
+
+Base anterior: **6.4.1.290**. Hotfixes anteriores preservados (canal próprio).
+
+### Barra superior: papel e endereço de rede
+
+- Servidor: a barra mostra `Servidor: <IP de rede>`. Estação (banco remoto): mostra `Estação: servidor <endereço do servidor>`. Substitui o IP do navegador (127.0.0.1). Usa só a configuração existente, sem consulta ao banco.
+
+### NFC-e: ordenação padrão
+
+- A listagem abre ordenada pela data e hora de emissão (Dt.Emissão) decrescente, com o ID decrescente como desempate, independente de série e número, em todas as abas. Filtros, paginação e a ordenação por clique no cabeçalho continuam iguais.
+
 ## 6.4.1.290 (oficial — canal `update`)
 
 Base anterior: **6.4.1.289**. Hotfixes anteriores preservados (canal próprio).

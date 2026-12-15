@@ -521,11 +521,9 @@ class ListNfces extends ListRecords
     protected function primeiroIdListaAtual(): ?int
     {
         $table = (new PdvVendaNfce)->getTable();
-        $id = $this->buildListQuery(false)
-            ->reorder()
-            ->orderByDesc("{$table}.numero")
-            ->orderByDesc("{$table}.id")
-            ->value("{$table}.id");
+        $query = $this->buildListQuery(false)->reorder();
+        NfceListPeriodo::ordenarPorEmissao($query, $table, 'desc');
+        $id = $query->value("{$table}.id");
 
         return $id ? (int) $id : null;
     }

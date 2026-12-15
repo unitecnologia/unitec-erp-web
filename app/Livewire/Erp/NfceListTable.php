@@ -2,7 +2,6 @@
 
 namespace App\Livewire\Erp;
 
-use App\Models\PdvVenda;
 use App\Models\PdvVendaNfce;
 use App\Support\Erp\Nfce\NfceEmpresaEscopo;
 use App\Support\Erp\Nfce\NfceListAvisoRodape;
@@ -41,7 +40,8 @@ class NfceListTable extends Component
 
     public int $perPage = 50;
 
-    public ?string $sortColumn = 'numero';
+    /** Padrão: últimas NFC-e emitidas primeiro (Dt.Emissão DESC, desempate por ID DESC). */
+    public ?string $sortColumn = 'fechado_em';
 
     public string $sortDirection = 'desc';
 
@@ -152,11 +152,9 @@ class NfceListTable extends Component
     protected function primeiroIdListaAtual(): ?int
     {
         $table = (new PdvVendaNfce)->getTable();
-        $id = $this->buildFilterQuery()
-            ->reorder()
-            ->orderByDesc("{$table}.numero")
-            ->orderByDesc("{$table}.id")
-            ->value("{$table}.id");
+        $query = $this->buildFilterQuery()->reorder();
+        NfceListPeriodo::ordenarPorEmissao($query, $table, 'desc');
+        $id = $query->value("{$table}.id");
 
         return $id ? (int) $id : null;
     }
@@ -202,7 +200,7 @@ class NfceListTable extends Component
         }
 
         if ($resetSort) {
-            $this->sortColumn = 'numero';
+            $this->sortColumn = 'fechado_em';
             $this->sortDirection = 'desc';
         }
 
@@ -459,18 +457,7 @@ class NfceListTable extends Component
         $table = $query->getModel()->getTable();
 
         if ($this->sortColumn === 'fechado_em') {
-            $query
-                ->orderBy(
-                    PdvVenda::query()
-                        ->select('fechado_em')
-                        ->whereColumn(
-                            (new PdvVenda)->getTable().'.id',
-                            $table.'.pdv_venda_id'
-                        )
-                        ->limit(1),
-                    $dir
-                )
-                ->orderBy("{$table}.id", $dir);
+            NfceListPeriodo::ordenarPorEmissao($query, $table, $dir);
 
             return;
         }

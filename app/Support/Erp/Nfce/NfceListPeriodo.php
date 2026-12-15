@@ -48,6 +48,31 @@ final class NfceListPeriodo
     }
 
     /**
+     * Ordena pela data/hora de emissão (fechado_em da venda PDV, coluna "Dt.Emissão") e desempata pelo ID da NFC-e.
+     * Com período aplicado reaproveita o alias do FROM (sargável); sem período usa a subconsulta da venda.
+     *
+     * @param  Builder<\App\Models\PdvVendaNfce>  $query
+     */
+    public static function ordenarPorEmissao(Builder $query, string $nfceTable, string $direcao = 'desc'): Builder
+    {
+        $dir = strtolower($direcao) === 'asc' ? 'asc' : 'desc';
+
+        if (self::temOrigemVendas($query)) {
+            $query->orderBy(self::JOIN_ALIAS.'.fechado_em', $dir);
+        } else {
+            $query->orderBy(
+                PdvVenda::query()
+                    ->select('fechado_em')
+                    ->whereColumn((new PdvVenda)->getTable().'.id', $nfceTable.'.pdv_venda_id')
+                    ->limit(1),
+                $dir
+            );
+        }
+
+        return $query->orderBy("{$nfceTable}.id", $dir);
+    }
+
+    /**
      * Soma totais das vendas PDV do filtro atual (reutiliza a origem vendas quando existir).
      * Usa COALESCE(SUM(alias.total)) no toBase — evita aggregate Eloquent frágil com FROM STRAIGHT_JOIN.
      *

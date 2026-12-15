@@ -4,6 +4,7 @@ namespace App\Support\Erp;
 
 use App\Models\Empresa;
 use App\Models\User;
+use App\Support\Erp\Node\NodeRole;
 use Illuminate\Support\Facades\Auth;
 
 class ErpContext
@@ -109,9 +110,65 @@ class ErpContext
         return [
             'Tela' => 'Você está na tela de ' . ErpScreen::current(),
             'Empresa' => $empresa?->nome ?? '—',
-            'IP' => request()->ip() ?? '—',
+            ...self::identificacaoRede(),
             'Atualizado Em' => ErpTimezone::toLocal()->format('d/m/Y H:i:s'),
             'Versão' => ErpUpdateService::readInstalledVersion(),
         ];
+    }
+
+    /**
+     * Papel deste PC na barra superior (somente leitura de configuração, sem banco):
+     * - Servidor: "Servidor: <IP de rede>".
+     * - Estação : "Estação: servidor <endereço do banco remoto>".
+     *
+     * @return array<string, string>
+     */
+    private static function identificacaoRede(): array
+    {
+        if (NodeRole::estacao()) {
+            $destino = self::hostSemPorta(NodeRole::dbHost());
+
+            return ['Estação' => $destino !== '' ? 'servidor '.$destino : 'servidor não configurado'];
+        }
+
+        return ['Servidor' => self::ipRedeDoServidor() ?? '—'];
+    }
+
+    /** IPv4 privado da rede local deste PC (o que as estações enxergam). */
+    private static function ipRedeDoServidor(): ?string
+    {
+        // Endereço usado pelo navegador para chegar aqui (ex.: 192.168.0.10:8765), quando é IP de LAN.
+        $host = trim((string) (request()?->getHost() ?? ''));
+        if (self::ipv4Privado($host)) {
+            return $host;
+        }
+
+        // IPs do próprio PC: resolvido uma vez por processo (sem banco, sem rede externa).
+        static $locais = null;
+        if ($locais === null) {
+            $ips = @gethostbynamel((string) gethostname());
+            $locais = is_array($ips) ? array_values(array_filter($ips, static fn ($ip): bool => self::ipv4Privado((string) $ip))) : [];
+        }
+
+        return $locais[0] ?? null;
+    }
+
+    private static function ipv4Privado(string $ip): bool
+    {
+        return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false
+            && (str_starts_with($ip, '10.')
+                || str_starts_with($ip, '192.168.')
+                || preg_match('/^172\.(1[6-9]|2[0-9]|3[0-1])\./', $ip) === 1);
+    }
+
+    private static function hostSemPorta(string $host): string
+    {
+        $host = trim($host);
+
+        if (preg_match('/^([^:\[\]]+):\d+$/', $host, $m) === 1) {
+            return $m[1];
+        }
+
+        return $host;
     }
 }
