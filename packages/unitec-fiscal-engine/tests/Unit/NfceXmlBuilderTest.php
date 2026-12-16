@@ -423,4 +423,69 @@ final class NfceXmlBuilderTest extends TestCase
         $this->assertStringContainsString('<COFINSNT><CST>04</CST></COFINSNT>', $xml);
         $this->assertStringNotContainsString('<PISNT><CST>07</CST>', $xml);
     }
+
+    public function test_inclui_vtroco_quando_pagamento_excede_vnf(): void
+    {
+        $builder = new NfceXmlBuilder();
+        $request = new EmitirNfceRequest(
+            certificate: new Certificate('key', 'cert', '22469772000100'),
+            emitente: new EmitenteDto(
+                cnpj: '22469772000100',
+                razaoSocial: 'EMPRESA TESTE LTDA',
+                nomeFantasia: 'EMPRESA TESTE',
+                ie: '255000000',
+                crt: 1,
+                logradouro: 'RUA TESTE',
+                numero: '100',
+                bairro: 'CENTRO',
+                codigoMunicipio: '4205407',
+                municipio: 'FLORIANOPOLIS',
+                uf: 'SC',
+                cep: '88000000',
+            ),
+            ide: new IdeDto(
+                serie: 2,
+                numero: 13279,
+                cNf: 1,
+                tpAmb: 2,
+                tpEmis: 1,
+                natOp: 'VENDA',
+                codigoMunicipioFg: '4205407',
+                dataEmissao: new \DateTimeImmutable('2026-12-15T10:00:00-03:00'),
+            ),
+            itens: [
+                new ItemDto(
+                    numero: 1,
+                    codigo: '1',
+                    descricao: 'PRODUTO',
+                    ncm: '63026000',
+                    cfop: '5102',
+                    unidade: 'UN',
+                    quantidade: 1,
+                    valorUnitario: 99.9,
+                    valorTotal: 99.9,
+                    imposto: new ItemImpostoDto(origem: 0, csosn: '102', cstPis: '07', cstCofins: '07', crt: 1),
+                    desconto: 5.0,
+                ),
+            ],
+            pagamentos: [new PagamentoDto('17', 99.90)],
+            valorProdutos: 99.90,
+            valorNota: 94.90,
+            valorDesconto: 5.0,
+            valorTroco: 5.0,
+            homologacao: true,
+        );
+
+        $xml = $builder->build($request)['dom']->saveXML() ?: '';
+
+        $this->assertStringContainsString('<vDesc>5.00</vDesc>', $xml);
+        $this->assertStringContainsString('<vNF>94.90</vNF>', $xml);
+        $this->assertStringContainsString('<vPag>99.90</vPag>', $xml);
+        $this->assertStringContainsString('<vTroco>5.00</vTroco>', $xml);
+        $this->assertLessThan(
+            strpos($xml, '<vTroco>'),
+            strpos($xml, '<vPag>'),
+            'vTroco deve vir depois dos detPag',
+        );
+    }
 }

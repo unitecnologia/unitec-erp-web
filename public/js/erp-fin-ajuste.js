@@ -4,10 +4,19 @@
  *
  * Finalizadora: ao mudar desconto/acréscimo, linhas NÃO manuais acompanham o total.
  * Manual = digitação real no valor (input); foco/seleção NÃO conta como manual.
- * Paint sempre sincroniza Livewire (senão remorph restaura o valor antigo).
+ * Flags manuais vivem em memória (sobrevivem ao morph do Livewire).
+ * Rebalance só quando o total líquido muda (ou forceRebalance).
  */
 (function (global) {
     'use strict';
+
+    /** @type {Record<number, true>} */
+    const payManualFlags = Object.create(null);
+    /** Valores digitados (sobrevivem ao morph do Livewire). */
+    /** @type {Record<number, string>} */
+    const payTypedValues = Object.create(null);
+    /** @type {number|null} */
+    let lastRebalanceTotal = null;
 
     function parseMoney(raw) {
         if (typeof global.erpFvParseMoneyBr === 'function') {
@@ -78,6 +87,218 @@
             && typeof el.id === 'string'
             && el.id.startsWith('erp-pdv-finalizar-valor-')
             && !! el.closest?.('.erp-pdv-finalizar');
+    }
+
+    /** Valor / % / R$ do F7 (PDV) e da Tela de Vendas — não inclui cliente, CPF nem informações. */
+    function isClosingNumericInput(el) {
+        if (! (el instanceof HTMLInputElement)) {
+            return false;
+        }
+
+        if (el.dataset?.erpFvAjuste && el.closest?.('.erp-fv-fin__ajuste')) {
+            return true;
+        }
+
+        const id = typeof el.id === 'string' ? el.id : '';
+
+        if (id.startsWith('erp-pdv-finalizar-valor-') && el.closest?.('.erp-pdv-finalizar')) {
+            return true;
+        }
+
+        if (id.startsWith('erp-fv-finalizar-valor-') && el.closest?.('.erp-fv-fin')) {
+            return true;
+        }
+
+        return el.dataset?.erpPdvMoneyInput === '1'
+            && !! el.closest?.('.erp-pdv-finalizar, .erp-fv-fin');
+    }
+
+    function sanitizeClosingNumericText(raw) {
+        return String(raw ?? '').replace(/[^\d.,\-]/g, '');
+    }
+
+    function isClosingNumericClipboardKey(event) {
+        if (! event.ctrlKey && ! event.metaKey) {
+            return false;
+        }
+
+        const letter = (event.key || '').toLowerCase();
+
+        return letter === 'a' || letter === 'c' || letter === 'v' || letter === 'x'
+            || event.code === 'KeyA' || event.code === 'KeyC'
+            || event.code === 'KeyV' || event.code === 'KeyX';
+    }
+
+    function insertClosingNumericText(input, raw) {
+        const clean = sanitizeClosingNumericText(raw);
+
+        if (! clean) {
+            return;
+        }
+
+        const start = input.selectionStart ?? String(input.value || '').length;
+        const end = input.selectionEnd ?? String(input.value || '').length;
+        const value = String(input.value || '');
+        input.value = value.slice(0, start) + clean + value.slice(end);
+
+        const caret = start + clean.length;
+
+        try {
+            input.setSelectionRange(caret, caret);
+        } catch {
+            // ignore
+        }
+
+        if (window.ErpMasks?.isBrDecimalMask?.(input.dataset.mask)) {
+            delete input.dataset.erpMaskSynced;
+            window.ErpMasks.apply(input, { sync: false });
+        }
+
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function indexFromPagamentoInput(el) {
+        const m = String(el?.id || '').match(/^erp-pdv-finalizar-valor-(\d+)$/);
+        return m ? Number.parseInt(m[1], 10) : -1;
+    }
+
+    function markPayManual(index) {
+        if (index < 0) {
+            return;
+        }
+
+        payManualFlags[index] = true;
+        const input = document.getElementById('erp-pdv-finalizar-valor-' + index);
+        if (input) {
+            input.dataset.erpPdvPayManual = '1';
+            delete input.dataset.erpPdvPayAuto;
+            payTypedValues[index] = String(input.value || '');
+        }
+    }
+
+    function markPayAuto(index) {
+        if (index < 0) {
+            return;
+        }
+
+        delete payManualFlags[index];
+        delete payTypedValues[index];
+        const input = document.getElementById('erp-pdv-finalizar-valor-' + index);
+        if (input) {
+            delete input.dataset.erpPdvPayManual;
+            input.dataset.erpPdvPayAuto = '1';
+        }
+    }
+
+    function isPayManual(el, index) {
+        const idx = index >= 0 ? index : indexFromPagamentoInput(el);
+
+        return payManualFlags[idx] === true || el?.dataset?.erpPdvPayManual === '1';
+    }
+
+    /**
+     * Snapshot do campo de finalizadora em foco (valor + caret) para sobreviver ao morph.
+     * @returns {{ index: number, value: string, start: number, end: number }|null}
+     */
+    function snapshotFocusedPagamento() {
+        const active = document.activeElement;
+        if (! isPagamentoValorInput(active)) {
+            return null;
+        }
+
+        const index = indexFromPagamentoInput(active);
+        if (index < 0) {
+            return null;
+        }
+
+        // Atualiza snapshot digitado com o valor atual (pode estar à frente do último input event).
+        payTypedValues[index] = String(active.value || '');
+        payManualFlags[index] = true;
+
+        let start = 0;
+        let end = 0;
+        try {
+            start = active.selectionStart ?? String(active.value || '').length;
+            end = active.selectionEnd ?? start;
+        } catch (_) {
+            start = String(active.value || '').length;
+            end = start;
+        }
+
+        return { index, value: payTypedValues[index], start, end };
+    }
+
+    /**
+     * @param {{ index: number, value: string, start: number, end: number }|null} snap
+     */
+    function restoreFocusedPagamento(snap) {
+        if (! snap || snap.index < 0) {
+            return;
+        }
+
+        const input = document.getElementById('erp-pdv-finalizar-valor-' + snap.index);
+        if (! input) {
+            return;
+        }
+
+        const kept = Object.prototype.hasOwnProperty.call(payTypedValues, snap.index)
+            ? payTypedValues[snap.index]
+            : snap.value;
+
+        if (String(input.value || '') !== String(kept || '')) {
+            input.value = kept;
+            delete input.dataset.erpMaskSynced;
+        }
+
+        input.dataset.erpPdvPayManual = '1';
+        delete input.dataset.erpPdvPayAuto;
+
+        try {
+            if (document.activeElement !== input) {
+                input.focus({ preventScroll: true });
+            }
+        } catch (_) {
+            try {
+                input.focus();
+            } catch (__) {
+                // ignore
+            }
+        }
+
+        const len = String(input.value || '').length;
+        const start = Math.max(0, Math.min(snap.start, len));
+        const end = Math.max(0, Math.min(snap.end, len));
+        try {
+            input.setSelectionRange(start, end);
+        } catch (_) {
+            // ignore
+        }
+    }
+
+    function restorePayManualFlags(root) {
+        pagamentoInputs(root).forEach((el) => {
+            const index = indexFromPagamentoInput(el);
+            if (payManualFlags[index] !== true) {
+                return;
+            }
+
+            el.dataset.erpPdvPayManual = '1';
+            delete el.dataset.erpPdvPayAuto;
+
+            // Recoloca o que o operador digitou (morph do Livewire costuma voltar 0,00).
+            if (Object.prototype.hasOwnProperty.call(payTypedValues, index)) {
+                const kept = payTypedValues[index];
+                if (String(el.value || '') !== kept) {
+                    const focused = document.activeElement === el;
+                    el.value = kept;
+                    delete el.dataset.erpMaskSynced;
+                    // Com foco: não aplicar milhar (evita "1234" → "1.234" no meio da digitação).
+                    if (! focused) {
+                        window.ErpMasks?.apply?.(el, { sync: false, thousands: true });
+                    }
+                }
+            }
+        });
     }
 
     function selecionarAjuste(el) {
@@ -152,7 +373,6 @@
             return;
         }
 
-        // Atualiza o snapshot do Livewire (senão ErpMasks.refresh / morph devolve o total antigo).
         if (window.ErpMasks && typeof window.ErpMasks.syncLivewire === 'function') {
             delete input.dataset.erpMaskSynced;
             window.ErpMasks.syncLivewire(input, texto, false);
@@ -206,13 +426,27 @@
         if (flushAjusteTimer) {
             clearTimeout(flushAjusteTimer);
         }
-        // Debounce: alinha servidor sem remorph a cada tecla; evita ErpMasks restaurar total antigo.
         flushAjusteTimer = setTimeout(run, 180);
     }
 
-    function paintPagamentoValor(index, valorNum) {
+    /**
+     * @param {number} index
+     * @param {number} valorNum
+     * @param {{ force?: boolean }} [opts] force=true: atalho/desconto automático (pode sobrescrever foco)
+     */
+    function paintPagamentoValor(index, valorNum, opts) {
         const input = document.getElementById('erp-pdv-finalizar-valor-' + index);
         if (! input) {
+            return;
+        }
+
+        const force = opts?.force === true;
+        // Não apagar digitação em andamento (troco / parcial).
+        if (! force && document.activeElement === input) {
+            markPayManual(index);
+            return;
+        }
+        if (! force && isPayManual(input, index)) {
             return;
         }
 
@@ -221,9 +455,7 @@
             input.value = texto;
         }
 
-        // Ajuste automático: não é edição manual (foco/select também não).
-        delete input.dataset.erpPdvPayManual;
-        input.dataset.erpPdvPayAuto = '1';
+        markPayAuto(index);
         delete input.dataset.erpMaskSynced;
         window.ErpMasks?.apply?.(input, { sync: false, thousands: true });
         syncPagamentoLivewire(input, input.value || texto);
@@ -232,18 +464,13 @@
         row?.classList.toggle('erp-pdv-finalizar__pay-row--filled', valorNum > 0.009);
     }
 
-    function indexFromPagamentoInput(el) {
-        const m = String(el?.id || '').match(/^erp-pdv-finalizar-valor-(\d+)$/);
-        return m ? Number.parseInt(m[1], 10) : -1;
-    }
-
     /**
-     * Atualiza finalizadoras automáticas para o novo total.
-     * - 1 linha com valor e não-manual → vai para o total.
-     * - Várias linhas → a não-manual com valor (ou selecionada) recebe o restante.
-     * - Linhas com data-erp-pdv-pay-manual=1 não são alteradas.
+     * Atualiza finalizadoras automáticas para o novo total líquido.
+     * Linhas manuais (digitadas) nunca são alteradas.
      */
     function rebalancePagamento(root, total) {
+        restorePayManualFlags(root);
+
         const inputs = pagamentoInputs(root);
         if (! inputs.length) {
             return;
@@ -255,7 +482,7 @@
         const meta = inputs.map((el) => {
             const index = indexFromPagamentoInput(el);
             const valor = parseMoney(el.value);
-            const manual = el.dataset.erpPdvPayManual === '1';
+            const manual = isPayManual(el, index);
 
             return { el, index, valor, manual };
         }).filter((m) => m.index >= 0);
@@ -270,13 +497,30 @@
             return;
         }
 
-        // Uma única finalizadora preenchida e automática → acompanha o total.
+        // Uma finalizadora automática:
+        // - valor ≈ total → ok acompanhar
+        // - valor < total → parcial (misto): NÃO expandir (libera as outras formas)
+        // - valor > total → troco: não puxar de volta
+        // - input focado → não mexer (digitação em andamento)
         if (comValor.length === 1 && ! comValor[0].manual) {
-            paintPagamentoValor(comValor[0].index, total);
+            const only = comValor[0];
+            if (document.activeElement === only.el) {
+                markPayManual(only.index);
+                return;
+            }
+            if (only.valor > total + 0.009) {
+                markPayManual(only.index);
+                return;
+            }
+            if (only.valor < total - 0.009) {
+                // PIX 60,91 com total 80,91: trava parcial e deixa DINHEIRO receber o restante.
+                markPayManual(only.index);
+                return;
+            }
+            paintPagamentoValor(only.index, total);
             return;
         }
 
-        // Várias: escolhe a linha automática a ajustar (selecionada, senão a auto com valor).
         let alvo = null;
         const selectedIdx = rows.findIndex((row) => row.classList.contains('erp-pdv__grid-row--selected'));
         if (selectedIdx >= 0) {
@@ -287,7 +531,6 @@
             alvo = autoComValor[0];
         }
         if (! alvo && autoComValor.length > 1) {
-            // Preferir a que “fecha” o total atual (cobria o restante).
             alvo = autoComValor[autoComValor.length - 1];
         }
         if (! alvo) {
@@ -302,7 +545,34 @@
         });
         outros = Math.round(outros * 100) / 100;
         const restante = Math.max(0, Math.round((total - outros) * 100) / 100);
+        // Não reduzir linha que já está acima do restante (troco / digitação).
+        if (alvo.valor > restante + 0.009 && isPayManual(alvo.el, alvo.index)) {
+            return;
+        }
         paintPagamentoValor(alvo.index, restante);
+    }
+
+    function computeTotalLiquido(root) {
+        const baseAttr = root.querySelector('[data-erp-fv-ajuste-base]')?.getAttribute('data-erp-fv-ajuste-base');
+        const base = Number.isFinite(Number(baseAttr)) ? Number(baseAttr) : 0;
+        const pctDesc = ajusteEl(root, 'desconto-pct');
+        const valDesc = ajusteEl(root, 'desconto-valor');
+        const pctAcr = ajusteEl(root, 'acrescimo-pct');
+        const valAcr = ajusteEl(root, 'acrescimo-valor');
+
+        const descValor = valDesc ? ajusteParse(valDesc.value) : 0;
+        const descPct = pctDesc ? ajusteParse(pctDesc.value) : 0;
+        const acrValor = valAcr ? ajusteParse(valAcr.value) : 0;
+        const acrPct = pctAcr ? ajusteParse(pctAcr.value) : 0;
+
+        const descEfetivo = descValor > 0
+            ? Math.min(descValor, Math.max(0, base))
+            : (descPct > 0 ? (base * descPct) / 100 : 0);
+        const acrEfetivo = acrValor > 0
+            ? acrValor
+            : (acrPct > 0 ? (base * acrPct) / 100 : 0);
+
+        return Math.max(0, Math.round((base + acrEfetivo - descEfetivo) * 100) / 100);
     }
 
     global.erpPdvCollectFinAjuste = function () {
@@ -317,7 +587,18 @@
             return el ? String(el.value || '') : '';
         };
 
-        const pagamentos = pagamentoInputs(root).map((el) => String(el.value || '0,00'));
+        const pagamentos = pagamentoInputs(root).map((el) => {
+            if (window.ErpMasks?.isBrDecimalMask?.(el.dataset.mask) && window.ErpMasks.finalizeMaskValue) {
+                const finalized = window.ErpMasks.finalizeMaskValue(el);
+                if (document.activeElement !== el && el.value !== finalized) {
+                    el.value = finalized;
+                }
+
+                return String(finalized || '0,00');
+            }
+
+            return String(el.value || '0,00');
+        });
 
         return {
             desconto_pct: read('desconto-pct'),
@@ -328,11 +609,17 @@
         };
     };
 
+    /**
+     * @param {string|null} sourceKind
+     * @param {{ rebalance?: boolean, forceRebalance?: boolean }} [opts]
+     */
     global.erpPdvRecalcFinAjuste = function (sourceKind, opts) {
         const root = finRoot();
         if (! root) {
             return;
         }
+
+        restorePayManualFlags(root);
 
         const baseAttr = root.querySelector('[data-erp-fv-ajuste-base]')?.getAttribute('data-erp-fv-ajuste-base');
         const base = Number.isFinite(Number(baseAttr)) ? Number(baseAttr) : 0;
@@ -355,23 +642,19 @@
             pctAcr.value = base > 0 ? formatMoney((acr / base) * 100) : '0,00';
         }
 
-        const descValor = valDesc ? ajusteParse(valDesc.value) : 0;
-        const descPct = pctDesc ? ajusteParse(pctDesc.value) : 0;
-        const acrValor = valAcr ? ajusteParse(valAcr.value) : 0;
-        const acrPct = pctAcr ? ajusteParse(pctAcr.value) : 0;
+        const total = computeTotalLiquido(root);
+        const totalChanged = lastRebalanceTotal === null
+            || Math.abs(total - lastRebalanceTotal) > 0.009;
+        const allowRebalance = ! opts || opts.rebalance !== false;
+        const shouldRebalance = allowRebalance && (
+            opts?.forceRebalance === true
+            || sourceKind != null
+            || totalChanged
+        );
 
-        const descEfetivo = descValor > 0
-            ? Math.min(descValor, Math.max(0, base))
-            : (descPct > 0 ? (base * descPct) / 100 : 0);
-        const acrEfetivo = acrValor > 0
-            ? acrValor
-            : (acrPct > 0 ? (base * acrPct) / 100 : 0);
-
-        const total = Math.max(0, Math.round((base + acrEfetivo - descEfetivo) * 100) / 100);
-
-        // Sempre rebalanceia finalizadoras automáticas (também após morph).
-        if (! opts || opts.rebalance !== false) {
+        if (shouldRebalance) {
             rebalancePagamento(root, total);
+            lastRebalanceTotal = total;
         }
 
         updateTotaisUi(root, total);
@@ -417,11 +700,140 @@
             pctAcr.value = String(pctBr ?? '0,00');
         }
 
-        global.erpPdvRecalcFinAjuste?.(null);
+        global.erpPdvRecalcFinAjuste?.(null, { forceRebalance: true });
+    };
+
+    /**
+     * Desconto automático / limpeza: pinta %/R$ e, se informado, a finalizadora no valor líquido.
+     * Evita troco indevido (pagamento antigo > total novo).
+     *
+     * @param {string} valorBr
+     * @param {string} pctBr
+     * @param {number|null} [payIndex]
+     * @param {string|null} [payValorBr]
+     */
+    global.erpPdvSyncFinDesconto = function (valorBr, pctBr, payIndex, payValorBr) {
+        const root = finRoot();
+        if (! root) {
+            return;
+        }
+
+        const valDesc = ajusteEl(root, 'desconto-valor');
+        const pctDesc = ajusteEl(root, 'desconto-pct');
+
+        if (valDesc) {
+            valDesc.value = String(valorBr ?? '0,00');
+            delete valDesc.dataset.erpMaskSynced;
+        }
+
+        if (pctDesc) {
+            pctDesc.value = String(pctBr ?? '0,00');
+        }
+
+        if (payIndex != null && payIndex >= 0 && payValorBr != null && payValorBr !== '') {
+            // Atalho / desconto automático: força o valor líquido (sem gerar troco indevido).
+            paintPagamentoValor(Number(payIndex), parseMoney(payValorBr), { force: true });
+            lastRebalanceTotal = computeTotalLiquido(root);
+            updateTotaisUi(root, lastRebalanceTotal);
+            return;
+        }
+
+        global.erpPdvRecalcFinAjuste?.(null, { forceRebalance: true });
+    };
+
+    function paintDescontoAjuste(root, valorBr, pctBr) {
+        if (! root) {
+            return;
+        }
+
+        const valDesc = ajusteEl(root, 'desconto-valor');
+        const pctDesc = ajusteEl(root, 'desconto-pct');
+
+        if (valDesc) {
+            valDesc.value = String(valorBr ?? '0,00');
+            delete valDesc.dataset.erpMaskSynced;
+        }
+
+        if (pctDesc) {
+            pctDesc.value = String(pctBr ?? '0,00');
+        }
+    }
+
+    /** Tela de Vendas: pinta %/R$ do desconto sem remorph (mesmos data-erp-fv-ajuste). */
+    global.erpFvSyncFinDesconto = function (valorBr, pctBr) {
+        paintDescontoAjuste(document.querySelector('.erp-fv-fin'), valorBr, pctBr);
+        if (typeof global.erpFvRecalcAjusteLocal === 'function') {
+            global.erpFvRecalcAjusteLocal(null);
+        }
+    };
+
+    /** API para o focus pós-atalho marcar preenchimento automático. */
+    global.erpFinIsClosingNumericInput = isClosingNumericInput;
+    global.erpFinSanitizeNumericText = sanitizeClosingNumericText;
+
+    global.erpPdvMarkPayAuto = markPayAuto;
+    global.erpPdvMarkPayManual = markPayManual;
+    global.erpPdvIsPayManual = isPayManual;
+    global.erpPdvRestorePayManualFlags = restorePayManualFlags;
+    global.erpPdvResetPayManualState = function () {
+        Object.keys(payManualFlags).forEach((k) => {
+            delete payManualFlags[k];
+        });
+        Object.keys(payTypedValues).forEach((k) => {
+            delete payTypedValues[k];
+        });
+        lastRebalanceTotal = null;
     };
 
     if (! global.__erpPdvFinAjusteBound) {
         global.__erpPdvFinAjusteBound = true;
+
+        document.addEventListener('keydown', (event) => {
+            const el = event.target;
+            if (! isClosingNumericInput(el)) {
+                return;
+            }
+
+            if (isClosingNumericClipboardKey(event) || event.altKey) {
+                return;
+            }
+
+            if (event.ctrlKey || event.metaKey) {
+                return;
+            }
+
+            const key = event.key || '';
+
+            if (key.length === 1 && /[A-Za-z]/.test(key)) {
+                event.preventDefault();
+            }
+        }, true);
+
+        document.addEventListener('beforeinput', (event) => {
+            const el = event.target;
+            if (! isClosingNumericInput(el)) {
+                return;
+            }
+
+            if (event.inputType !== 'insertText' && event.inputType !== 'insertCompositionText') {
+                return;
+            }
+
+            if (/[A-Za-z]/.test(String(event.data || ''))) {
+                event.preventDefault();
+            }
+        }, true);
+
+        document.addEventListener('paste', (event) => {
+            const el = event.target;
+            if (! isClosingNumericInput(el)) {
+                return;
+            }
+
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            insertClosingNumericText(el, (event.clipboardData || window.clipboardData)?.getData('text') || '');
+        }, true);
 
         document.addEventListener('focusin', (event) => selecionarAjuste(event.target), true);
         document.addEventListener('mouseup', (event) => {
@@ -436,9 +848,18 @@
         document.addEventListener('input', (event) => {
             const el = event.target;
             if (isPagamentoValorInput(el)) {
-                // Somente digitação real marca como manual (foco/select não).
-                el.dataset.erpPdvPayManual = '1';
-                delete el.dataset.erpPdvPayAuto;
+                const index = indexFromPagamentoInput(el);
+                payTypedValues[index] = String(el.value || '');
+                markPayManual(index);
+                // Sem sync Livewire a cada tecla: commit no blur (wire:model.blur + máscara).
+                // Sync parcial ("3") + refresh finalizava "3,00" e engolia o próximo dígito.
+                const row = document.getElementById('erp-pdv-finalizar-row-' + index);
+                row?.classList.toggle(
+                    'erp-pdv-finalizar__pay-row--filled',
+                    parseMoney(el.value) > 0.009,
+                );
+                // Atualiza restante/troco sem mexer nas linhas.
+                global.erpPdvRecalcFinAjuste?.(null, { rebalance: false });
                 return;
             }
             if (! isAjusteInput(el)) {
@@ -450,6 +871,14 @@
 
         document.addEventListener('blur', (event) => {
             const el = event.target;
+            if (isPagamentoValorInput(el)) {
+                // Após finalize da máscara (capture): guarda "30,00" para sobreviver a morph.
+                const index = indexFromPagamentoInput(el);
+                if (index >= 0 && isPayManual(el, index)) {
+                    payTypedValues[index] = String(el.value || '');
+                }
+                return;
+            }
             if (! isAjusteInput(el)) {
                 return;
             }
@@ -457,18 +886,30 @@
             scheduleFlushFinAjuste(true);
         }, false);
 
-        // Após remorph Livewire + ErpMasks.refresh: realinhar finalizadora (rAF depois do refresh).
         let pendingMorph = false;
+        /** @type {{ index: number, value: string, start: number, end: number }|null} */
+        let morphFocusSnap = null;
         const scheduleAfterMorph = () => {
+            // Captura caret/foco sincronamente (antes do rAF / remount).
+            if (! morphFocusSnap) {
+                morphFocusSnap = snapshotFocusedPagamento();
+            }
             if (pendingMorph) {
                 return;
             }
             pendingMorph = true;
             requestAnimationFrame(() => {
                 pendingMorph = false;
-                if (document.querySelector('.erp-pdv-finalizar [data-erp-fv-ajuste]')) {
-                    global.erpPdvRecalcFinAjuste?.(null);
+                const snap = morphFocusSnap;
+                morphFocusSnap = null;
+                const root = finRoot();
+                if (! root?.querySelector?.('[data-erp-fv-ajuste]')) {
+                    return;
                 }
+                restorePayManualFlags(root);
+                // Sem force: só rebalanceia se o total líquido mudou.
+                global.erpPdvRecalcFinAjuste?.(null);
+                restoreFocusedPagamento(snap);
             });
         };
         const bindMorph = () => {
@@ -479,14 +920,20 @@
                 return;
             }
             global.__erpPdvFinAjusteMorphHook = true;
-            global.Livewire.hook('morph.updated', ({ el }) => {
-                if (! el) {
+            const finMorphTouched = (el) => !!(el
+                && (el.matches?.('.erp-pdv-finalizar, .erp-pdv-finalizar *')
+                    || el.querySelector?.('.erp-pdv-finalizar, [data-erp-pdv-fin-total], [data-erp-pdv-fin-restante], [id^="erp-pdv-finalizar-valor-"]')
+                    || el.matches?.('[data-erp-pdv-fin-total], [data-erp-pdv-fin-restante], [id^="erp-pdv-finalizar-valor-"]')));
+
+            // Antes do morph: caret/valor ainda são os digitados.
+            global.Livewire.hook('morph', ({ el }) => {
+                if (! finMorphTouched(el)) {
                     return;
                 }
-                const touchedFin = el.matches?.('.erp-pdv-finalizar, .erp-pdv-finalizar *')
-                    || el.querySelector?.('.erp-pdv-finalizar, [data-erp-pdv-fin-total], [data-erp-pdv-fin-restante], [id^="erp-pdv-finalizar-valor-"]')
-                    || el.matches?.('[data-erp-pdv-fin-total], [data-erp-pdv-fin-restante], [id^="erp-pdv-finalizar-valor-"]');
-                if (! touchedFin) {
+                morphFocusSnap = snapshotFocusedPagamento() || morphFocusSnap;
+            });
+            global.Livewire.hook('morph.updated', ({ el }) => {
+                if (! finMorphTouched(el)) {
                     return;
                 }
                 scheduleAfterMorph();

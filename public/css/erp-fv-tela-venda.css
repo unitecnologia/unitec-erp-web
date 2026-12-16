@@ -2164,7 +2164,8 @@
 }
 
 .erp-fv-fin__ajuste .erp-pdv-finalizar__input {
-    font-size: 1.15rem !important;
+    font-size: 1.55rem !important; /* números maiores (só letra; campo igual) */
+    line-height: 1.15;
     padding: 0.28rem 0.4rem;
 }
 

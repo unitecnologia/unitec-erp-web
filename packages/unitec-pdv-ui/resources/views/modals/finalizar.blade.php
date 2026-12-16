@@ -865,7 +865,7 @@
                                                 <input
                                                     id="erp-pdv-finalizar-valor-{{ $index }}"
                                                     type="text"
-                                                    wire:model.live.debounce.300ms="finalizarPagamentos.{{ $index }}.valor"
+                                                    wire:model.blur="finalizarPagamentos.{{ $index }}.valor"
                                                     wire:focus="selectPagamentoRow({{ $index }})"
                                                     class="erp-pdv-finalizar__grid-input"
                                                     data-mask="money-br"
@@ -937,7 +937,7 @@
                             @endif
                             @if ($this->pdvHabilitarDescontoVenda)
                                 <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Desconto da venda">
-                                    <span class="erp-pdv-finalizar__label">Desconto:</span>
+                                    <span class="erp-pdv-finalizar__label">Ctrl+D - DESCONTO:</span>
                                     <div class="erp-fv-fin__ajuste-inputs">
                                         <label class="erp-fv-fin__ajuste-field" wire:ignore>
                                             <span class="erp-fv-fin__ajuste-suffix">%</span>

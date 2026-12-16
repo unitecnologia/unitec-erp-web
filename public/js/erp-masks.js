@@ -629,7 +629,8 @@ window.ErpMasks = {
         const formatOptions = this.isBrDecimalMask(type)
             ? { thousands: options.thousands === true }
             : {};
-        const keepCaret = type === 'month-year' && document.activeElement === input;
+        const keepCaret = document.activeElement === input
+            && (type === 'month-year' || this.isBrDecimalMask(type) || type === 'integer');
         const digitsBefore = keepCaret
             ? this.digits(String(input.value ?? '').slice(0, input.selectionStart ?? 0)).length
             : 0;
@@ -684,7 +685,10 @@ window.ErpMasks = {
                 this.setMobileValidationState(input, null);
             }
 
-            this.apply(input);
+            // PDV F7: não sync parcial a cada tecla (evita morph/refresh no meio de "30").
+            const isPdvFinValor = typeof input.id === 'string'
+                && input.id.startsWith('erp-pdv-finalizar-valor-');
+            this.apply(input, isPdvFinValor ? { sync: false } : {});
         });
         input.addEventListener('keydown', (event) => {
             if (input.dataset.mask !== 'month-year' || event.key !== 'Backspace') {
@@ -740,10 +744,17 @@ window.ErpMasks = {
             event.preventDefault();
             const pasted = (event.clipboardData || window.clipboardData).getData('text');
             input.value = pasted;
-            this.apply(input, { allowEmptySync: true });
+            const isPdvFinValor = typeof input.id === 'string'
+                && input.id.startsWith('erp-pdv-finalizar-valor-');
+            this.apply(input, isPdvFinValor ? { sync: false, allowEmptySync: true } : { allowEmptySync: true });
         });
 
         if (this.isBrDecimalMask(input.dataset.mask) || input.dataset.mask === 'integer') {
+            // Remount com foco (F7): só liga o listener. Finalizar "3" → "3,00" engole o próximo dígito.
+            if (document.activeElement === input) {
+                return;
+            }
+
             // Preferir o valor já no Livewire (ex.: imposto padrão no produto novo).
             // Sem isso, o bind em input vazio finaliza como 0,00 e sobrescreve o estado.
             const field = this.getWireField(input);
@@ -825,23 +836,42 @@ window.ErpMasks = {
                 return;
             }
 
+            const focused = document.activeElement === input;
+
+            // Nunca finalizar/sobrescrever enquanto digita: "3" virava "3,00" e o
+            // próximo dígito (ex.: 0 de "30") caía nos centavos → ficava 3,00.
+            if (focused) {
+                if (input.dataset.erpMaskBound !== '1') {
+                    this.bindInput(input);
+                }
+
+                return;
+            }
+
             const field = this.getWireField(input);
             const component = field ? this.getLivewireComponent(input) : null;
             const wireValue = component ? this.readWireValue(component, field) : '';
 
             if (wireValue !== '' && wireValue !== input.value) {
-                if (document.activeElement === input) {
-                    return;
-                }
-
                 // PDV F7: finalizadora automática pintada pelo desconto/acréscimo — não restaurar
                 // o total antigo do Livewire enquanto o flush não alcançou o servidor.
+                // Manual (memória ou dataset) também não é sobrescrito pelo refresh.
                 const isPdvFinValor = typeof input.id === 'string'
                     && input.id.startsWith('erp-pdv-finalizar-valor-');
-                if (isPdvFinValor
-                    && input.dataset.erpPdvPayManual !== '1'
-                    && input.dataset.erpPdvPayAuto === '1') {
-                    return;
+                if (isPdvFinValor) {
+                    const idxMatch = input.id.match(/^erp-pdv-finalizar-valor-(\d+)$/);
+                    const idx = idxMatch ? Number.parseInt(idxMatch[1], 10) : -1;
+                    const manual = (typeof window.erpPdvIsPayManual === 'function'
+                        ? window.erpPdvIsPayManual(input, idx)
+                        : input.dataset.erpPdvPayManual === '1');
+                    if (manual || input.dataset.erpPdvPayAuto === '1') {
+                        // Ainda precisa rebind após morph (nó novo sem listener).
+                        if (input.dataset.erpMaskBound !== '1') {
+                            this.bindInput(input);
+                        }
+
+                        return;
+                    }
                 }
 
                 input.value = wireValue;

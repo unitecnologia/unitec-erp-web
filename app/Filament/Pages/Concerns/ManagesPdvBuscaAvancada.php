@@ -19,6 +19,10 @@ trait ManagesPdvBuscaAvancada
 
     public function openBuscaAvancadaModal(): void
     {
+        if ($this->pdvAtalhosTelaPrincipalBloqueados()) {
+            return;
+        }
+
         if (! $this->caixaAberto) {
             $this->notifyPdvError('Caixa fechado.');
 

@@ -53,6 +53,7 @@
                     class="erp-produtos__input erp-produtos__search-text"
                     placeholder="Digite para pesquisar"
                     autocomplete="off"
+                    autofocus
                     @if ($numericSearch) inputmode="numeric" @endif
                     @if ($decimalSearch) inputmode="decimal" @endif
                 >

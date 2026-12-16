@@ -86,6 +86,10 @@ trait ManagesPdvImportar
 
     public function openImportarModal(): void
     {
+        if ($this->pdvAtalhosTelaPrincipalBloqueados()) {
+            return;
+        }
+
         if (! $this->assertPodeImportar()) {
             return;
         }

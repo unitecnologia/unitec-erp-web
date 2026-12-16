@@ -35,6 +35,7 @@ final class PdvNfceFiscalPayloadBuilder
         ?\DateTimeInterface $dataContingencia = null,
         ?int $serieNfce = null,
         ?\Carbon\CarbonInterface $dataEmissao = null,
+        bool $preservarDataEmissao = false,
     ): EmitirNfceRequest {
         Icmssn500XmlHotfixPatch::applyIfNeeded();
         $this->validarPreRequisitos($empresa, $parametros, $operacao);
@@ -56,11 +57,17 @@ final class PdvNfceFiscalPayloadBuilder
         $emissao = ErpTimezone::toLocal($dataEmissao ?? $venda->fechado_em ?? now());
         // Emissão normal: SEFAZ rejeita cStat 704 se dhEmi atrasar além da tolerância
         // (ex.: PR ≈ 5 min). Contingência (tpEmis=9) preserva o horário do fechamento.
-        if ($tpEmis === 1) {
+        // Remontagem 537: preservar dhEmi original da venda (não avançar o relógio).
+        if ($tpEmis === 1 && ! $preservarDataEmissao) {
             $limiteAtraso = ErpTimezone::nowLocal()->subMinutes(4);
             if ($emissao->lt($limiteAtraso)) {
                 $emissao = ErpTimezone::nowLocal();
             }
+            $limiteFuturo = ErpTimezone::nowLocal()->addMinute();
+            if ($emissao->greaterThan($limiteFuturo)) {
+                $emissao = ErpTimezone::nowLocal();
+            }
+        } elseif ($tpEmis === 1 && $preservarDataEmissao) {
             $limiteFuturo = ErpTimezone::nowLocal()->addMinute();
             if ($emissao->greaterThan($limiteFuturo)) {
                 $emissao = ErpTimezone::nowLocal();
@@ -77,11 +84,9 @@ final class PdvNfceFiscalPayloadBuilder
 
         $crt = RegimeCrtMapper::toCrt($empresa->regime_tributario ?? 'simples');
         $itens = [];
-        $valorProdutos = 0.0;
-        $valorDescontoItens = 0.0;
-        $valorAcrescimoItens = 0.0;
         $ibptRows = [];
         $ibptLookup = app(\App\Support\Erp\Fiscal\IbptLookupService::class);
+        $linhasBrutas = [];
 
         foreach ($venda->itens as $index => $item) {
             $product = $item->product;
@@ -113,11 +118,38 @@ final class PdvNfceFiscalPayloadBuilder
             $acrescimoItem = round($acrescimoUnit * $quantidade, 2);
             $totalLiquido = round((float) $item->total, 2);
 
-            $valorProdutos += $valorBruto;
-            $valorDescontoItens += $descontoItem;
-            $valorAcrescimoItens += $acrescimoItem;
+            $linhasBrutas[] = [
+                'index' => $index,
+                'item' => $item,
+                'product' => $product,
+                'quantidade' => $quantidade,
+                'preco_bruto' => $precoBruto,
+                'valor_bruto' => $valorBruto,
+                'desconto_item' => $descontoItem,
+                'acrescimo_item' => $acrescimoItem,
+                'liquido' => $totalLiquido,
+            ];
+        }
 
-            $ibpt = $ibptLookup->calcularParaProduto($product, $totalLiquido);
+        $rateio = NfceDescontoCabecalhoRateio::aplicar(
+            array_map(static fn (array $linha): array => [
+                'valor_bruto' => $linha['valor_bruto'],
+                'desconto_item' => $linha['desconto_item'],
+                'acrescimo_item' => $linha['acrescimo_item'],
+                'liquido' => $linha['liquido'],
+            ], $linhasBrutas),
+            (float) $venda->desconto,
+            (float) $venda->acrescimo,
+            (float) $venda->total,
+        );
+
+        foreach ($linhasBrutas as $i => $linha) {
+            $fiscal = $rateio['linhas'][$i];
+            $product = $linha['product'];
+            $item = $linha['item'];
+            $liquidoFiscal = (float) $fiscal['liquido_xml'];
+
+            $ibpt = $ibptLookup->calcularParaProduto($product, $liquidoFiscal);
             $ibptRows[] = [
                 'trib_fed' => $ibpt['trib_fed'],
                 'trib_est' => $ibpt['trib_est'],
@@ -129,7 +161,7 @@ final class PdvNfceFiscalPayloadBuilder
             ];
             $imposto = $this->buildItemImposto(
                 $product,
-                $totalLiquido,
+                $liquidoFiscal,
                 (float) $ibpt['v_tot_trib'],
                 $crt,
                 $emissao,
@@ -152,18 +184,18 @@ final class PdvNfceFiscalPayloadBuilder
             );
 
             $itens[] = new ItemDto(
-                numero: $index + 1,
-                codigo: (string) ($item->codigo ?: $item->product_id ?: ($index + 1)),
+                numero: $linha['index'] + 1,
+                codigo: (string) ($item->codigo ?: $item->product_id ?: ($linha['index'] + 1)),
                 descricao: $descricao,
                 ncm: (string) ($product?->ncm ?: '00000000'),
                 cfop: $cfop,
                 unidade: (string) ($item->unidade ?: 'UN'),
-                quantidade: $quantidade,
-                valorUnitario: $precoBruto,
-                valorTotal: $valorBruto,
+                quantidade: $linha['quantidade'],
+                valorUnitario: $linha['preco_bruto'],
+                valorTotal: $linha['valor_bruto'],
                 imposto: $imposto,
-                desconto: $descontoItem,
-                acrescimo: $acrescimoItem,
+                desconto: (float) $fiscal['desconto_xml'],
+                acrescimo: (float) $fiscal['acrescimo_xml'],
                 combustivel: $combustivel,
                 cest: CestCodigo::normalizar(
                     $product?->cest !== null ? (string) $product->cest : null,
@@ -233,9 +265,19 @@ final class PdvNfceFiscalPayloadBuilder
         $destinatario = $this->buildDestinatario($venda);
         $respTecnico = NfeFiscalConfig::respTecnicoFromParametros($parametros);
 
-        $valorDesconto = round($valorDescontoItens + (float) $venda->desconto, 2);
-        $valorAcrescimo = round($valorAcrescimoItens + (float) $venda->acrescimo, 2);
-        $valorNota = round((float) $venda->total, 2);
+        $valorDesconto = $rateio['valor_desconto'];
+        $valorAcrescimo = $rateio['valor_acrescimo'];
+        $valorProdutos = $rateio['valor_produtos'];
+        $valorNota = $rateio['valor_nota'];
+        $somaPagamentos = round(array_sum(array_map(
+            static fn (PagamentoDto $pagamento): float => $pagamento->valor,
+            $pagamentos,
+        )), 2);
+        $valorTroco = NfceDescontoCabecalhoRateio::valorTrocoXml(
+            $somaPagamentos,
+            $valorNota,
+            (float) ($venda->troco ?? 0),
+        );
 
         return new EmitirNfceRequest(
             certificate: $certificate,
@@ -259,6 +301,7 @@ final class PdvNfceFiscalPayloadBuilder
             valorDesconto: $valorDesconto,
             valorAcrescimo: $valorAcrescimo,
             valorTotTrib: (float) ($ibptTotais['v_tot_trib'] ?? 0),
+            valorTroco: $valorTroco,
             destinatario: $destinatario,
             idToken: trim((string) ($parametros->id_token ?? '')),
             csc: trim((string) ($parametros->token ?? '')),

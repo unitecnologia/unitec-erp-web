@@ -233,6 +233,8 @@ class ListFormasPagamento extends ListRecords
             'nao_pagar_comissao' => (bool) ($record->nao_pagar_comissao ?? false),
             'disponivel_mobile' => $record->disponivel_mobile,
             'gerar_qrcode_pdv' => (bool) ($record->gerar_qrcode_pdv ?? false),
+            'desconto_automatico' => (bool) ($record->desconto_automatico ?? false),
+            'desconto_automatico_percentual' => $this->formatTaxaInput((float) ($record->desconto_automatico_percentual ?? 0)),
             'parcelas' => $this->normalizeParcelas($record->parcelas ?? []),
         ];
         $this->hydrateTaxasFromForma((int) $record->id);
@@ -325,8 +327,14 @@ class ListFormasPagamento extends ListRecords
             'nao_pagar_comissao' => (bool) ($this->form['nao_pagar_comissao'] ?? false),
             'disponivel_mobile' => (bool) ($this->form['disponivel_mobile'] ?? false),
             'gerar_qrcode_pdv' => (bool) ($this->form['gerar_qrcode_pdv'] ?? false),
+            'desconto_automatico' => (bool) ($this->form['desconto_automatico'] ?? false),
+            'desconto_automatico_percentual' => $this->parseTaxaPercentual($this->form['desconto_automatico_percentual'] ?? 0),
             'parcelas' => $this->normalizeParcelas($this->form['parcelas'] ?? []),
         ];
+
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('formas_pagamento', 'desconto_automatico')) {
+            unset($payload['desconto_automatico'], $payload['desconto_automatico_percentual']);
+        }
 
         if (! \Illuminate\Support\Facades\Schema::hasColumn('formas_pagamento', 'controle_taxas_cartao')) {
             unset($payload['controle_taxas_cartao']);
@@ -562,6 +570,8 @@ class ListFormasPagamento extends ListRecords
             'nao_pagar_comissao' => false,
             'disponivel_mobile' => false,
             'gerar_qrcode_pdv' => false,
+            'desconto_automatico' => false,
+            'desconto_automatico_percentual' => '0,00',
             'parcelas' => [],
         ];
     }

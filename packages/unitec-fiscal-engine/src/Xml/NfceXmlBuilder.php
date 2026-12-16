@@ -391,6 +391,10 @@ final class NfceXmlBuilder
                 }
             }
         }
+
+        if ($request->valorTroco > 0) {
+            XmlHelper::append($pag, 'vTroco', NumberFormatter::decimal($request->valorTroco));
+        }
     }
 
     private function appendInformacoes(DOMElement $infNFe, string $informacoes): void

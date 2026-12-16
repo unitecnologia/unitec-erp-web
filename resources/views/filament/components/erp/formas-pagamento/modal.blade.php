@@ -555,6 +555,31 @@
                             <label class="erp-fpgto-check"><input type="checkbox" wire:model="form.gerar_qrcode_pdv"> Gerar QR Code na tela do PDV</label>
                         @endif
                     </div>
+                    <div
+                        class="erp-fpgto-desconto-auto"
+                        title="No fechamento, ao escolher só esta finalizadora, aplica o % no desconto da venda (respeita o máximo da empresa). Desmarcado: o % fica gravado, mas não aplica."
+                    >
+                        <label class="erp-fpgto-check">
+                            <input type="checkbox" wire:model.live="form.desconto_automatico">
+                            Desconto automático no fechamento
+                        </label>
+                        <label class="erp-fpgto-field erp-fpgto-field--inline-pct">
+                            <span class="erp-fpgto-field__label">Percentual</span>
+                            <span class="erp-fpgto-taxas__pct erp-fpgto-taxas__pct--field">
+                                <input
+                                    type="text"
+                                    inputmode="decimal"
+                                    autocomplete="off"
+                                    placeholder="0,00"
+                                    wire:model="form.desconto_automatico_percentual"
+                                    class="erp-fpgto-field__input erp-fpgto-field__input--num erp-fpgto-taxas__input"
+                                    @disabled(empty($this->form['desconto_automatico']))
+                                    aria-label="Percentual de desconto automático"
+                                >
+                                <span class="erp-fpgto-taxas__pct-symbol" aria-hidden="true">%</span>
+                            </span>
+                        </label>
+                    </div>
                 </fieldset>
             </div>
 

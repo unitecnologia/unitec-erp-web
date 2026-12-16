@@ -29,20 +29,30 @@
             t?.id === 'erp-fv-fin-cliente'
             || t?.id === 'erp-fv-finalizar-cpf'
             || t?.id === 'erp-fv-finalizar-informacoes'
-            || t?.closest?.('.erp-fv-fin__ajuste')
             || t?.closest?.('[data-erp-dividir-conta]')
         ) return;
-        const k = ($event.key || '').toUpperCase();
         if ($event.ctrlKey || $event.altKey || $event.metaKey) return;
-        // Letras A–Z ou teclas F cadastradas — nunca dígitos (digitação do Valor).
+        const k = ($event.key || '').toUpperCase();
+        const inValor = typeof t?.id === 'string' && t.id.startsWith('erp-fv-finalizar-valor-');
+        const inAjuste = !! t?.dataset?.erpFvAjuste && !! t?.closest?.('.erp-fv-fin__ajuste');
+        const inNumeric = inValor || inAjuste;
         if (! /^[A-Z]$/.test(k) && ! /^F([1-9]|1[0-2])$/.test(k)) return;
+        if (inNumeric && /^[A-Z]$/.test(k)) {
+            $event.preventDefault();
+        }
         const atalhos = Array.from(document.querySelectorAll('.erp-fv-fin .erp-pdv-finalizar__kbd'))
             .map((el) => (el.textContent || '').trim().toUpperCase())
             .filter((v) => /^[A-Z]$/.test(v) || /^F([1-9]|1[0-2])$/.test(v));
         if (! atalhos.includes(k)) return;
+        if ($event.repeat) return;
         $event.preventDefault();
         $event.stopPropagation();
-        // 0 rede no fluxo comum (cartão/carnê: sync em background).
+        if (inAjuste) {
+            window.erpFvRecalcAjusteLocal?.(t.dataset.erpFvAjuste, { forceRebalance: true });
+        } else if (inValor && t && window.ErpMasks?.finalizeMaskValue) {
+            t.value = window.ErpMasks.finalizeMaskValue(t);
+            window.ErpMasks.apply?.(t, { sync: false });
+        }
         window.erpFvSelectPagamentoByAtalhoLocal?.(k, $wire);
     "
     x-on:erp-fv-focus-pagamento.window="

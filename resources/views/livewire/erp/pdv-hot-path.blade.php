@@ -65,7 +65,7 @@
                         </td>
                         <td class="erp-pdv__grid-col-center">{{ $index + 1 }}</td>
                         <td class="erp-pdv__grid-col-codigo">{{ $item['codigo'] ?? '—' }}</td>
-                        <td class="erp-pdv__grid-col-codigo">{{ ($item['codigo_barras'] ?? '') !== '' ? $item['codigo_barras'] : '—' }}</td>
+                        <td class="erp-pdv__grid-col-barras">{{ ($item['codigo_barras'] ?? '') !== '' ? $item['codigo_barras'] : '—' }}</td>
                         <td class="erp-pdv__grid-col-descricao">
                             {{ $item['descricao'] ?? '—' }}
                             @foreach (\App\Support\Erp\Pdv\PdvComposicaoLinhas::textosDoItem($item) as $linhaComp)

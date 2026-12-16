@@ -31,6 +31,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'nao_pagar_comissao',
     'disponivel_mobile',
     'gerar_qrcode_pdv',
+    'desconto_automatico',
+    'desconto_automatico_percentual',
     'parcelas',
     'ativo',
 ])]
@@ -68,6 +70,8 @@ class FormaPagamento extends Model
             'nao_pagar_comissao' => 'boolean',
             'disponivel_mobile' => 'boolean',
             'gerar_qrcode_pdv' => 'boolean',
+            'desconto_automatico' => 'boolean',
+            'desconto_automatico_percentual' => 'decimal:2',
             'parcelas' => 'array',
             'ativo' => 'boolean',
         ];

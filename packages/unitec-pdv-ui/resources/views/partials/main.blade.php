@@ -140,7 +140,7 @@
                                 </td>
                                 <td class="erp-pdv__grid-col-center">{{ $index + 1 }}</td>
                                 <td class="erp-pdv__grid-col-codigo">{{ $item['codigo'] ?? '—' }}</td>
-                                <td class="erp-pdv__grid-col-codigo">{{ ($item['codigo_barras'] ?? '') !== '' ? $item['codigo_barras'] : '—' }}</td>
+                                <td class="erp-pdv__grid-col-barras">{{ ($item['codigo_barras'] ?? '') !== '' ? $item['codigo_barras'] : '—' }}</td>
                                 <td class="erp-pdv__grid-col-descricao">{{ $item['descricao'] ?? '—' }}</td>
                                 <td class="erp-pdv__grid-col-center">{{ $this->formatCupomQuantidade((float) ($item['quantidade'] ?? 0)) }}</td>
                                 <td class="erp-pdv__grid-col-center">{{ $item['unidade'] ?? 'UN' }}</td>
@@ -184,17 +184,17 @@
             <span class="erp-pdv__ultimo-troco-sep" aria-hidden="true">|</span>
             <span class="erp-pdv__ultimo-troco-part erp-pdv__ultimo-troco-part--minor">
                 <span class="erp-pdv__ultimo-troco-k">VENDA</span>
-                <span class="erp-pdv__ultimo-troco-v">R$ {{ $this->pdvUltimoVendaTotal }}</span>
+                <span class="erp-pdv__ultimo-troco-v">{{ $this->pdvUltimoVendaTotal }}</span>
             </span>
             <span class="erp-pdv__ultimo-troco-sep" aria-hidden="true">|</span>
             <span class="erp-pdv__ultimo-troco-part erp-pdv__ultimo-troco-part--minor">
                 <span class="erp-pdv__ultimo-troco-k">RECEBIDO</span>
-                <span class="erp-pdv__ultimo-troco-v">R$ {{ $this->pdvUltimoRecebido }}</span>
+                <span class="erp-pdv__ultimo-troco-v">{{ $this->pdvUltimoRecebido }}</span>
             </span>
             <span class="erp-pdv__ultimo-troco-sep" aria-hidden="true">|</span>
             <span class="erp-pdv__ultimo-troco-part">
                 <span class="erp-pdv__ultimo-troco-k">TROCO</span>
-                <span class="erp-pdv__ultimo-troco-v erp-pdv__ultimo-troco-v--troco">R$ {{ $this->pdvUltimoTroco }}</span>
+                <span class="erp-pdv__ultimo-troco-v erp-pdv__ultimo-troco-v--troco">{{ $this->pdvUltimoTroco }}</span>
             </span>
         </div>
 
@@ -407,7 +407,7 @@
 
         <div class="erp-pdv__total-box erp-pdv__total-box--grand">
             <span class="erp-pdv__total-label">Total</span>
-            <span class="erp-pdv__total-value">R$ {{ $this->cupomTotal }}</span>
+            <span class="erp-pdv__total-value">{{ $this->cupomTotal }}</span>
         </div>
     </aside>
 
@@ -421,7 +421,8 @@
     <div class="erp-pdv__toolbar-start">
         <button type="button" wire:click="handlePdvEscape" class="erp-pdv__tool-btn erp-pdv__tool-btn--exit">
             @include('pdvui::partials.tool-icon', ['name' => 'exit'])
-            <span class="erp-pdv__tool-label"><kbd>ESC</kbd> - Sair</span>
+            <kbd class="erp-pdv__tool-fn">ESC</kbd>
+            <span class="erp-pdv__tool-label">Sair</span>
         </button>
     </div>
 
@@ -433,45 +434,52 @@
         </button>
         <button type="button" wire:click="openImportarModal" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'import'])
-            <span class="erp-pdv__tool-label"><kbd>F5</kbd> - Importar</span>
+            <kbd class="erp-pdv__tool-fn">F5</kbd>
+            <span class="erp-pdv__tool-label">Importar</span>
         </button>
         <button type="button" wire:click="cancelarCupom" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'cancel'])
-            <span class="erp-pdv__tool-label"><kbd>F6</kbd> - Cancela</span>
+            <kbd class="erp-pdv__tool-fn">F6</kbd>
+            <span class="erp-pdv__tool-label">Cancela</span>
         </button>
         <button type="button" wire:click="openFinalizarVenda" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'finish'])
-            <span class="erp-pdv__tool-label"><kbd>F7</kbd> - Finaliza</span>
+            <kbd class="erp-pdv__tool-fn">F7</kbd>
+            <span class="erp-pdv__tool-label">Finaliza</span>
         </button>
         <button type="button" wire:click="openSuspenderVendaModal" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'pause'])
-            <span class="erp-pdv__tool-label">Suspender venda</span>
+            <span class="erp-pdv__tool-label erp-pdv__tool-label--tight">Suspender venda</span>
         </button>
         <button type="button" wire:click="openVendasEsperaModal" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'import'])
-            <span class="erp-pdv__tool-label">Recuperar venda</span>
+            <span class="erp-pdv__tool-label erp-pdv__tool-label--tight">Recuperar venda</span>
         </button>
         <button type="button" wire:click="openPdvModal('acesso_rapido')" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'acesso-rapido'])
-            <span class="erp-pdv__tool-label"><kbd>F3</kbd> - Acesso Rápido</span>
+            <kbd class="erp-pdv__tool-fn">F3</kbd>
+            <span class="erp-pdv__tool-label erp-pdv__tool-label--tight">Acesso Rápido</span>
         </button>
         @if ($this->pdvExibirResumoCaixa)
         <button type="button" wire:click="openPdvModal('resumo')" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'resumo'])
-            <span class="erp-pdv__tool-label"><kbd>F8</kbd> - Res. Caixa</span>
+            <kbd class="erp-pdv__tool-fn">F8</kbd>
+            <span class="erp-pdv__tool-label">Res. Caixa</span>
         </button>
         @endif
         <button type="button" wire:click="openPdvModal('sangria')" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'sangria'])
-            <span class="erp-pdv__tool-label"><kbd>F9</kbd> - Sangria</span>
+            <kbd class="erp-pdv__tool-fn">F9</kbd>
+            <span class="erp-pdv__tool-label">Sangria</span>
         </button>
         <button type="button" wire:click="openPdvModal('suprimento')" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'suprimento'])
-            <span class="erp-pdv__tool-label"><kbd>F10</kbd> - Suprimento</span>
+            <kbd class="erp-pdv__tool-fn">F10</kbd>
+            <span class="erp-pdv__tool-label">Suprimento</span>
         </button>
         <button type="button" wire:click="openPersonOverlay" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'cliente'])
-            <span class="erp-pdv__tool-label">Cad. Clientes</span>
+            <span class="erp-pdv__tool-label erp-pdv__tool-label--tight">Cad. Clientes</span>
         </button>
         <button type="button" wire:click="openProductOverlay" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'produto'])
@@ -484,7 +492,8 @@
             id="erp-pdv-options-btn"
         >
             @include('pdvui::partials.tool-icon', ['name' => 'options'])
-            <span class="erp-pdv__tool-label"><kbd>F1</kbd> - Opções</span>
+            <kbd class="erp-pdv__tool-fn">F1</kbd>
+            <span class="erp-pdv__tool-label">Opções</span>
         </button>
     </div>
 </div>

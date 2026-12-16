@@ -94,6 +94,7 @@ function bindErpPdvLivewireEvents() {
                 document.getElementById('erp-pdv-remover-itens-search')?.focus()
                     || document.getElementById('erp-pdv-remover-itens-sim')?.focus();
             } else if (payload?.modal === 'finalizar') {
+                window.erpPdvResetPayManualState?.();
                 focusPdvFinalizarPagamento(0);
             } else if (payload?.modal === 'vendedor_venda') {
                 bindPdvVendedorVendaModal();
@@ -118,6 +119,7 @@ function bindErpPdvLivewireEvents() {
         window.__erpPdvForceSearchFocusUntil = Date.now() + 3000;
         focusPdvSearchField();
         scrollPdvUltimoLancadoIntoView();
+        scheduleFitPdvBarrasColumn();
 
         // Flash Ã© sÃ³ visual: limpa no browser sem round-trip Livewire (nÃ£o bloqueia a fila).
         window.setTimeout(() => {
@@ -304,6 +306,9 @@ function bindErpPdvLivewireEvents() {
             scrollPdvSearchSelectionIntoView();
         } else if (el?.querySelector?.('.erp-pdv__grid--cupom') || el?.classList?.contains('erp-pdv__grid-row--selected')) {
             scrollPdvCupomSelectionIntoView();
+            scheduleFitPdvBarrasColumn();
+        } else if (el?.querySelector?.('col.erp-pdv__col-barras') || el?.matches?.('.erp-pdv__grid--cupom, .erp-pdv')) {
+            scheduleFitPdvBarrasColumn();
         }
 
         if (el?.querySelector?.('.erp-pdv-finalizar__cliente-list')) {
@@ -811,6 +816,7 @@ function initErpPdv() {
         focusPdvSearchField();
     }
 
+    scheduleFitPdvBarrasColumn();
     resetPdvIdleTimer();
 }
 
@@ -2866,6 +2872,155 @@ function isPdvCtrlPressed(event) {
  * @param {KeyboardEvent} event
  * @returns {boolean}
  */
+function isPdvFinalizarModalOpen() {
+    return !! document.getElementById('erp-pdv-finalizar-title')
+        || !! document.querySelector('.erp-pdv-finalizar');
+}
+
+function isPdvFinalizarNestedOverlayOpen() {
+    return !! document.querySelector(
+        '.erp-pdv-finalizar-aviso, .erp-pdv-pix-qr, #erp-pdv-pix-qr-title, #erp-pdv-supertef-title,'
+        + ' .erp-pdv-canhoto-overlay, .erp-pdv-parcelas-overlay, #erp-pdv-finalizar-sair-title',
+    );
+}
+
+function focusPdvFinalizarDescontoPct() {
+    const el = document.querySelector('.erp-pdv-finalizar [data-erp-fv-ajuste="desconto-pct"]');
+
+    if (! (el instanceof HTMLInputElement) || el.disabled) {
+        return false;
+    }
+
+    el.removeAttribute('readonly');
+
+    try {
+        el.focus({ preventScroll: true });
+    } catch {
+        el.focus();
+    }
+
+    try {
+        el.select();
+    } catch {
+        // ignore
+    }
+
+    return true;
+}
+
+function focusPdvFinalizarPagamentoSelecionado() {
+    const root = document.querySelector('.erp-pdv-finalizar');
+    const row = root?.querySelector('.erp-pdv-finalizar__pay-row.erp-pdv__grid-row--selected');
+    const input = row?.querySelector('input[id^="erp-pdv-finalizar-valor-"]');
+
+    if (! (input instanceof HTMLInputElement)) {
+        return false;
+    }
+
+    input.removeAttribute('readonly');
+
+    try {
+        input.focus({ preventScroll: true });
+    } catch {
+        input.focus();
+    }
+
+    try {
+        input.select();
+    } catch {
+        // ignore
+    }
+
+    return true;
+}
+
+function isPdvFinalizarAjusteInput(el) {
+    return el instanceof HTMLInputElement
+        && !! el.dataset?.erpFvAjuste
+        && !! el.closest?.('.erp-pdv-finalizar');
+}
+
+function isPdvFinalizarNumericInput(el) {
+    if (typeof window.erpFinIsClosingNumericInput === 'function') {
+        return window.erpFinIsClosingNumericInput(el) && !! el?.closest?.('.erp-pdv-finalizar');
+    }
+
+    return isPdvFinalizarAjusteInput(el)
+        || (el instanceof HTMLInputElement
+            && typeof el.id === 'string'
+            && el.id.startsWith('erp-pdv-finalizar-valor-')
+            && !! el.closest?.('.erp-pdv-finalizar'));
+}
+
+function commitPdvFinalizarNumericCampo(input) {
+    const el = input instanceof HTMLInputElement ? input : document.activeElement;
+
+    if (! isPdvFinalizarNumericInput(el)) {
+        return;
+    }
+
+    if (isPdvFinalizarAjusteInput(el)) {
+        if (window.ErpMasks?.isBrDecimalMask?.(el.dataset.mask)) {
+            commitPdvMoneyInput(el);
+        } else if (typeof window.erpFinSanitizeNumericText === 'function') {
+            const clean = window.erpFinSanitizeNumericText(el.value);
+            if (el.value !== clean) {
+                el.value = clean;
+            }
+        }
+
+        window.erpPdvRecalcFinAjuste?.(el.dataset.erpFvAjuste, { forceRebalance: true });
+
+        return;
+    }
+
+    commitPdvFinalizarValor(el);
+}
+
+function dispatchPdvFinalizarAtalho(component, tecla) {
+    commitPdvFinalizarNumericCampo(document.activeElement);
+
+    const run = () => component.call('selectPagamentoByAtalho', tecla);
+    const flush = typeof window.erpPdvFlushFinAjuste === 'function'
+        ? window.erpPdvFlushFinAjuste(component)
+        : null;
+
+    if (flush && typeof flush.then === 'function') {
+        flush.then(run);
+
+        return;
+    }
+
+    run();
+}
+
+function applyPdvFinalizarAjusteAndReturnToPay(component) {
+    const active = document.activeElement;
+    const kind = isPdvFinalizarAjusteInput(active) ? active.dataset.erpFvAjuste : 'desconto-pct';
+
+    if (isPdvFinalizarAjusteInput(active) && window.ErpMasks?.isBrDecimalMask?.(active.dataset.mask)) {
+        commitPdvMoneyInput(active);
+    }
+
+    window.erpPdvRecalcFinAjuste?.(kind, { forceRebalance: true });
+
+    const after = () => {
+        focusPdvFinalizarPagamentoSelecionado();
+    };
+
+    const flush = typeof window.erpPdvFlushFinAjuste === 'function'
+        ? window.erpPdvFlushFinAjuste(component)
+        : null;
+
+    if (flush && typeof flush.then === 'function') {
+        flush.then(after);
+
+        return;
+    }
+
+    after();
+}
+
 function tryDispatchPdvCtrlShortcut(event) {
     const pdvRoot = document.querySelector('.erp-pdv');
 
@@ -2873,31 +3028,70 @@ function tryDispatchPdvCtrlShortcut(event) {
         return false;
     }
 
+    if (event.__erpPdvCtrlHandled) {
+        return true;
+    }
+
     if (! isPdvCtrlPressed(event) || event.altKey || event.metaKey) {
         return false;
     }
 
-    if (pdvRoot.querySelector('.erp-pdv-overlay') !== null
-        || pdvRoot.querySelector('.erp-pdv-modal') !== null) {
+    const letter = resolvePdvCtrlLetter(event);
+    const modalLocked = pdvRoot.querySelector('.erp-pdv-overlay') !== null
+        || pdvRoot.querySelector('.erp-pdv-modal') !== null
+        || isPdvFinalizarModalOpen();
+
+    if (event.repeat && (letter || event.code === 'KeyD')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        event.__erpPdvCtrlHandled = true;
+
+        return true;
+    }
+
+    // Ctrl+D: sempre bloquear favorito do Chrome. No F7 foca o %; senão abre o modal da tela.
+    if (event.code === 'KeyD' || letter === 'd') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        event.__erpPdvCtrlHandled = true;
+
+        if (isPdvFinalizarModalOpen()) {
+            if (! isPdvFinalizarNestedOverlayOpen() && pdvRoot.dataset.caixaAberto === '1') {
+                focusPdvFinalizarDescontoPct();
+            }
+
+            return true;
+        }
+
+        if (modalLocked) {
+            return true;
+        }
+
+        if (pdvRoot.dataset.caixaAberto !== '1') {
+            return true;
+        }
+
+        stripPdvSearchDescontoLetter(event);
+        openPdvDescontoFromShortcut();
+        window.requestAnimationFrame(() => stripPdvSearchDescontoLetter(event));
+
+        return true;
+    }
+
+    if (modalLocked) {
+        if (letter && ERP_PDV_CTRL_SHORTCUTS[letter]) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            event.__erpPdvCtrlHandled = true;
+
+            return true;
+        }
+
         return false;
     }
 
     if (pdvRoot.dataset.caixaAberto !== '1') {
         return false;
-    }
-
-    const letter = resolvePdvCtrlLetter(event);
-
-    // Desconto: Ctrl+D â€” btn.click (igual OpÃ§Ãµes).
-    if (event.code === 'KeyD' || letter === 'd') {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        stripPdvSearchDescontoLetter(event);
-        openPdvDescontoFromShortcut();
-        window.requestAnimationFrame(() => stripPdvSearchDescontoLetter(event));
-        event.__erpPdvCtrlHandled = true;
-
-        return true;
     }
 
     const callArgs = ERP_PDV_CTRL_SHORTCUTS[letter];
@@ -2989,12 +3183,58 @@ function handlePdvDescontoBeforeInput(event) {
     event.stopImmediatePropagation();
 }
 
+function isPdvFunctionKey(event) {
+    return /^F([1-9]|1[0-2])$/.test(event.key || '');
+}
+
+function pdvShouldIgnoreShortcutRepeat(event) {
+    if (! event.repeat) {
+        return false;
+    }
+
+    if (isPdvFunctionKey(event) || event.key === 'Escape' || event.key === 'Enter') {
+        return true;
+    }
+
+    return isPdvCtrlPressed(event) || event.altKey || event.metaKey;
+}
+
+function blockPdvMainFunctionKeys(event) {
+    if (! isPdvFunctionKey(event)) {
+        return false;
+    }
+
+    event.preventDefault();
+
+    return true;
+}
+
+function pdvMainScreenShortcutsLocked() {
+    const pdvRoot = document.querySelector('.erp-pdv');
+
+    if (! pdvRoot) {
+        return true;
+    }
+
+    return pdvRoot.querySelector(
+        '.erp-pdv-modal, .erp-pdv-overlay, .erp-pdv-confirm-overlay, .erp-pdv-fiscal-overlay',
+    ) !== null
+        || document.getElementById('erp-pdv-finalizar-title') !== null;
+}
+
 function dispatchPdvShortcut(event, component) {
     const pdvRoot = document.querySelector('.erp-pdv');
     const caixaAberto = pdvRoot?.dataset.caixaAberto === '1';
 
     if (event.__erpPdvCtrlHandled) {
         return true;
+    }
+
+    // Modal/overlay aberto: atalhos da tela principal (F5 importar, F6 cancelar…) não disparam.
+    if (pdvMainScreenShortcutsLocked()) {
+        blockPdvMainFunctionKeys(event);
+
+        return false;
     }
 
     const ctrlDown = isPdvCtrlPressed(event) && ! event.altKey && ! event.metaKey;
@@ -3084,6 +3324,12 @@ function handlePdvKeydown(event) {
     // Qualquer tecla no PDV (ex.: F2 Abrir caixa) Ã© gesto vÃ¡lido para esconder a taskbar.
     ensurePdvFullscreenFromUserGesture();
 
+    if (pdvShouldIgnoreShortcutRepeat(event)) {
+        blockPdvMainFunctionKeys(event);
+
+        return;
+    }
+
     const overlayOpen = pdvRoot.querySelector('.erp-pdv-overlay') !== null;
     const modalOpen = pdvRoot.querySelector('.erp-pdv-modal') !== null;
     const isFormModal = pdvRoot.querySelector('.erp-pdv-modal__window--form, .erp-pdv-modal__window--small') !== null;
@@ -3092,6 +3338,8 @@ function handlePdvKeydown(event) {
         if (event.key === 'Escape') {
             event.preventDefault();
             component.call('handlePdvEscape');
+        } else {
+            blockPdvMainFunctionKeys(event);
         }
 
         return;
@@ -3209,6 +3457,13 @@ function commitPdvFinalizarValor(input) {
     }
 
     commitPdvMoneyInput(input);
+
+    // Snapshot finalizado ("30" → "30,00") para morph e para coincidir com o Livewire.
+    const idxMatch = input.id.match(/^erp-pdv-finalizar-valor-(\d+)$/);
+    const idx = idxMatch ? Number.parseInt(idxMatch[1], 10) : -1;
+    if (idx >= 0 && typeof window.erpPdvMarkPayManual === 'function') {
+        window.erpPdvMarkPayManual(idx);
+    }
 }
 
 function commitPdvFinalizarInformacoes(input) {
@@ -3394,6 +3649,8 @@ function handlePdvFinalizarModalKeydown(event, component) {
 
             event.preventDefault();
             component.call('fecharFinalizarAlerta');
+        } else {
+            blockPdvMainFunctionKeys(event);
         }
 
         return;
@@ -3403,10 +3660,24 @@ function handlePdvFinalizarModalKeydown(event, component) {
     const cpfFocused = document.activeElement?.id === 'erp-pdv-finalizar-cpf';
     const informacoesFocused = document.activeElement?.id === 'erp-pdv-finalizar-informacoes';
     const dividirFocused = !! document.activeElement?.closest?.('[data-erp-dividir-conta]');
+    const ajusteFocused = isPdvFinalizarAjusteInput(document.activeElement);
     const clienteTyping = isFinalizarClienteTyping(event);
     const operacaoFocused = document.activeElement?.classList?.contains('erp-pdv-finalizar__operacao-btn');
-    const canhotoModal = document.querySelector('.erp-pdv-canhoto-overlay') !== null;
+    const pixQrModal = document.getElementById('erp-pdv-pix-qr-title') !== null;
+    const superTefModal = document.getElementById('erp-pdv-supertef-title') !== null;
+    const canhotoModal = document.getElementById('erp-pdv-canhoto-title') !== null;
     const parcelasModal = document.querySelector('.erp-pdv-parcelas-overlay') !== null;
+
+    if (pixQrModal || superTefModal) {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            component.call('handlePdvEscape');
+        } else {
+            blockPdvMainFunctionKeys(event);
+        }
+
+        return;
+    }
 
     if (canhotoModal) {
         const consultaTaxasLista = document.getElementById('erp-pdv-cartao-consulta-taxas') !== null;
@@ -3436,6 +3707,8 @@ function handlePdvFinalizarModalKeydown(event, component) {
 
                 return;
             }
+
+            blockPdvMainFunctionKeys(event);
 
             return;
         }
@@ -3489,6 +3762,8 @@ function handlePdvFinalizarModalKeydown(event, component) {
             return;
         }
 
+        blockPdvMainFunctionKeys(event);
+
         return;
     }
 
@@ -3525,6 +3800,8 @@ function handlePdvFinalizarModalKeydown(event, component) {
                 return;
             }
 
+            blockPdvMainFunctionKeys(event);
+
             return;
         }
 
@@ -3554,6 +3831,8 @@ function handlePdvFinalizarModalKeydown(event, component) {
                 return;
             }
 
+            blockPdvMainFunctionKeys(event);
+
             return;
         }
 
@@ -3573,6 +3852,8 @@ function handlePdvFinalizarModalKeydown(event, component) {
 
         if (event.key === 'F6') {
             if (! document.getElementById('erp-pdv-carne-btn')) {
+                blockPdvMainFunctionKeys(event);
+
                 return;
             }
 
@@ -3624,6 +3905,25 @@ function handlePdvFinalizarModalKeydown(event, component) {
             return;
         }
 
+        blockPdvMainFunctionKeys(event);
+
+        return;
+    }
+
+    if (isPdvCtrlPressed(event) && ! event.altKey && ! event.metaKey
+        && (event.code === 'KeyD' || resolvePdvCtrlLetter(event) === 'd')) {
+        event.preventDefault();
+        if (! event.__erpPdvCtrlHandled) {
+            focusPdvFinalizarDescontoPct();
+        }
+
+        return;
+    }
+
+    if (event.key === 'Enter' && ajusteFocused) {
+        event.preventDefault();
+        applyPdvFinalizarAjusteAndReturnToPay(component);
+
         return;
     }
 
@@ -3671,8 +3971,9 @@ function handlePdvFinalizarModalKeydown(event, component) {
 
     if (valorFocused && event.key === 'Enter') {
         event.preventDefault();
-        commitPdvFinalizarValor(document.activeElement);
-        component.call('handlePdvFinalizarValorEnter');
+        const input = document.activeElement;
+        commitPdvFinalizarValor(input);
+        component.call('handlePdvFinalizarValorEnter', input instanceof HTMLInputElement ? input.value : null);
 
         return;
     }
@@ -3720,20 +4021,36 @@ function handlePdvFinalizarModalKeydown(event, component) {
         return;
     }
 
-    // Meios de pagamento (letra ou F livre do cadastro) — após Concluir/fiscais/F8.
-    if (! event.ctrlKey && ! event.altKey && ! event.metaKey && ! cpfFocused && ! informacoesFocused) {
+    // Meios de pagamento (letra ou F do cadastro) — após Concluir/fiscais/F8.
+    // Valor, % e R$ de desconto/acréscimo: letra dispara atalho e não entra no campo.
+    if (! event.ctrlKey && ! event.altKey && ! event.metaKey
+        && ! cpfFocused && ! informacoesFocused) {
         const tecla = (event.key || '').toUpperCase();
+        const atalhos = collectFinalizarAtalhos();
+        const isLetra = /^[A-Z]$/.test(tecla);
+        const numericFocused = isPdvFinalizarNumericInput(document.activeElement);
 
-        if (collectFinalizarAtalhos().has(tecla)) {
+        if (numericFocused && isLetra) {
             event.preventDefault();
-            component.call('selectPagamentoByAtalho', tecla);
+            if (atalhos.has(tecla) && ! event.repeat) {
+                dispatchPdvFinalizarAtalho(component, tecla);
+            }
+
+            return;
+        }
+
+        if (atalhos.has(tecla)) {
+            event.preventDefault();
+            if (! event.repeat) {
+                dispatchPdvFinalizarAtalho(component, tecla);
+            }
 
             return;
         }
     }
 
     if (! event.ctrlKey && ! event.altKey && ! event.metaKey
-        && ! valorFocused && ! cpfFocused && ! informacoesFocused && ! dividirFocused) {
+        && ! valorFocused && ! cpfFocused && ! informacoesFocused && ! dividirFocused && ! ajusteFocused) {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
             component.call('movePagamentoSelection', event.key === 'ArrowDown' ? 1 : -1);
@@ -3742,7 +4059,15 @@ function handlePdvFinalizarModalKeydown(event, component) {
         }
     }
 
-    dispatchPdvShortcut(event, component);
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        component.call('handlePdvEscape');
+
+        return;
+    }
+
+    // Não vazar F4/F5/F6/F7 da tela principal enquanto o F7 estiver aberto.
+    blockPdvMainFunctionKeys(event);
 }
 
 function handlePdvModalKeydown(event, component, isFormModal) {
@@ -3750,6 +4075,8 @@ function handlePdvModalKeydown(event, component, isFormModal) {
         if (event.key === 'Enter') {
             event.preventDefault();
             component.call('confirmUnlockPdv');
+        } else {
+            blockPdvMainFunctionKeys(event);
         }
 
         return;
@@ -3771,6 +4098,8 @@ function handlePdvModalKeydown(event, component, isFormModal) {
         }
 
         // NÃ£o vazar F10/outros atalhos para o PDV enquanto conta moedas.
+        blockPdvMainFunctionKeys(event);
+
         return;
     }
 
@@ -4129,6 +4458,8 @@ function handlePdvModalKeydown(event, component, isFormModal) {
     }
 
     if (handlePdvListModalKeydown(event, component)) {
+        blockPdvMainFunctionKeys(event);
+
         return;
     }
 
@@ -4192,7 +4523,7 @@ function handlePdvModalKeydown(event, component, isFormModal) {
         return;
     }
 
-    dispatchPdvShortcut(event, component);
+    blockPdvMainFunctionKeys(event);
 }
 
 function pdvVendedorVendaRows() {
@@ -5518,6 +5849,91 @@ function scrollPdvCupomSelectionIntoView() {
     });
 }
 
+/** @type {number|null} */
+let erpPdvBarrasFitRaf = null;
+/** @type {HTMLCanvasElement|null} */
+let erpPdvBarrasMeasureCanvas = null;
+
+/**
+ * Largura da coluna Cód. Barras conforme o maior código na grade (fonte do terminal).
+ * DESCRIÇÃO (width:auto) absorve o restante; demais colunas ficam fixas.
+ */
+function scheduleFitPdvBarrasColumn() {
+    if (erpPdvBarrasFitRaf !== null) {
+        return;
+    }
+
+    erpPdvBarrasFitRaf = window.requestAnimationFrame(() => {
+        erpPdvBarrasFitRaf = null;
+        fitPdvBarrasColumn();
+    });
+}
+
+function fitPdvBarrasColumn() {
+    const table = document.querySelector('.erp-pdv__grid--cupom');
+
+    if (! table?.querySelector('col.erp-pdv__col-barras')) {
+        return;
+    }
+
+    const rootFs = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const minPx = rootFs * 8.5;
+    const cells = table.querySelectorAll('td.erp-pdv__grid-col-barras');
+    const th = table.querySelector('thead th:nth-child(4)');
+    const sample = cells[0] || th || table.querySelector('tbody td') || table;
+    const cellStyle = getComputedStyle(sample);
+
+    if (! erpPdvBarrasMeasureCanvas) {
+        erpPdvBarrasMeasureCanvas = document.createElement('canvas');
+    }
+
+    const ctx = erpPdvBarrasMeasureCanvas.getContext('2d');
+
+    if (! ctx) {
+        return;
+    }
+
+    ctx.font = cellStyle.font || [
+        cellStyle.fontStyle,
+        cellStyle.fontVariant,
+        cellStyle.fontWeight,
+        cellStyle.fontSize,
+        cellStyle.fontFamily,
+    ].filter(Boolean).join(' ');
+
+    let maxText = 0;
+
+    cells.forEach((td) => {
+        const text = (td.textContent || '').trim();
+
+        if (text === '' || text === '—') {
+            return;
+        }
+
+        maxText = Math.max(maxText, ctx.measureText(text).width);
+    });
+
+    if (th) {
+        const thStyle = getComputedStyle(th);
+        ctx.font = thStyle.font || [
+            thStyle.fontStyle,
+            thStyle.fontVariant,
+            thStyle.fontWeight,
+            thStyle.fontSize,
+            thStyle.fontFamily,
+        ].filter(Boolean).join(' ');
+        const headerLabel = (th.textContent || 'Cód. Barras').trim().toLocaleUpperCase('pt-BR');
+        maxText = Math.max(maxText, ctx.measureText(headerLabel).width);
+    }
+
+    const padX = (parseFloat(cellStyle.paddingLeft) || 0)
+        + (parseFloat(cellStyle.paddingRight) || 0)
+        + 2;
+    const widthPx = Math.ceil(Math.max(maxText + padX, minPx));
+
+    table.style.setProperty('--erp-pdv-col-barras', `${widthPx}px`);
+}
+
 function scrollPdvUltimoLancadoIntoView() {
     window.requestAnimationFrame(() => {
         const row = document.querySelector('.erp-pdv__grid--cupom .erp-pdv__grid-row--ultimo')
@@ -5563,7 +5979,18 @@ function focusPdvFinalizarPagamento(index, valor = null) {
         if (valor !== null && valor !== undefined && valor !== '') {
             input.value = valor;
             delete input.dataset.erpMaskSynced;
+            // Preenchimento automático (atalho): não é digitação manual.
+            if (typeof window.erpPdvMarkPayAuto === 'function') {
+                window.erpPdvMarkPayAuto(index);
+            } else {
+                delete input.dataset.erpPdvPayManual;
+                input.dataset.erpPdvPayAuto = '1';
+            }
             window.ErpMasks?.apply(input, { sync: false });
+            if (window.ErpMasks?.syncLivewire) {
+                delete input.dataset.erpMaskSynced;
+                window.ErpMasks.syncLivewire(input, input.value, false);
+            }
         }
 
         input.focus();

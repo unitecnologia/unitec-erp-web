@@ -1,5 +1,22 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.293 (oficial — canal `update`)
+
+Base anterior: **6.4.1.292**. Hotfixes anteriores permanecem no canal próprio (não misturados neste ZIP).
+
+### NFC-e — rejeição 537 (desconto)
+
+- Rateio fiscal do desconto de cabeçalho nas `vDesc` dos itens (sem duplicar desconto de produto). `ICMSTot/vDesc` = soma dos itens; total da venda inalterado.
+- F5 consulta a chave antes de regenerar. Autorizada/cancelada/denegada não remonta. cStat 217 libera regeneração. **464/703/704** e falha de comunicação interrompem (nada é regenerado nem enviado).
+- XML original arquivado. Número, série e chave preservados no mesmo mês. `dhEmi` original da venda no XML 537.
+- NFC-e 13279: `vTroco` a partir do POS já registrado, sem inventar pagamento.
+- Validação local dos totais antes do envio. Travas de concorrência no F5.
+
+### PDV / Tela de Vendas (F7)
+
+- Isolamento de atalhos com modal aberto; letras em campos de dinheiro/% não disparam finalizadora.
+- Desconto automático por finalizadora (cadastro, desligado por padrão).
+
 ## 6.4.1.291 (oficial — canal `update`)
 
 Base anterior: **6.4.1.290**. Hotfixes anteriores preservados (canal próprio).

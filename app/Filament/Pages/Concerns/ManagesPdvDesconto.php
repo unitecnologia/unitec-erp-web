@@ -22,6 +22,10 @@ trait ManagesPdvDesconto
     #[\Livewire\Attributes\On('erp-pdv-open-desconto')]
     public function openDescontoItemModal(): void
     {
+        if ($this->pdvAtalhosTelaPrincipalBloqueados()) {
+            return;
+        }
+
         if ($this->mesaBloqueiaAlteracao()) {
             return;
         }

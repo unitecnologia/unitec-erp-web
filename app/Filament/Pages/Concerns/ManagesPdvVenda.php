@@ -15,6 +15,7 @@ use App\Support\Erp\Balanca\BalancaEtiquetaLayout;
 use App\Support\Erp\ConsumidorFinalGuard;
 use App\Support\Erp\EmpresaParametros;
 use App\Support\Erp\ErpMoney;
+use App\Support\Erp\Pdv\FormaPagamentoDescontoAutomatico;
 use App\Support\Erp\Pdv\PdvFinalizarOperacao;
 use App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper;
 use App\Support\Erp\Pdv\PdvMesaSessao;
@@ -191,6 +192,8 @@ trait ManagesPdvVenda
                 'taxa_cartao' => (float) ($forma->taxa_cartao ?? 0),
                 'controle_taxas_cartao' => (bool) ($forma->controle_taxas_cartao ?? false),
                 'repasse_taxa_cartao' => \App\Models\FormaPagamento::normalizeRepasseTaxaCartao($forma->repasse_taxa_cartao ?? null),
+                'desconto_automatico' => (bool) ($forma->desconto_automatico ?? false),
+                'desconto_automatico_percentual' => (float) ($forma->desconto_automatico_percentual ?? 0),
                 'valor' => '0,00',
                 'credito_cliente_linha' => (string) ($forma->tipo_movimento ?? '') === 'credito_cliente',
             ];
@@ -279,7 +282,13 @@ trait ManagesPdvVenda
             'nfce',
         ];
 
-        foreach (['taxa_cartao', 'controle_taxas_cartao', 'repasse_taxa_cartao'] as $coluna) {
+        foreach ([
+            'taxa_cartao',
+            'controle_taxas_cartao',
+            'repasse_taxa_cartao',
+            'desconto_automatico',
+            'desconto_automatico_percentual',
+        ] as $coluna) {
             if (\Illuminate\Support\Facades\Schema::hasColumn('formas_pagamento', $coluna)) {
                 $base[] = $coluna;
             }
@@ -312,6 +321,8 @@ trait ManagesPdvVenda
         }
 
         $this->limparFinalizarAlerta();
+        // Sem remorph: evita apagar digitação em outra finalizadora (pagamento misto / troco).
+        $this->skipRender();
     }
 
     public function fecharFinalizarAlerta(): void
@@ -364,12 +375,20 @@ trait ManagesPdvVenda
         $this->limparFinalizarAlerta();
         $this->finalizarPagamentos = $this->defaultFinalizarPagamentos();
         $this->selectedPagamentoIndex = 0;
+        $this->finalizarDescontoAutomaticoAtivo = false;
+        $this->finalizarDescontoCabecalhoTravado = $descontoImport > 0.004;
 
         if ($this->pdvConfig()->pagamentoPadraoDinheiro()) {
-            $total = ErpMoney::formatBr($this->finalizarTotalVendaValor());
-            $pagamentos = $this->finalizarPagamentos;
-            $pagamentos[0]['valor'] = $total;
-            $this->finalizarPagamentos = $pagamentos;
+            $idxDinheiro = FormaPagamentoDescontoAutomatico::indexDinheiro($this->finalizarPagamentos);
+            if ($idxDinheiro !== null && isset($this->finalizarPagamentos[$idxDinheiro])) {
+                $this->selectedPagamentoIndex = $idxDinheiro;
+                $this->aplicarDescontoAutomaticoDaForma($idxDinheiro, false);
+                $total = ErpMoney::formatBr($this->finalizarTotalVendaValor());
+                $pagamentos = $this->finalizarPagamentos;
+                $pagamentos[$idxDinheiro]['valor'] = $total;
+                $this->finalizarPagamentos = $pagamentos;
+                $this->syncDescontoFinalizarNoDom($idxDinheiro, $total);
+            }
         }
 
         $clienteNome = session('erp.pdv.import_cliente_nome');
@@ -630,6 +649,8 @@ trait ManagesPdvVenda
         }
 
         $this->selectedPagamentoIndex = $index;
+        // Só seleção: sem remorph — evita apagar valor digitado (troco / parcial) no meio da edição.
+        $this->skipRender();
     }
 
     public function movePagamentoSelection(int $delta): void
@@ -680,13 +701,27 @@ trait ManagesPdvVenda
         }
 
         $outros = 0.0;
+        $outrosComValor = 0;
 
         foreach ($this->finalizarPagamentos as $i => $pagamento) {
             if ($i === $index) {
                 continue;
             }
 
-            $outros += ErpMoney::parseBr($pagamento['valor'] ?? '0');
+            $valorOutro = ErpMoney::parseBr($pagamento['valor'] ?? '0');
+            $outros += $valorOutro;
+
+            if ($valorOutro > 0.009) {
+                $outrosComValor++;
+            }
+        }
+
+        // Integral (só esta forma): aplica/substitui % automático. Misto: remove automático.
+        // Sync DOM só depois, junto com o valor líquido (evita troco indevido).
+        if ($outrosComValor > 0) {
+            $this->limparDescontoAutomaticoFinalizarSeAtivo(false);
+        } else {
+            $this->aplicarDescontoAutomaticoDaForma($index, false);
         }
 
         $restante = max(0, round($this->finalizarTotalVendaValor() - $outros, 2));
@@ -704,7 +739,9 @@ trait ManagesPdvVenda
 
         $this->finalizarPagamentos = $pagamentos;
         $this->selectedPagamentoIndex = $index;
-        $this->dispatch('erp-pdv-focus-finalizar-pagamento', index: $index, valor: $pagamentos[$index]['valor'] ?? $valorFormatado);
+        $valorFinal = $pagamentos[$index]['valor'] ?? $valorFormatado;
+        $this->syncDescontoFinalizarNoDom($index, $valorFinal);
+        $this->dispatch('erp-pdv-focus-finalizar-pagamento', index: $index, valor: $valorFinal);
 
         if (PdvFinalizarPagamentosHelper::precisaParcelasCarne($pagamentos[$index])) {
             $this->finalizarTabelaPrazoDias = null;
@@ -736,9 +773,20 @@ trait ManagesPdvVenda
         }
     }
 
-    public function handlePdvFinalizarValorEnter(): void
+    public function handlePdvFinalizarValorEnter(?string $valorDigitado = null): void
     {
         $index = $this->selectedPagamentoIndex;
+
+        if ($valorDigitado !== null && isset($this->finalizarPagamentos[$index])) {
+            $pagamentos = $this->finalizarPagamentos;
+            $pagamentos[$index]['valor'] = ErpMoney::formatBr(ErpMoney::parseBr($valorDigitado));
+            $this->finalizarPagamentos = $pagamentos;
+        }
+
+        $pagamento = $this->finalizarPagamentos[$index] ?? [];
+        $valor = ErpMoney::parseBr($pagamento['valor'] ?? '0');
+        $this->aplicarDescontoAutomaticoNaDigitacaoFinalizadora($index, $valor);
+
         $pagamento = $this->finalizarPagamentos[$index] ?? [];
         $valor = ErpMoney::parseBr($pagamento['valor'] ?? '0');
 
@@ -2641,6 +2689,10 @@ trait ManagesPdvVenda
 
     public function cancelarCupom(): void
     {
+        if ($this->pdvAtalhosTelaPrincipalBloqueados()) {
+            return;
+        }
+
         if (! $this->caixaAberto) {
             $this->notifyPdvError('Caixa fechado.');
 

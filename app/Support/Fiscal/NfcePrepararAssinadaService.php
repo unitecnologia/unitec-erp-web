@@ -57,6 +57,7 @@ final class NfcePrepararAssinadaService
         $this->xmlBuilder->appendQrCode($dom, $qrUrl, $request->ide->tpAmb);
 
         $nfeXml = $this->xmlBuilder->finalizeNfeXml($dom);
+        NfceXmlTotaisConsistencia::validarOuFalhar($nfeXml);
 
         return [
             'nfeXml' => $nfeXml,

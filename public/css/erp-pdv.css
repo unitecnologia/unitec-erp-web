@@ -176,6 +176,10 @@
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
+.erp-pdv__title {
+    font-size: calc(var(--erp-pdv-banner-font-size) * 1.3) !important;
+}
+
 /* Letreiro (marquee) â€” descanso de tela: sÃ³ aparece apÃ³s 30s parado e sem
    venda em andamento (classe is-screensaver adicionada pelo JS). */
 .erp-pdv__marquee {
@@ -601,6 +605,14 @@
     text-overflow: ellipsis;
 }
 
+/* Cód. Barras completo: sem reticências; largura da col acompanha o maior código. */
+.erp-pdv__grid--cupom tbody tr:not(.erp-pdv__grid-empty) td.erp-pdv__grid-col-barras {
+    overflow: hidden;
+    text-overflow: clip;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
 /* Fonte da grade de produtos lançados (cupom) — preferência por terminal */
 .erp-pdv--fonte-grade-media .erp-pdv__grid--cupom {
     font-size: 0.9rem;
@@ -730,8 +742,9 @@
     letter-spacing: 0.01em;
 }
 
+/* Cód. Barras: largura dinâmica (JS --erp-pdv-col-barras); mínimo com grade vazia. */
 .erp-pdv__col-barras {
-    width: 8.5rem;
+    width: var(--erp-pdv-col-barras, 8.5rem);
 }
 
 .erp-pdv__col-descricao {
@@ -808,6 +821,10 @@
 }
 
 .erp-pdv__grid-col-codigo {
+    text-align: center;
+}
+
+.erp-pdv__grid-col-barras {
     text-align: center;
 }
 
@@ -2118,7 +2135,7 @@
 }
 
 .erp-pdv-finalizar__input--total-pagar {
-    font-size: 2.05rem;
+    font-size: 2.255rem; /* +10% só nos números */
     font-weight: 800;
     text-align: right;
     padding: 0;
@@ -2144,7 +2161,7 @@
     display: block;
     width: 100%;
     max-width: 100%;
-    font-size: 2.05rem;
+    font-size: 2.255rem; /* +10% só nos números */
     font-weight: 800;
     text-align: right;
     line-height: 1.1;
@@ -2300,7 +2317,7 @@
     gap: 0.55rem;
     padding-left: 0.25rem;
     font-weight: 700;
-    font-size: 1.6rem;
+    font-size: 1.75rem; /* nomes das formas um pouco maiores */
 }
 
 .erp-pdv-finalizar__forma-icon {
@@ -2413,15 +2430,15 @@
 .erp-pdv-finalizar__kbd {
     display: inline-grid;
     place-items: center;
-    min-width: 2.1rem;
+    min-width: 2.315rem; /* +10% na horizontal (2× +5%) */
     height: 2.1rem;
-    padding: 0 0.4rem;
+    padding: 0 0.441rem;
     border: 1px solid #9db0c7;
     border-bottom-width: 2px;
     border-radius: 6px;
     background: linear-gradient(180deg, #ffffff 0%, #e8eef6 100%);
     font-family: inherit;
-    font-size: 1.48rem;
+    font-size: 1.65rem; /* letra maior dentro do quadrado */
     font-weight: 800;
     color: #1e3a5f;
     box-shadow: 0 1px 0 rgba(15, 52, 96, 0.08);
@@ -2614,17 +2631,18 @@
 .erp-pdv-finalizar__field--troco .erp-pdv-finalizar__input {
     color: #15803d;
     font-weight: 800;
-    font-size: calc(1.6rem + 2mm);
+    font-size: calc(1.76rem + 2.2mm);
     background: #ecfdf3;
 }
 
 .erp-pdv-finalizar__field--troco .erp-pdv-finalizar__money-value {
     color: #15803d;
-    font-size: calc(1.6rem + 2mm);
+    font-size: calc(1.76rem + 2.2mm);
 }
 
 .erp-pdv-finalizar__field--troco .erp-pdv-finalizar__label {
     color: #16a34a;
+    font-size: 1.1em;
 }
 
 .erp-pdv-finalizar__field--total .erp-pdv-finalizar__label {
@@ -2671,10 +2689,12 @@
     background: #ecfdf3;
     border-color: #86efac;
     box-shadow: inset 0 1px 2px rgb(22 163 74 / 10%);
+    padding: 0.385rem 0.605rem;
 }
 
 .erp-pdv-finalizar__field--troco .erp-pdv-finalizar__money-rs {
     color: #15803d;
+    font-size: 1.045rem;
 }
 
 .erp-pdv-finalizar__field--total .erp-pdv-finalizar__input {
@@ -2822,7 +2842,8 @@
 }
 
 .erp-fv-fin__ajuste .erp-pdv-finalizar__input {
-    font-size: 1.15rem !important;
+    font-size: 1.55rem !important; /* números maiores (só letra; campo igual) */
+    line-height: 1.15;
     padding: 0.28rem 0.4rem;
 }
 
@@ -4399,10 +4420,8 @@
     color: var(--erp-text-inverse, #fff) !important;
 }
 
-/* Botao Concluir / Pedido (finalizar venda) em verde */
+/* Botão Concluir em verde */
 #erp-pdv-finalizar-concluir.erp-pdv-modal__btn--primary,
-.erp-pdv-finalizar__operacao-btn--pedido.erp-pdv-modal__btn--primary,
-.erp-pdv-finalizar__operacao-btn--pedido:not(.erp-pdv-finalizar__operacao-btn--fiscal),
 .erp-pdv-finalizar__operacao-btn--concluir {
     background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%) !important;
     border-color: #15803d !important;
@@ -4410,7 +4429,6 @@
 }
 
 #erp-pdv-finalizar-concluir.erp-pdv-modal__btn--primary:hover,
-.erp-pdv-finalizar__operacao-btn--pedido:hover,
 .erp-pdv-finalizar__operacao-btn--concluir:hover {
     filter: brightness(1.05);
 }
@@ -4436,27 +4454,58 @@
     align-items: center;
     justify-content: center;
     gap: 0.45rem;
-    min-height: 2.75rem;
-    min-width: min(100%, 11rem);
-    flex: 1 1 10rem;
-    padding: 0.55rem 1rem !important;
-    font-size: 0.88rem !important;
+    min-height: 3.176rem; /* +5% */
+    min-width: min(100%, 11.55rem);
+    flex: 1 1 10.5rem;
+    padding: 0.64rem 1.05rem !important;
+    font-size: 1.118rem !important; /* +20% nas letras (2× +10%) */
     font-weight: 600;
     border-radius: 0.45rem;
 }
 
-.erp-pdv-finalizar__operacao-btn--fiscal {
-    background: linear-gradient(180deg, #4b5563 0%, #374151 100%) !important;
-    border-color: #1f2937 !important;
+/*
+ * Cores dos botões F4/F5: especificidade > que
+ * .erp-pdv-modal__btn:not(--primary):not(--danger) (branco).
+ */
+.erp-pdv-finalizar__footer-actions .erp-pdv-modal__btn.erp-pdv-finalizar__operacao-btn--fiscal {
+    background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%) !important;
+    border-color: #15803d !important;
     color: #fff !important;
 }
 
-.erp-pdv-finalizar__operacao-btn--fiscal:hover {
-    filter: brightness(1.08);
+.erp-pdv-finalizar__footer-actions .erp-pdv-modal__btn.erp-pdv-finalizar__operacao-btn--fiscal:hover:not(:disabled) {
+    filter: brightness(1.05);
+    background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%) !important;
+    border-color: #15803d !important;
+    color: #fff !important;
 }
 
-.erp-pdv-finalizar__operacao-btn kbd {
-    opacity: 0.92;
+.erp-pdv-finalizar__footer-actions .erp-pdv-modal__btn.erp-pdv-finalizar__operacao-btn--pedido {
+    background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%) !important;
+    border-color: #1d4ed8 !important;
+    color: #fff !important;
+}
+
+.erp-pdv-finalizar__footer-actions .erp-pdv-modal__btn.erp-pdv-finalizar__operacao-btn--pedido:hover:not(:disabled) {
+    filter: brightness(1.05);
+    background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%) !important;
+    border-color: #1d4ed8 !important;
+    color: #fff !important;
+}
+
+.erp-pdv-finalizar__operacao-btn kbd,
+.erp-pdv-modal__btn.erp-pdv-finalizar__operacao-btn kbd {
+    opacity: 1;
+    font-size: 1.155em; /* +10% */
+    font-weight: 800;
+    padding: 0.08rem 0.42rem;
+    color: #000 !important; /* F4/F5 bem pretos */
+}
+
+.erp-pdv-finalizar__footer-actions > .erp-pdv-modal__btn--danger {
+    min-height: 3.176rem; /* +5% */
+    padding-top: 0.64rem;
+    padding-bottom: 0.64rem;
 }
 
 .erp-pdv-modal__btn--danger:hover:not(:disabled) {
@@ -8517,7 +8566,7 @@
 .erp-pdv__product-photo {
     flex: 1 1 auto;
     width: 100%;
-    min-height: 5rem;
+    min-height: 4rem;
     max-height: none;
     height: auto;
     background: #fff;
@@ -8550,67 +8599,78 @@
 }
 
 .erp-pdv__ultimo-troco {
+    container-type: inline-size;
     flex: 0 0 auto;
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    justify-content: flex-start;
-    flex-wrap: nowrap;
-    gap: 0.28rem;
+    justify-content: center;
+    flex-wrap: wrap;
+    column-gap: 0.4rem;
+    row-gap: 0.1rem;
     width: 100%;
     margin: 0;
-    padding: 0.34rem 0.45rem;
+    padding: 0.28rem 0.4rem 0.32rem;
     background: linear-gradient(180deg, #ecfdf5 0%, #d1fae5 100%);
     border: 1px solid #6ee7b7;
     border-radius: 6px;
     color: #065f46;
-    line-height: 1.05;
+    line-height: 1.15;
     box-shadow: none;
     white-space: nowrap;
-    overflow: hidden;
+    overflow: visible;
+    font-size: clamp(0.58rem, 4.4cqi, 0.78rem);
 }
 
 .erp-pdv__ultimo-troco-heading {
-    flex: 0 0 auto;
-    font-size: clamp(0.5rem, 0.88vw, 0.62rem);
+    flex: 1 0 100%;
+    min-width: 0;
+    font-size: 1.08em;
     font-weight: 800;
     letter-spacing: 0.04em;
     text-transform: uppercase;
+    text-align: center;
     white-space: nowrap;
+    overflow: visible;
+}
+
+.erp-pdv__ultimo-troco-heading + .erp-pdv__ultimo-troco-sep {
+    display: none;
 }
 
 .erp-pdv__ultimo-troco-part {
     display: inline-flex;
     align-items: baseline;
-    gap: 0.18rem;
+    gap: 0.2rem;
     min-width: 0;
-    flex: 0 1 auto;
+    flex: 0 0 auto;
     justify-content: flex-start;
+    overflow: visible;
 }
 
 .erp-pdv__ultimo-troco-part--minor .erp-pdv__ultimo-troco-k,
 .erp-pdv__ultimo-troco-part--minor .erp-pdv__ultimo-troco-v {
-    font-size: clamp(0.46rem, 0.78vw, 0.56rem);
+    font-size: 1em;
     font-weight: 700;
 }
 
 .erp-pdv__ultimo-troco-k {
-    font-size: clamp(0.48rem, 0.85vw, 0.6rem);
+    font-size: 1em;
     font-weight: 800;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.02em;
     text-transform: uppercase;
     white-space: nowrap;
 }
 
 .erp-pdv__ultimo-troco-v {
-    font-size: clamp(0.58rem, 1.02vw, 0.72rem);
+    font-size: 1.12em;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
 .erp-pdv__ultimo-troco-v--troco {
-    font-size: clamp(0.72rem, 1.25vw, 0.9rem);
+    font-size: 1.28em;
     font-weight: 900;
     color: #047857;
 }
@@ -8618,7 +8678,7 @@
 .erp-pdv__ultimo-troco-sep {
     flex-shrink: 0;
     color: rgba(6, 95, 70, 0.45);
-    font-size: 0.68rem;
+    font-size: 1.05em;
     font-weight: 700;
     line-height: 1;
 }
@@ -8708,6 +8768,43 @@
 .erp-pdv__side-panel .erp-pdv__total-box--grand .erp-pdv__total-label,
 .erp-pdv__side-panel .erp-pdv__total-box--grand .erp-pdv__total-value {
     text-align: center;
+}
+
+/* Painel TOTAL: rótulo à esquerda; valor à direita; caixa inalterada. */
+.erp-pdv .erp-pdv__total-box--grand {
+    container-type: inline-size;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.5rem;
+    height: clamp(3.25rem, 9vh, 5rem);
+    max-height: clamp(3.25rem, 9vh, 5rem);
+    overflow: hidden;
+}
+
+.erp-pdv .erp-pdv__total-box--grand .erp-pdv__total-label {
+    flex: 0 0 auto;
+    font-size: clamp(1.05rem, 2.2vw, 1.4rem);
+    font-weight: 800;
+    line-height: 1.1;
+    margin: 0;
+    padding: 0;
+    text-align: left;
+    text-transform: uppercase;
+}
+
+.erp-pdv .erp-pdv__total-box--grand .erp-pdv__total-value {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: #dc2626;
+    font-weight: 800;
+    text-align: center;
+    line-height: 1.15;
+    margin: 0;
+    padding: 0 0.15rem 0 0;
+    white-space: nowrap;
+    overflow: hidden;
+    font-size: clamp(1.85rem, min(24cqi, 5.8vw), 3.2rem);
 }
 
 .erp-pdv__toolbar {
@@ -8883,7 +8980,7 @@
 
 .erp-pdv__side-panel .erp-pdv__product-photo {
     flex: 1 1 auto !important;
-    min-height: 5rem !important;
+    min-height: 4rem !important;
     max-height: none !important;
     height: auto !important;
 }
@@ -8948,6 +9045,53 @@
 .erp-pdv__tool-label {
     width: 100%;
     text-align: center !important;
+}
+
+/* Barra inferior do PDV: só a fonte das descrições. */
+.erp-pdv > .erp-pdv__toolbar {
+    overflow: hidden;
+}
+
+.erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-actions {
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+}
+
+.erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-actions::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
+.erp-pdv > .erp-pdv__toolbar .erp-pdv__tool-btn {
+    position: relative;
+}
+
+.erp-pdv > .erp-pdv__toolbar .erp-pdv__tool-fn {
+    position: absolute;
+    top: 0.06rem;
+    left: 0.12rem;
+    transform: none;
+    z-index: 1;
+    padding: 0 0.15rem;
+    border-radius: 3px;
+    background: rgba(15, 23, 42, 0.72);
+    color: #fff;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1.2;
+}
+
+.erp-pdv > .erp-pdv__toolbar .erp-pdv__tool-label {
+    font-size: 12px;
+    line-height: 1.15;
+    white-space: nowrap;
+}
+
+.erp-pdv > .erp-pdv__toolbar .erp-pdv__tool-label--tight {
+    font-size: 11px;
 }
 
 .erp-pdv__tool-label kbd {

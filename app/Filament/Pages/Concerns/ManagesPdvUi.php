@@ -244,7 +244,7 @@ trait ManagesPdvUi
 
     public function getProductOverlayUrlProperty(): string
     {
-        return ProductResource::getUrl('index') . '?pdv=1';
+        return ProductResource::getUrl('index') . '?pdv=1&campos=codigo_barras,descricao';
     }
 
     protected function loadPdvSessionState(): void
@@ -253,6 +253,35 @@ trait ManagesPdvUi
         $this->loadPdvPriceTableFromSession();
         $this->loadPdvEstoqueFromSession();
         $this->loadCaixaFromDatabase();
+    }
+
+    /**
+     * Atalhos da tela principal (F4/F5/F6, importar, cancelar cupom…) não
+     * executam enquanto um modal ou overlay estiver na frente.
+     */
+    protected function pdvAtalhosTelaPrincipalBloqueados(): bool
+    {
+        if (($this->activeModal ?? null) !== null) {
+            return true;
+        }
+
+        if ($this->overlayProductOpen ?? false) {
+            return true;
+        }
+
+        if ($this->overlayPersonOpen ?? false) {
+            return true;
+        }
+
+        if ($this->pdvConfirmCancelarVenda ?? false) {
+            return true;
+        }
+
+        if ($this->fechamentoMoedasModalOpen ?? false) {
+            return true;
+        }
+
+        return false;
     }
 
     public function openPdvModal(string $modal): void

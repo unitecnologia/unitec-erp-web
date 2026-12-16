@@ -253,9 +253,20 @@
         submit(input);
     }, true);
 
+    function focusProductSearch() {
+        const input = document.querySelector('[data-erp-produtos-search]');
+        if (! input) {
+            return;
+        }
+
+        input.removeAttribute('readonly');
+        input.focus();
+    }
+
     function boot() {
         rememberInitialValue();
         registerAbort();
+        focusProductSearch();
     }
 
     if (window.Livewire?.hook) {
@@ -268,5 +279,6 @@
         lastSent = null;
         rememberInitialValue();
         registerAbort();
+        focusProductSearch();
     });
 })();

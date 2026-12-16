@@ -69,7 +69,17 @@ class ListProducts extends ListRecords
         $this->searchColumn = $this->isSeriaisView()
             ? $this->normalizeSerialSearchColumn($this->searchColumn)
             : $this->normalizeSearchColumn($this->searchColumn);
-        $this->erpRestoreDualSearchFields($this->productSearchColumns(), $this->productSearchFieldsSessionKey());
+
+        if ($this->isSeriaisView()) {
+            $this->erpRestoreDualSearchFields($this->productSearchColumns(), $this->productSearchFieldsSessionKey());
+        } else {
+            $this->erpApplyDualSearchFields(
+                ['codigo_barras', 'descricao'],
+                $this->productSearchFieldsSessionKey(),
+                ! ($this->embedsInPdv || request()->boolean('pdv')),
+            );
+        }
+
         $this->statusFilter = $this->normalizeStatusFilter($this->statusFilter);
 
         ErpScreen::set($this->isSeriaisView() ? 'Seriais' : 'Produtos');
@@ -303,8 +313,9 @@ class ListProducts extends ListRecords
         }
 
         $this->viewFilter = $view;
-        $this->searchColumn = $view === 'seriais' ? 'descricao' : $this->normalizeSearchColumn($this->searchColumn);
-        $this->erpApplyDualSearchFields([$this->searchColumn], $this->productSearchFieldsSessionKey());
+        $fields = $view === 'seriais' ? ['descricao'] : ['codigo_barras', 'descricao'];
+        $this->searchColumn = $fields[array_key_last($fields)];
+        $this->erpApplyDualSearchFields($fields, $this->productSearchFieldsSessionKey());
         session([$this->productSearchColumnSessionKey() => $this->searchColumn]);
         $this->localSearch = '';
         ProductListLiveSearch::put('');
@@ -373,7 +384,10 @@ class ListProducts extends ListRecords
         $this->localSearch = '';
         ProductListLiveSearch::put('');
         $this->searchColumn = 'descricao';
-        $this->erpApplyDualSearchFields(['descricao'], $this->productSearchFieldsSessionKey());
+        $this->erpApplyDualSearchFields(
+            $this->isSeriaisView() ? ['descricao'] : ['codigo_barras', 'descricao'],
+            $this->productSearchFieldsSessionKey(),
+        );
         session([$this->productSearchColumnSessionKey() => $this->searchColumn]);
         $this->clearListSelection();
         $this->pushProductListRefresh(resetSort: true, skipParentRender: false);

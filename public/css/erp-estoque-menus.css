@@ -977,6 +977,29 @@
     gap: 0.25rem 0.75rem;
 }
 
+.erp-fpgto-desconto-auto {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.65rem 1rem;
+    margin-top: 0.45rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--erp-border-light, #c7d5e8);
+}
+
+.erp-fpgto-desconto-auto .erp-fpgto-field--inline-pct {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+}
+
+.erp-fpgto-desconto-auto .erp-fpgto-field__input:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    background: var(--erp-bg-muted, #eef2f7);
+}
+
 .erp-fpgto-check {
     display: flex;
     align-items: center;

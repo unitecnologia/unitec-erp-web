@@ -136,6 +136,7 @@ final class PdvNfceEmissionService
         VendasParametro $parametros,
         bool $novoNumero,
         ?callable $onProgress = null,
+        bool $preservarDataEmissao = false,
     ): PdvVendaNfce {
         CaBundleResolver::setProjectRoot(base_path());
 
@@ -162,9 +163,10 @@ final class PdvNfceEmissionService
             $cNf = ((int) ltrim((string) $nfce->cnf, '0')) ?: null;
         }
 
-        // Rejeição 704 (PR e demais): dhEmi do fechamento da venda fica atrasado vs SEFAZ.
-        // Remontar sempre com horário atual (mesmo número/cNF no mês).
-        $dataEmissao = ErpTimezone::nowLocal();
+        // 537: preserva dhEmi da venda/XML original. Demais remontagens: agora (evita 704).
+        $dataEmissao = $preservarDataEmissao
+            ? $this->dataEmissaoOriginalDaVenda($nfce, $venda)
+            : ErpTimezone::nowLocal();
 
         $request = $this->payloadBuilder->build(
             $venda,
@@ -175,6 +177,7 @@ final class PdvNfceEmissionService
             $cNf,
             serieNfce: $serie,
             dataEmissao: $dataEmissao,
+            preservarDataEmissao: $preservarDataEmissao,
         );
 
         FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_ASSINAR, 'nfce');
@@ -184,6 +187,17 @@ final class PdvNfceEmissionService
         $nfce = $this->gravarAntesDoEnvio($nfce, $venda, $empresa, $operacao, $request, $prepared, $parametros, $dataEmissao);
 
         return $this->enviarRegistro($nfce, $empresa, $parametros, $onProgress, false, $request->certificate);
+    }
+
+    private function dataEmissaoOriginalDaVenda(PdvVendaNfce $nfce, PdvVenda $venda): CarbonInterface
+    {
+        $dhEmi = NfceXmlProtocolo::dhEmi($nfce->xml);
+
+        if ($dhEmi !== '') {
+            return ErpTimezone::toLocal($dhEmi);
+        }
+
+        return ErpTimezone::toLocal($venda->fechado_em ?? now());
     }
 
     public function emitirContingencia(

@@ -5,10 +5,17 @@ namespace App\Filament\Pages\Concerns;
 use App\Models\PdvVenda;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\Nfce\NfceImpressaoFiscal;
+use App\Support\Erp\Pdv\FormaPagamentoDescontoAutomatico;
 use App\Support\Erp\Pdv\PdvNfceCupomPrinter;
 
 trait ManagesPdvFinalizarTotais
 {
+    /** Desconto do F7 veio da finalizadora (não digito manual). */
+    public bool $finalizarDescontoAutomaticoAtivo = false;
+
+    /** Manual (F7/Ctrl+D) ou cabeçalho importado: não sobrescrever com automático. */
+    public bool $finalizarDescontoCabecalhoTravado = false;
+
     public function finalizarSubtotalValor(): float
     {
         return $this->cupomTotalValor();
@@ -134,6 +141,15 @@ trait ManagesPdvFinalizarTotais
                     $valor = round(($base * $pct) / 100, 2);
                 }
 
+                $atual = ErpMoney::parseBr($this->finalizarForm['desconto_venda'] ?? '0');
+                $mudouDesconto = abs($valor - $atual) > 0.004;
+
+                if ($mudouDesconto) {
+                    // Digitação no %/R$ do F7 = desconto manual (não acumula nem é sobrescrito).
+                    $this->finalizarDescontoAutomaticoAtivo = false;
+                    $this->finalizarDescontoCabecalhoTravado = true;
+                }
+
                 $this->finalizarForm['desconto_venda'] = ErpMoney::formatBr($valor);
                 $this->finalizarForm['desconto_venda_pct'] = $base > 0
                     ? ErpMoney::formatBr(($valor / $base) * 100)
@@ -174,7 +190,164 @@ trait ManagesPdvFinalizarTotais
             $this->syncFinalizarPagamentosAposAjuste();
         }
 
+        // Pagamento misto: remove só o desconto automático (valores digitados no DOM permanecem).
+        if ($this->finalizarDescontoAutomaticoAtivo && $this->countFinalizarPagamentosComValor() > 1) {
+            $this->limparDescontoAutomaticoFinalizarSeAtivo(false);
+            $this->syncDescontoFinalizarNoDom();
+        }
+
+        // Concluir/F10 sem Enter na finalizadora: mesmo critério da digitação integral.
+        $index = (int) ($this->selectedPagamentoIndex ?? 0);
+        if (isset($this->finalizarPagamentos[$index])) {
+            $this->aplicarDescontoAutomaticoNaDigitacaoFinalizadora(
+                $index,
+                ErpMoney::parseBr($this->finalizarPagamentos[$index]['valor'] ?? '0'),
+            );
+        }
+
         $this->skipRender();
+    }
+
+    /**
+     * Aplica o % da finalizadora no desconto da venda (pagamento integral / uma forma).
+     * Respeita habilitar desconto e o máximo da empresa; não acumula com digito manual.
+     * Por padrão não pinta o DOM — o caller sincroniza junto com o valor líquido da finalizadora.
+     */
+    protected function aplicarDescontoAutomaticoDaForma(int $index, bool $syncDom = false): void
+    {
+        if (! isset($this->finalizarPagamentos[$index])) {
+            return;
+        }
+
+        if ($this->finalizarDescontoCabecalhoTravado) {
+            return;
+        }
+
+        $pag = $this->finalizarPagamentos[$index];
+        $qtdComValor = $this->countFinalizarPagamentosComValor();
+
+        if (! FormaPagamentoDescontoAutomatico::deveAplicar(
+            $pag,
+            $this->pdvConfig()->habilitarDescontoVenda(),
+            $this->finalizarDescontoCabecalhoTravado,
+            $qtdComValor,
+        )) {
+            $this->limparDescontoAutomaticoFinalizarSeAtivo(false);
+
+            return;
+        }
+
+        $subtotal = $this->finalizarSubtotalValor();
+        $calc = FormaPagamentoDescontoAutomatico::calcular(
+            $subtotal,
+            (float) ($pag['desconto_automatico_percentual'] ?? 0),
+            $this->pdvConfig()->descontoMaximo(),
+        );
+
+        $this->finalizarForm['desconto_venda'] = ErpMoney::formatBr($calc['valor']);
+        $this->finalizarForm['desconto_venda_pct'] = ErpMoney::formatBr($calc['pct']);
+        $this->finalizarDescontoAutomaticoAtivo = true;
+
+        if ($syncDom) {
+            $this->syncDescontoFinalizarNoDom();
+        }
+    }
+
+    /**
+     * Enter na finalizadora: aplica o % automático só em pagamento integral (não misto).
+     * Não dispara request extra — reusa o Enter já existente.
+     */
+    protected function aplicarDescontoAutomaticoNaDigitacaoFinalizadora(int $index, float $valorDigitado): void
+    {
+        if (! isset($this->finalizarPagamentos[$index]) || $valorDigitado <= 0.009) {
+            return;
+        }
+
+        if ($this->finalizarDescontoCabecalhoTravado) {
+            return;
+        }
+
+        $outrosComValor = 0;
+        foreach ($this->finalizarPagamentos as $i => $pagamento) {
+            if ((int) $i === $index) {
+                continue;
+            }
+            if (ErpMoney::parseBr($pagamento['valor'] ?? '0') > 0.009) {
+                $outrosComValor++;
+            }
+        }
+
+        if ($outrosComValor > 0) {
+            if ($this->finalizarDescontoAutomaticoAtivo) {
+                $this->limparDescontoAutomaticoFinalizarSeAtivo(false);
+                $this->syncDescontoFinalizarNoDom();
+            }
+
+            return;
+        }
+
+        $totalAntes = $this->finalizarTotalVendaValor();
+        if (! FormaPagamentoDescontoAutomatico::digitacaoIntegral($valorDigitado, $totalAntes)) {
+            return;
+        }
+
+        $this->aplicarDescontoAutomaticoDaForma($index, false);
+        $liquido = $this->finalizarTotalVendaValor();
+        $pagamentos = $this->finalizarPagamentos;
+        $pagamentos[$index]['valor'] = ErpMoney::formatBr($liquido);
+        $this->finalizarPagamentos = $pagamentos;
+        $this->syncDescontoFinalizarNoDom($index, $pagamentos[$index]['valor']);
+    }
+
+    /**
+     * Remove desconto automático ativo (troca de forma sem % ou pagamento misto).
+     */
+    protected function limparDescontoAutomaticoFinalizarSeAtivo(bool $syncDom = true): void
+    {
+        if (! $this->finalizarDescontoAutomaticoAtivo) {
+            return;
+        }
+
+        $this->finalizarDescontoAutomaticoAtivo = false;
+
+        if (! $this->pdvConfig()->habilitarDescontoVenda()) {
+            return;
+        }
+
+        $this->finalizarForm['desconto_venda'] = '0,00';
+        $this->finalizarForm['desconto_venda_pct'] = '0,00';
+
+        if ($syncDom) {
+            $this->syncDescontoFinalizarNoDom();
+        }
+    }
+
+    /**
+     * Pinta desconto no DOM e, se informado, a finalizadora no valor líquido (evita troco indevido).
+     */
+    protected function syncDescontoFinalizarNoDom(?int $payIndex = null, ?string $payValorBr = null): void
+    {
+        $valorJs = json_encode($this->finalizarForm['desconto_venda'] ?? '0,00', JSON_UNESCAPED_UNICODE);
+        $pctJs = json_encode($this->finalizarForm['desconto_venda_pct'] ?? '0,00', JSON_UNESCAPED_UNICODE);
+        $idxJs = $payIndex === null ? 'null' : (string) (int) $payIndex;
+        $payJs = $payValorBr === null ? 'null' : json_encode($payValorBr, JSON_UNESCAPED_UNICODE);
+        $this->js(
+            'window.erpPdvSyncFinDesconto && window.erpPdvSyncFinDesconto('
+            .$valorJs.', '.$pctJs.', '.$idxJs.', '.$payJs.');'
+        );
+    }
+
+    protected function countFinalizarPagamentosComValor(): int
+    {
+        $n = 0;
+
+        foreach ($this->finalizarPagamentos as $pagamento) {
+            if (ErpMoney::parseBr($pagamento['valor'] ?? '0') > 0.009) {
+                $n++;
+            }
+        }
+
+        return $n;
     }
 
     /**

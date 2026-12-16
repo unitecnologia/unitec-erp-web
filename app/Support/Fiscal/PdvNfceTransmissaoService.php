@@ -9,6 +9,8 @@ use App\Models\PdvVendaNfce;
 use App\Models\VendasParametro;
 use App\Support\ContadorCloud\ContadorCloudPortalHookService;
 use App\Support\Erp\Nfce\NfceScvInconsistenteDesvinculoService;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Unitec\FiscalEngine\Dto\ConsultarNfceResponse;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
 
@@ -30,26 +32,38 @@ final class PdvNfceTransmissaoService
         ?callable $onProgress = null,
         bool $confirmacaoManualConflito539 = false,
     ): PdvVendaNfce {
-        $vendaId = (int) (PdvVenda::query()->whereKey($nfce->pdv_venda_id)->value('venda_id') ?? 0);
+        $lockNfce = Cache::lock('erp:fiscal:nfce:'.$nfce->id, VendaFiscalLock::TTL_SEGUNDOS);
 
-        if ($vendaId <= 0) {
-            return $this->transmitirSemTrava($nfce, $empresa, $onProgress, $confirmacaoManualConflito539);
+        try {
+            $lockNfce->block(VendaFiscalLock::ESPERA_SEGUNDOS);
+        } catch (LockTimeoutException) {
+            throw new FiscalEngineException(VendaFiscalLock::MENSAGEM_OCUPADA);
         }
 
-        return VendaFiscalLock::executar($vendaId, function () use ($nfce, $empresa, $onProgress, $vendaId, $confirmacaoManualConflito539): PdvVendaNfce {
-            $nfce->refresh();
+        try {
+            $vendaId = (int) (PdvVenda::query()->whereKey($nfce->pdv_venda_id)->value('venda_id') ?? 0);
 
-            $temNfe = Nfe::query()
-                ->where('venda_id', $vendaId)
-                ->whereIn('status', [Nfe::STATUS_TRANSMITIDA, Nfe::STATUS_CONTINGENCIA])
-                ->exists();
-
-            if ($temNfe) {
-                throw new FiscalEngineException('A venda vinculada já possui NF-e transmitida. Não é possível transmitir a NFC-e.');
+            if ($vendaId <= 0) {
+                return $this->transmitirSemTrava($nfce, $empresa, $onProgress, $confirmacaoManualConflito539);
             }
 
-            return $this->transmitirSemTrava($nfce, $empresa, $onProgress, $confirmacaoManualConflito539);
-        });
+            return VendaFiscalLock::executar($vendaId, function () use ($nfce, $empresa, $onProgress, $vendaId, $confirmacaoManualConflito539): PdvVendaNfce {
+                $nfce->refresh();
+
+                $temNfe = Nfe::query()
+                    ->where('venda_id', $vendaId)
+                    ->whereIn('status', [Nfe::STATUS_TRANSMITIDA, Nfe::STATUS_CONTINGENCIA])
+                    ->exists();
+
+                if ($temNfe) {
+                    throw new FiscalEngineException('A venda vinculada já possui NF-e transmitida. Não é possível transmitir a NFC-e.');
+                }
+
+                return $this->transmitirSemTrava($nfce, $empresa, $onProgress, $confirmacaoManualConflito539);
+            });
+        } finally {
+            $lockNfce->release();
+        }
     }
 
     /**
@@ -182,9 +196,10 @@ final class PdvNfceTransmissaoService
     }
 
     /**
-     * Antes de reenviar, confirma na SEFAZ a situação da chave já gravada. Nota pendente reenvia o
-     * mesmo XML assinado; rejeitada é remontada com o mesmo número/cNF; após 539, novo número só
-     * com conflito confirmado (a tentativa anterior é arquivada antes).
+     * Antes de reenviar, confirma na SEFAZ a situação da chave já gravada. Autorizada/cancelada/
+     * denegada nunca é regenerada. cStat 217 libera remontagem do XML (537) com o mesmo número/cNF.
+     * Pendente sem retorno conclusivo reenvia o XML assinado. Após 539, novo número só com conflito
+     * confirmado (a tentativa anterior é arquivada antes).
      *
      * @param  (callable(int, string): void)|null  $onProgress
      */
@@ -209,6 +224,8 @@ final class PdvNfceTransmissaoService
             return $novoNumero;
         }
 
+        $consulta = null;
+
         if (! $novoNumero && filled($nfce->chave)) {
             $consulta = $this->confirmarSituacao($nfce, $empresa, $parametros);
 
@@ -223,11 +240,19 @@ final class PdvNfceTransmissaoService
             }
         }
 
+        $xml537 = NfceXmlTotaisConsistencia::descontoInconsistente($nfce->xml);
+        if ($xml537) {
+            NfceXmlTotaisConsistencia::assertConsultaPermiteRegenerar537($consulta);
+        }
+
+        $remontar537 = NfceXmlTotaisConsistencia::deveRemontarPorDesconto537($nfce, $consulta);
+
         // SuperTEF com XML antigo (tpIntegra=1 / sem CNPJ): remonta para tpIntegra=2 antes de reenviar.
         $forcarRemontagem = $this->payloadBuilder->vendaTemPagamentoCartaoSuperTef($nfce->pdvVenda)
             // ICMSSN500/ICMS60 com vICMSSTRet sem pST: nunca reenviar o XML rejeitado por schema.
             || Icmssn500XmlSanitizer::xmlTemStRetidaSemPst($nfce->xml)
-            || $nfce->status === PdvVendaNfce::STATUS_REJEITADA;
+            || ($nfce->status === PdvVendaNfce::STATUS_REJEITADA && ! $xml537)
+            || $remontar537;
 
         if (! $novoNumero
             && ! $forcarRemontagem
@@ -237,7 +262,14 @@ final class PdvNfceTransmissaoService
             return $this->emissionService->enviarRegistro($nfce, $empresa, $parametros, $onProgress);
         }
 
-        return $this->emissionService->reemitirRegistro($nfce, $empresa, $parametros, $novoNumero, $onProgress);
+        return $this->emissionService->reemitirRegistro(
+            $nfce,
+            $empresa,
+            $parametros,
+            $novoNumero,
+            $onProgress,
+            preservarDataEmissao: $remontar537,
+        );
     }
 
     /**

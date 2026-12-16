@@ -81,6 +81,13 @@ final class NfceXmlProtocolo
         return trim(html_entity_decode($m[1], ENT_XML1 | ENT_QUOTES, 'UTF-8'));
     }
 
+    public static function dhEmi(?string $xml): string
+    {
+        $nfe = self::nfe($xml) ?? (is_string($xml) ? $xml : '');
+
+        return $nfe !== '' ? self::tag($nfe, 'dhEmi') : '';
+    }
+
     public static function tpEmis(?string $nfe): ?int
     {
         $valor = is_string($nfe) ? self::tag($nfe, 'tpEmis') : '';

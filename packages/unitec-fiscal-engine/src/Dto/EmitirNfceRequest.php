@@ -28,5 +28,6 @@ final class EmitirNfceRequest
         public readonly string $informacoesComplementares = '',
         public readonly bool $homologacao = false,
         public readonly ?RespTecnicoDto $respTecnico = null,
+        public readonly float $valorTroco = 0.0,
     ) {}
 }

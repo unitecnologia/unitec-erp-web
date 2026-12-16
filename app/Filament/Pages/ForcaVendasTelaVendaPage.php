@@ -31,6 +31,7 @@ use App\Support\Erp\ProductExactLookupService;
 use App\Support\Erp\Financeiro\FaturamentoPendenciaFinanceiraGuard;
 use App\Support\Erp\Financeiro\VendaCaixaDestinoResolver;
 use App\Support\Erp\Pdv\PdvClienteLimiteService;
+use App\Support\Erp\Pdv\FormaPagamentoDescontoAutomatico;
 use App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper;
 use App\Support\Erp\Pdv\PdvNotaClienteService;
 use App\Support\ForcaVendas\ForcaVendasFaturamentoService;
@@ -325,6 +326,10 @@ class ForcaVendasTelaVendaPage extends Page
 
     public string $descontoPedidoValor = '0,00';
 
+    public bool $fvDescontoAutomaticoAtivo = false;
+
+    public bool $fvDescontoCabecalhoTravado = false;
+
     public string $acrescimoPedidoPct = '0,00';
 
     public string $acrescimoPedidoValor = '0,00';
@@ -477,6 +482,8 @@ class ForcaVendasTelaVendaPage extends Page
         $this->selectedProdutoSugestaoIndex = 0;
         $this->descontoPedidoPct = '0,00';
         $this->descontoPedidoValor = '0,00';
+        $this->fvDescontoAutomaticoAtivo = false;
+        $this->fvDescontoCabecalhoTravado = false;
         $this->acrescimoPedidoPct = '0,00';
         $this->acrescimoPedidoValor = '0,00';
         $this->syncFvFinalizarFormAcrescimoFromPedido();
@@ -2519,6 +2526,14 @@ class ForcaVendasTelaVendaPage extends Page
         // exibem Notification + estado digitado (e o JS restaura o modal escondido).
         $this->flushValoresPagamento($valores, $selectedIndex, skipRender: false);
 
+        $idxAuto = $selectedIndex ?? $this->selectedPagamentoIndex;
+        if (isset($this->meiosPagamento[$idxAuto])) {
+            $this->aplicarDescontoAutomaticoFvNaDigitacao(
+                (int) $idxAuto,
+                ErpMoney::parseBr($this->meiosPagamento[$idxAuto]['valor'] ?? '0'),
+            );
+        }
+
         if (! $this->sincronizarClienteFinalizacaoBusca($clienteBusca, skipRender: false)) {
             return;
         }
@@ -2606,6 +2621,9 @@ class ForcaVendasTelaVendaPage extends Page
             $this->normalizarValorPagamentoLinha($index, $valorFromInput);
         }
 
+        $meio = $this->meiosPagamento[$index];
+        $valor = ErpMoney::parseBr($meio['valor'] ?? '0');
+        $this->aplicarDescontoAutomaticoFvNaDigitacao($index, $valor);
         $meio = $this->meiosPagamento[$index];
         $valor = ErpMoney::parseBr($meio['valor'] ?? '0');
 
@@ -4229,6 +4247,8 @@ class ForcaVendasTelaVendaPage extends Page
         $descPct = (float) ($pedido->percentual_desconto ?? ($payload['percentual_desconto'] ?? 0));
         $this->descontoPedidoValor = $this->formatMoney($descValor);
         $this->descontoPedidoPct = $this->formatMoney($descPct);
+        $this->fvDescontoAutomaticoAtivo = false;
+        $this->fvDescontoCabecalhoTravado = $descValor > 0.004 || $descPct > 0.004;
         $this->acrescimoPedidoValor = '0,00';
         $this->acrescimoPedidoPct = '0,00';
         $this->syncFvFinalizarFormAcrescimoFromPedido();
@@ -5699,6 +5719,11 @@ class ForcaVendasTelaVendaPage extends Page
                 'nao_pagar_comissao' => (bool) ($f->nao_pagar_comissao ?? false),
                 'controle_taxas_cartao' => false,
                 'repasse_taxa_cartao' => FormaPagamento::REPASSE_TAXA_NAO,
+                'desconto_automatico' => DbSchema::hasColumn('formas_pagamento', 'desconto_automatico')
+                    && (bool) ($f->desconto_automatico ?? false),
+                'desconto_automatico_percentual' => DbSchema::hasColumn('formas_pagamento', 'desconto_automatico_percentual')
+                    ? (float) ($f->desconto_automatico_percentual ?? 0)
+                    : 0,
             ];
 
             if (DbSchema::hasColumn('formas_pagamento', 'controle_taxas_cartao')) {
@@ -5815,6 +5840,7 @@ class ForcaVendasTelaVendaPage extends Page
             $outros += ErpMoney::parseBr($meio['valor'] ?? '0');
         }
 
+        $this->aplicarDescontoAutomaticoFvNaForma($index, $outros > 0.009);
         $base = $alvoTroca ? $this->totalBaseSemTroca() : $this->totalLiquido();
         $restante = max(0, round($base - $outros, 2));
         $this->meiosPagamento[$index]['valor'] = ErpMoney::formatBr($restante);
@@ -6506,6 +6532,115 @@ class ForcaVendasTelaVendaPage extends Page
         return null;
     }
 
+    private function fvDescontoVendaHabilitado(): bool
+    {
+        return (bool) (ErpContext::currentEmpresa()?->param_pdv_habilitar_desconto ?? false);
+    }
+
+    private function fvDescontoMaximoPct(): float
+    {
+        return (float) (ErpContext::currentEmpresa()?->param_desconto_maximo ?? 0);
+    }
+
+    private function aplicarDescontoAutomaticoFvNaForma(int $index, bool $misto): void
+    {
+        if (! isset($this->meiosPagamento[$index])) {
+            return;
+        }
+
+        if ($this->fvDescontoCabecalhoTravado) {
+            return;
+        }
+
+        if ($misto) {
+            $this->limparDescontoAutomaticoFv(false);
+
+            return;
+        }
+
+        $pag = $this->meiosPagamento[$index];
+        if (! FormaPagamentoDescontoAutomatico::deveAplicar(
+            $pag,
+            $this->fvDescontoVendaHabilitado(),
+            $this->fvDescontoCabecalhoTravado,
+            1,
+        )) {
+            $this->limparDescontoAutomaticoFv(false);
+
+            return;
+        }
+
+        $base = $this->baseItensParaAjuste();
+        $calc = FormaPagamentoDescontoAutomatico::calcular(
+            $base,
+            (float) ($pag['desconto_automatico_percentual'] ?? 0),
+            $this->fvDescontoMaximoPct(),
+        );
+        $this->descontoPedidoValor = $this->formatMoney($calc['valor']);
+        $this->descontoPedidoPct = $this->formatMoney($calc['pct']);
+        $this->fvDescontoAutomaticoAtivo = true;
+        $this->syncFvDescontoAutomaticoNoDom();
+    }
+
+    private function aplicarDescontoAutomaticoFvNaDigitacao(int $index, float $valorDigitado): void
+    {
+        if ($valorDigitado <= 0.009 || $this->fvDescontoCabecalhoTravado) {
+            return;
+        }
+
+        $outros = 0.0;
+        foreach ($this->meiosPagamento as $i => $meio) {
+            if ((int) $i === $index || $this->meioEhTroca($meio)) {
+                continue;
+            }
+            $outros += ErpMoney::parseBr($meio['valor'] ?? '0');
+        }
+
+        if ($outros > 0.009) {
+            if ($this->fvDescontoAutomaticoAtivo) {
+                $this->limparDescontoAutomaticoFv(true);
+            }
+
+            return;
+        }
+
+        $totalAntes = $this->totalLiquido();
+        if (! FormaPagamentoDescontoAutomatico::digitacaoIntegral($valorDigitado, $totalAntes)) {
+            return;
+        }
+
+        $this->aplicarDescontoAutomaticoFvNaForma($index, false);
+        $this->meiosPagamento[$index]['valor'] = ErpMoney::formatBr($this->totalLiquido());
+        $this->syncFvDescontoAutomaticoNoDom();
+    }
+
+    private function limparDescontoAutomaticoFv(bool $syncDom): void
+    {
+        if (! $this->fvDescontoAutomaticoAtivo) {
+            return;
+        }
+
+        $this->fvDescontoAutomaticoAtivo = false;
+        if (! $this->fvDescontoVendaHabilitado()) {
+            return;
+        }
+
+        $this->descontoPedidoValor = '0,00';
+        $this->descontoPedidoPct = '0,00';
+        if ($syncDom) {
+            $this->syncFvDescontoAutomaticoNoDom();
+        }
+    }
+
+    private function syncFvDescontoAutomaticoNoDom(): void
+    {
+        $valorJs = json_encode($this->descontoPedidoValor, JSON_UNESCAPED_UNICODE);
+        $pctJs = json_encode($this->descontoPedidoPct, JSON_UNESCAPED_UNICODE);
+        $this->js(
+            'window.erpFvSyncFinDesconto && window.erpFvSyncFinDesconto('.$valorJs.', '.$pctJs.');'
+        );
+    }
+
     private function fvAcrescimoVendaHabilitado(): bool
     {
         return (bool) (ErpContext::currentEmpresa()?->param_pdv_habilitar_acrescimo ?? false);
@@ -6529,10 +6664,27 @@ class ForcaVendasTelaVendaPage extends Page
             }
         }
 
+        $descValorNovo = $this->parseDecimal($this->sanitizarNumero((string) $ajuste['desconto_valor']));
+        $descAtual = $this->parseDecimal($this->descontoPedidoValor);
+        if (abs($descValorNovo - $descAtual) > 0.004) {
+            $this->fvDescontoAutomaticoAtivo = false;
+            $this->fvDescontoCabecalhoTravado = true;
+        }
+
         $this->descontoPedidoPct = $this->sanitizarNumero((string) $ajuste['desconto_pct']);
         $this->descontoPedidoValor = $this->sanitizarNumero((string) $ajuste['desconto_valor']);
         $this->acrescimoPedidoPct = $this->sanitizarNumero((string) $ajuste['acrescimo_pct']);
         $this->acrescimoPedidoValor = $this->sanitizarNumero((string) $ajuste['acrescimo_valor']);
+
+        $qtdPagos = 0;
+        foreach ($this->meiosPagamento as $meio) {
+            if (ErpMoney::parseBr($meio['valor'] ?? '0') > 0.009 && ! $this->meioEhTroca($meio)) {
+                $qtdPagos++;
+            }
+        }
+        if ($this->fvDescontoAutomaticoAtivo && $qtdPagos > 1) {
+            $this->limparDescontoAutomaticoFv(false);
+        }
     }
 
     /**
