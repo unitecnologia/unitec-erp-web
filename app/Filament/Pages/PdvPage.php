@@ -98,6 +98,18 @@ class PdvPage extends Page
         }
 
         $this->loadPdvSessionState();
+
+        if ($this->caixaBloqueioTitulo) {
+            $this->openPdvAcessoNegado(
+                $this->caixaBloqueioTitulo,
+                $this->caixaBloqueioLinhas,
+                true,
+                'Nenhuma sessão antiga é fechada ou alterada automaticamente.',
+            );
+
+            return;
+        }
+
         $this->loadCupomFromSession();
         $this->restaurarMesaAoMontar();
         $this->ensurePdvPriceTableInicialAposCupom();

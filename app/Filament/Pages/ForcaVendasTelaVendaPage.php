@@ -1664,6 +1664,13 @@ class ForcaVendasTelaVendaPage extends Page
             return;
         }
 
+        if ($preco <= 0) {
+            Notification::make()->title('Informe o preço do item.')->warning()->send();
+            $this->dispatch('fv-tela-venda-focus-preco');
+
+            return;
+        }
+
         if ($this->bloquearSeOperacaoInvalida(exigeEstoque: ! $product->is_servico)) {
             return;
         }

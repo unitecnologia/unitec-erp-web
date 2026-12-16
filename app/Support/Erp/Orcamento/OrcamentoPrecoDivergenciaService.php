@@ -97,6 +97,11 @@ final class OrcamentoPrecoDivergenciaService
             $precoOrcamento = round(ErpMoney::parseBr($row['preco_unitario'] ?? 0), 2);
             $precoAtual = round($this->precoService->resolvePreco($product, $quantidade, $grade), 2);
 
+            // Cadastro sem preço: o unitário foi informado só neste orçamento.
+            if ($precoAtual <= 0) {
+                continue;
+            }
+
             if (abs($precoOrcamento - $precoAtual) < 0.01) {
                 continue;
             }

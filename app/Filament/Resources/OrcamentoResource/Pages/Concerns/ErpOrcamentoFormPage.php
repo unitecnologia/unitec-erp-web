@@ -3026,6 +3026,21 @@ trait ErpOrcamentoFormPage
                     $isSeparador = $this->linhaEhSeparador($row);
                     $itemSeq = (int) ($row['item'] ?? max(1, count($this->itens) - $index));
 
+                    if (! $isSeparador && ErpMoney::parseBr($row['preco_unitario'] ?? 0) <= 0) {
+                        $historicoSemPreco = false;
+
+                        if (filled($row['id'] ?? null)) {
+                            $gravado = OrcamentoItem::query()->find($row['id']);
+                            $historicoSemPreco = $gravado
+                                && (int) $gravado->orcamento_id === (int) $orcamento->id
+                                && (float) $gravado->preco_unitario <= 0;
+                        }
+
+                        if (! $historicoSemPreco) {
+                            throw new \RuntimeException('Informe o preço do item.');
+                        }
+                    }
+
                     $itemData = $isSeparador
                         ? [
                             'item' => $itemSeq,

@@ -223,6 +223,14 @@ final class MesasLancamentoService
                 $precoEsperado = $precosPadrao[$id];
             }
 
+            if ($precoEsperado <= 0) {
+                throw new MesasConflito(
+                    MesasConflito::PRODUTO_INDISPONIVEL,
+                    $product->descricao.' está sem preço de venda. Informe o valor no PDV.',
+                    detalhes: ['product_id' => $id],
+                );
+            }
+
             $visto = round((float) $item['preco'], 2);
 
             if (abs($visto - $precoEsperado) > self::TOLERANCIA_PRECO) {

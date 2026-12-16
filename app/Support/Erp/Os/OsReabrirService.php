@@ -41,6 +41,10 @@ final class OsReabrirService
 
     public function motivoBloqueio(OrdemServico $os): ?string
     {
+        if ($os->isHistoricoImportado()) {
+            return 'OS histórica importada. Os valores originais não podem ser reabertos nem recalculados.';
+        }
+
         if (! in_array($os->situacao, self::SITUACOES_FATURADAS, true)) {
             return 'Só é possível reabrir OS finalizada.';
         }
@@ -50,6 +54,10 @@ final class OsReabrirService
 
     public function motivoBloqueioCancelamento(OrdemServico $os): ?string
     {
+        if ($os->isHistoricoImportado()) {
+            return 'OS histórica importada não pode ser cancelada. Os valores originais ficam preservados.';
+        }
+
         if ($os->situacao === OrdemServico::SITUACAO_CANCELADA) {
             return 'OS já está cancelada.';
         }

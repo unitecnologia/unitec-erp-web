@@ -177,6 +177,21 @@ final class TerminalResolver
     }
 
     /**
+     * Terminal deste navegador na empresa, só pelo cookie erp_device_id.
+     * Não cria terminal e não usa sessão de outro computador.
+     */
+    public function terminalDoCookie(?int $empresaId = null): ?Terminal
+    {
+        $empresaId ??= $this->resolveEmpresaId();
+
+        if (! $empresaId || $this->deviceUuid() === null) {
+            return null;
+        }
+
+        return $this->findBrowserTerminal($empresaId);
+    }
+
+    /**
      * Terminal vinculado a este navegador (cookie erp_device_id), sem criar nada.
      */
     public function findBrowserTerminal(int $empresaId): ?Terminal

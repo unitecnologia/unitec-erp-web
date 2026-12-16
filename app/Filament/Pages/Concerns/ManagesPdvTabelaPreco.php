@@ -334,6 +334,17 @@ trait ManagesPdvTabelaPreco
         $this->pdvLaunchTabelaNivel = $nivel;
         $this->pdvLaunchPriceTableId = $tableId;
 
+        if ($preco <= 0) {
+            $this->pdvPendingLaunchProductId = (int) $product->id;
+            $this->pdvLaunchQtd = \App\Support\Erp\ErpMoney::formatBr(max(0.001, $quantidade), 3);
+            $this->pdvLaunchPreco = '0,00';
+            $this->pdvLaunchGradeId = $gradeId ? (int) $gradeId : null;
+            $this->pdvLaunchGradeDescricao = is_string($descricao) ? $descricao : null;
+            $this->beginPdvLaunchPriceConfirmation($product);
+
+            return;
+        }
+
         if ($continuar) {
             $this->pdvPendingLaunchProductId = (int) $product->id;
             $this->pdvLaunchPreco = ErpMoney::formatBr($preco);

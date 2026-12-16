@@ -10,10 +10,16 @@ class PdvAtalhoIsolamentoJsContractTest extends TestCase
     {
         $pdv = $this->js('public/js/erp-pdv.js');
 
+        $this->assertStringContainsString('function pdvUiElementVisible', $pdv);
+        $this->assertStringContainsString('function pdvQueryVisible', $pdv);
+        $this->assertStringContainsString('function pdvHasBlockingUi', $pdv);
         $this->assertStringContainsString('function pdvMainScreenShortcutsLocked', $pdv);
         $this->assertStringContainsString('function blockPdvMainFunctionKeys', $pdv);
         $this->assertStringContainsString('function pdvShouldIgnoreShortcutRepeat', $pdv);
         $this->assertStringContainsString('if (pdvMainScreenShortcutsLocked())', $pdv);
+        $this->assertStringContainsString('return pdvHasBlockingUi(pdvRoot);', $pdv);
+        $this->assertStringContainsString('if (pdvHasBlockingUi(pdvRoot))', $this->functionBody($pdv, 'handlePdvKeydown'));
+        $this->assertStringContainsString('const modalLocked = pdvHasBlockingUi(pdvRoot);', $pdv);
         $this->assertStringContainsString('Não vazar F4/F5/F6/F7 da tela principal', $pdv);
 
         $finalizarFn = $this->functionBody($pdv, 'handlePdvFinalizarModalKeydown');
@@ -70,6 +76,25 @@ class PdvAtalhoIsolamentoJsContractTest extends TestCase
         $this->assertStringContainsString('focusPdvFinalizarDescontoPct', $this->js('public/js/erp-pdv.js'));
         $this->assertStringContainsString('dispatchPdvFinalizarAtalho', $finalizarFn);
         $this->assertStringContainsString("component.call('handlePdvEscape')", $finalizarFn);
+    }
+
+    public function test_lock_da_tela_principal_ignora_overlay_oculto(): void
+    {
+        $pdv = $this->js('public/js/erp-pdv.js');
+        $visible = $this->functionBody($pdv, 'pdvUiElementVisible');
+        $hasBlocking = $this->functionBody($pdv, 'pdvHasBlockingUi');
+        $keydown = $this->functionBody($pdv, 'handlePdvKeydown');
+        $finalizarOpen = $this->functionBody($pdv, 'isPdvFinalizarModalOpen');
+
+        $this->assertStringContainsString('el.hidden', $visible);
+        $this->assertStringContainsString("style.display !== 'none'", $visible);
+        $this->assertStringContainsString('pdvQueryVisible(', $hasBlocking);
+        $this->assertStringContainsString('.erp-pdv-confirm-overlay', $hasBlocking);
+        $this->assertStringContainsString('pdvQueryVisible(pdvRoot, \'.erp-pdv-overlay\')', $keydown);
+        $this->assertStringContainsString('handlePdvModalKeydown(event, component, isFormModal)', $keydown);
+        $this->assertStringContainsString('launchQtdFocused || launchPrecoFocused', $keydown);
+        $this->assertStringContainsString('pdvUiElementVisible', $finalizarOpen);
+        $this->assertStringNotContainsString("pdvRoot.querySelector('.erp-pdv-overlay') !== null", $keydown);
     }
 
     private function functionBody(string $src, string $name): string

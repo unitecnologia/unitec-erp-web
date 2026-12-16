@@ -1,5 +1,35 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.295 (oficial — canal `update`)
+
+Base anterior: **6.4.1.294**. Hotfixes anteriores permanecem no canal próprio (não misturados neste ZIP).
+
+### SuperTEF
+
+- Padrão ligado em qualquer ambiente. `UNITEC_SUPERTEF_PDV=false` bloqueia globalmente, inclusive no DEV.
+- O PDV só cobra se o terminal estiver ativo, no provedor SuperTEF, com POS_ID, chave do cliente e token da software house.
+- Cartão manual (canhoto) permanece fora desse fluxo.
+
+### Caixa PDV
+
+- Retaguarda → Caixa volta a abrir a conta CAIXA PDV. A consulta virtual passa a expor `forma_pagamento_id` (NULL nos movimentos de sessão) para o resumo de meios.
+- Migration adiciona `user_id` opcional em `pdv_caixa_movimentos`. Lançamentos novos gravam o operador; sessões e saldos existentes não são recalculados nem fechados.
+- Sessão do PDV fica presa ao navegador (cookie) e à conta Caixa PDV. Duplicata ou sessão antiga sem conta bloqueia o uso e não escolhe outra sessão.
+
+### Preço de venda
+
+- Preço de varejo `0,00` é gravado como zero. Valor negativo continua inválido.
+- Produto sem preço pede o valor no PDV. Mesas e Força de Vendas não aceitam item com preço zerado.
+
+### Ordem de Serviço
+
+- OS histórica importada (`roilson-csv`) não reabre, não cancela, não recalcula e não é alterada pelo aplicativo.
+- Peça sem preço de venda no app só entra se a empresa permitir informar o valor.
+
+### Cadastro de pessoa
+
+- Inativar o cadastro não exige CEP.
+
 ## 6.4.1.294 (oficial — canal `update`)
 
 Base anterior: **6.4.1.293**. Hotfixes anteriores permanecem no canal próprio (não misturados neste ZIP). Pacote FULL: inclui as correções da 293 (NFC-e 537, PDV/F7, desconto por finalizadora, atalhos).

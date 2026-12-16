@@ -230,18 +230,95 @@ class SuperTefPaymentServiceTest extends TestCase
         $service->consultar($intencao, $terminalB);
     }
 
-    public function test_gate_desligado_em_producao_sem_flag(): void
+    public function test_gate_ligado_por_padrao_quando_flag_ausente(): void
+    {
+        Config::set('unitec.supertef_pdv.enabled', null);
+        Config::set('unitec.supertef_pdv.allow_local', false);
+        $this->app['env'] = 'production';
+
+        $this->assertTrue(SuperTefPdvGate::featureEnabled());
+    }
+
+    public function test_false_bloqueia_mesmo_em_local_com_allow_local(): void
     {
         Config::set('unitec.supertef_pdv.enabled', false);
-        Config::set('unitec.supertef_pdv.allow_local', false);
+        Config::set('unitec.supertef_pdv.allow_local', true);
+        $this->app['env'] = 'local';
+
         $this->assertFalse(SuperTefPdvGate::featureEnabled());
+
+        $terminal = $this->terminalComSuperTef(5665, 'chave-dev');
+        $this->gravarTokenSh($terminal);
+        $this->assertFalse(SuperTefPdvGate::terminalPronto($terminal));
+
+        Http::fake();
+        $service = new SuperTefPaymentService(new SuperTefApiClient('token-sh-teste'));
+
+        try {
+            $service->criarIntencao([
+                'empresa_id' => (int) $terminal->empresa_id,
+                'terminal' => $terminal,
+                'amount' => 1.0,
+            ]);
+            $this->fail('Bloqueio global deveria impedir a intenção.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('não está habilitado', $e->getMessage());
+        }
+
+        Http::assertNothingSent();
+    }
+
+    public function test_terminal_incompleto_nao_aciona_e_cartao_manual_permanece(): void
+    {
+        Config::set('unitec.supertef_pdv.enabled', true);
+        $this->assertTrue(SuperTefPdvGate::featureEnabled());
+
+        $empresa = Empresa::query()->create([
+            'razao_social' => 'Empresa manual',
+            'nome_fantasia' => 'Manual',
+            'cnpj' => sprintf('%014d', random_int(1, 99999999999999)),
+        ]);
+
+        $terminal = new Terminal();
+        $terminal->forceFill([
+            'empresa_id' => (int) $empresa->id,
+            'nome' => 'PDV-MANUAL',
+            'usa_tef' => false,
+            'tef_extra' => ['ativo' => false, 'provedor' => 'supertef'],
+        ]);
+        $terminal->save();
+
+        $this->assertFalse(SuperTefPdvGate::terminalPronto($terminal->fresh()));
+
+        $manual = [
+            'forma' => 'CARTAO CREDITO',
+            'tipo' => 'cartao_credito',
+            'usa_pos' => true,
+            'usa_super_tef' => false,
+        ];
+        $this->assertFalse(PdvFinalizarPagamentosHelper::isFormaSuperTef($manual));
+        $this->assertTrue(PdvFinalizarPagamentosHelper::precisaCanhotoPosManual($manual));
+
+        $supertef = [
+            'forma' => 'SUPERTEF CREDITO',
+            'tipo' => 'cartao_credito',
+            'usa_pos' => false,
+            'usa_super_tef' => true,
+        ];
+        $this->assertTrue(PdvFinalizarPagamentosHelper::isFormaSuperTef($supertef));
+        $this->assertFalse(PdvFinalizarPagamentosHelper::precisaCanhotoPosManual($supertef));
     }
 
     public function test_gate_habilita_por_flag_sem_depender_de_app_env(): void
     {
         Config::set('unitec.supertef_pdv.enabled', true);
         Config::set('unitec.supertef_pdv.allow_local', false);
+        $this->app['env'] = 'production';
         $this->assertTrue(SuperTefPdvGate::featureEnabled());
+
+        $terminal = $this->terminalComSuperTef(5665, 'chave-dev');
+        $this->gravarTokenSh($terminal);
+        $this->assertTrue(SuperTefPdvGate::terminalPronto($terminal));
     }
 
     public function test_operacao_pedido_nao_e_fiscal(): void

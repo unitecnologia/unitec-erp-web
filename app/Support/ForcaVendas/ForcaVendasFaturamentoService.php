@@ -17,6 +17,7 @@ use App\Models\PdvCaixaSessao;
 use App\Models\PixCobranca;
 use App\Models\Product;
 use App\Models\User;
+use Illuminate\Support\Facades\Auth;
 use App\Models\Venda;
 use App\Models\VendaItem;
 use App\Models\Vendedor;
@@ -1740,7 +1741,9 @@ class ForcaVendasFaturamentoService
             $forma = 'DINHEIRO';
         }
 
-        PdvCaixaMovimento::query()->create([
+        $operador = (int) (Auth::id() ?? 0);
+
+        PdvCaixaMovimento::query()->create(PdvCaixaMovimento::comOperador([
             'pdv_caixa_sessao_id' => $sessaoId,
             'tipo' => $estorno ? 'estorno' : 'venda',
             'historico' => $historico,
@@ -1748,7 +1751,7 @@ class ForcaVendasFaturamentoService
             'entrada' => $estorno ? 0 : $valor,
             'saida' => $estorno ? $valor : 0,
             'pdv_venda_id' => null,
-        ]);
+        ], $operador > 0 ? $operador : null));
     }
 
     private function saldoLiquidoLivroDocumento(string $documento): float

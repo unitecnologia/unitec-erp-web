@@ -44,6 +44,19 @@ final class PdvProductPriceService
     }
 
     /**
+     * Preço de venda aplicável (cadastro, empresa, promoção ou tabela) é zero.
+     * O operador informa o unitário na venda; o cadastro não é alterado.
+     */
+    public function precoDeVendaZerado(
+        Product $product,
+        float $quantidade = 1,
+        ?string $nivel = null,
+        ?int $priceTableId = null,
+    ): bool {
+        return $this->resolvePrecoVenda($product, $quantidade, $nivel, $priceTableId) <= 0;
+    }
+
+    /**
      * Preço do nível da tabela quando o produto habilita Tab. Preço nesse nível.
      */
     public function resolvePrecoTabela(

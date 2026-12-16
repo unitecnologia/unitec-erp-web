@@ -85,7 +85,7 @@ final class CaixaPdvMovimentacaoQuery
             $query->where('l.caixa_conta_id', $this->contaId);
         }
 
-        return $query->select([
+        return $query->select($this->comFormaPagamentoId([
             DB::raw($this->signed($this->w('l.id')).' as id'),
             'l.codigo',
             'l.emissao',
@@ -101,7 +101,7 @@ final class CaixaPdvMovimentacaoQuery
             DB::raw('NULL as pdv_sessao_id'),
             DB::raw('NULL as pdv_operador'),
             DB::raw('NULL as pdv_terminal'),
-        ]);
+        ], $this->w('l.forma_pagamento_id')));
     }
 
     private function movimentosSessao(): QueryBuilder
@@ -130,7 +130,7 @@ final class CaixaPdvMovimentacaoQuery
                 });
         }
 
-        return $query->select([
+        return $query->select($this->comFormaPagamentoId([
             DB::raw('(0 - '.$this->signed($this->w('m.id')).') as id'),
             DB::raw('NULL as codigo'),
             DB::raw($this->w('m.created_at').' as emissao'),
@@ -150,7 +150,7 @@ final class CaixaPdvMovimentacaoQuery
             DB::raw($this->w('s.id').' as pdv_sessao_id'),
             DB::raw($this->w('u.name').' as pdv_operador'),
             DB::raw($this->terminalNome().' as pdv_terminal'),
-        ]);
+        ], 'NULL'));
     }
 
     /**
@@ -176,7 +176,7 @@ final class CaixaPdvMovimentacaoQuery
         $this->joinTerminal($query);
         $this->filtrarSessoes($query);
 
-        return $query->select([
+        return $query->select($this->comFormaPagamentoId([
             DB::raw('(0 - ('.self::ID_TRANSFERENCIA.' + '.$this->signed($this->w('tl.id')).')) as id'),
             DB::raw('NULL as codigo'),
             DB::raw($this->w('s.fechado_em').' as emissao'),
@@ -192,7 +192,7 @@ final class CaixaPdvMovimentacaoQuery
             DB::raw($this->w('s.id').' as pdv_sessao_id'),
             DB::raw($this->w('u.name').' as pdv_operador'),
             DB::raw($this->terminalNome().' as pdv_terminal'),
-        ]);
+        ], 'NULL'));
     }
 
     /**
@@ -213,7 +213,7 @@ final class CaixaPdvMovimentacaoQuery
         $this->joinTerminal($query);
         $this->filtrarSessoes($query);
 
-        return $query->select([
+        return $query->select($this->comFormaPagamentoId([
             DB::raw('(0 - ('.self::ID_SANGRIA.' + '.$this->signed($sessaoId).')) as id'),
             DB::raw('NULL as codigo'),
             DB::raw($this->w('s.fechado_em').' as emissao'),
@@ -229,7 +229,7 @@ final class CaixaPdvMovimentacaoQuery
             DB::raw($sessaoId.' as pdv_sessao_id'),
             DB::raw($this->w('u.name').' as pdv_operador'),
             DB::raw($this->terminalNome().' as pdv_terminal'),
-        ]);
+        ], 'NULL'));
     }
 
     /**
@@ -250,7 +250,7 @@ final class CaixaPdvMovimentacaoQuery
         $this->joinTerminal($query);
         $this->filtrarSessoes($query);
 
-        return $query->select([
+        return $query->select($this->comFormaPagamentoId([
             DB::raw('(0 - ('.self::ID_FUNDO.' + '.$this->signed($sessaoId).')) as id'),
             DB::raw('NULL as codigo'),
             DB::raw($this->w('s.fechado_em').' as emissao'),
@@ -266,7 +266,7 @@ final class CaixaPdvMovimentacaoQuery
             DB::raw($sessaoId.' as pdv_sessao_id'),
             DB::raw($this->w('u.name').' as pdv_operador'),
             DB::raw($this->terminalNome().' as pdv_terminal'),
-        ]);
+        ], 'NULL'));
     }
 
     /**
@@ -363,6 +363,26 @@ final class CaixaPdvMovimentacaoQuery
         }
 
         return 'CONCAT('.implode(', ', $partes).')';
+    }
+
+    /**
+     * O resumo da grade seleciona forma_pagamento_id quando a coluna existe no Livro Caixa.
+     * A união precisa expô-la em todos os braços. Movimento de sessão não tem esse id:
+     * fica NULL e o meio continua vindo de pdv_caixa_movimentos.forma_pagamento.
+     * user_id do movimento não entra no SELECT (sessão e movimento passaram a ter a coluna).
+     *
+     * @param  list<mixed>  $colunas
+     * @return list<mixed>
+     */
+    private function comFormaPagamentoId(array $colunas, string $expressao): array
+    {
+        if (! Schema::hasColumn('caixa_lancamentos', 'forma_pagamento_id')) {
+            return $colunas;
+        }
+
+        $colunas[] = DB::raw($expressao.' as forma_pagamento_id');
+
+        return $colunas;
     }
 
     private function w(string $coluna): string

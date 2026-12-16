@@ -1096,6 +1096,10 @@ class OrdemServicoController
      */
     private static function assertOsPodeSerMutadaPelaApi(OrdemServico $os): void
     {
+        if ($os->isHistoricoImportado()) {
+            throw new DomainException('OS histórica importada não pode ser alterada.');
+        }
+
         if (! $os->isEditable() || $os->aguardandoFaturamento()) {
             throw new DomainException('OS faturada, em faturamento ou cancelada não pode ser alterada pelo aplicativo.');
         }
@@ -1185,6 +1189,21 @@ class OrdemServicoController
                     && ($doErp['preco_manual'] ?? false)
                     && $precoInformado
                     && abs($preco - (float) ($doErp['preco'] ?? 0)) < 0.005;
+                $inalteradoAntes = $doErp !== null
+                    && abs($qtd - (float) ($doErp['qtd'] ?? 0)) < 0.0005
+                    && abs($preco - (float) ($doErp['preco'] ?? 0)) < 0.005
+                    && abs($desconto - (float) ($doErp['desconto'] ?? 0)) < 0.005;
+                if (
+                    ! $inalteradoAntes
+                    && $precoCadastro <= 0
+                    && $tipo === 'P'
+                    && ! $permitirPrecoManual
+                    && ! $manualDoErpPreservado
+                ) {
+                    throw ValidationException::withMessages([
+                        'pecas' => 'O produto "'.$nome.'" está sem preço de venda e a empresa não permite informar o valor da peça no aplicativo.',
+                    ]);
+                }
                 if (! $precoInformado || (! $permitirPrecoManual && ! $manualDoErpPreservado)) {
                     $preco = $precoCadastro;
                 }
@@ -1340,6 +1359,10 @@ class OrdemServicoController
      */
     private static function recalcularTotaisOs(OrdemServico $os): void
     {
+        if ($os->isHistoricoImportado()) {
+            return;
+        }
+
         $os->load('itens');
         $pecas = $os->itens->where('tipo', 'P');
         $servicos = $os->itens->where('tipo', 'S');

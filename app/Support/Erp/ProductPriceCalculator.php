@@ -79,7 +79,7 @@ class ProductPriceCalculator
      *
      * - Compra > 0: atualiza custo (compra + % custos).
      * - Venda > 0: preserva venda e deriva margem.
-     * - Venda vazia/zero: deriva venda de custo + margem.
+     * - Venda 0,00: preserva o zero e a margem informada.
      *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
@@ -94,16 +94,11 @@ class ProductPriceCalculator
             $data['preco_custo'] = round($compra + ($compra * $pctCustos / 100), 2);
         }
 
-        $custo = BrDecimal::parse($data['preco_custo'] ?? 0, 2);
-
-        if ($compra <= 0 && $custo <= 0) {
-            return $data;
-        }
-
         if ($vendaInformada > 0) {
             return self::recalculateFromVenda($data);
         }
 
-        return self::recalculateFromMargem($data);
+        // 0,00 informado permanece, mesmo com custo e margem. Negativo segue para a validação.
+        return $data;
     }
 }

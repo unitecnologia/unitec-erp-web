@@ -222,7 +222,7 @@ final class PdvConfig
     }
 
     /**
-     * Débito SuperTEF no PDV (DEV/local ou flag explícita + terminal configurado).
+     * SuperTEF no PDV: gate global ligado e este terminal configurado.
      */
     public function usaSuperTefDebito(): bool
     {

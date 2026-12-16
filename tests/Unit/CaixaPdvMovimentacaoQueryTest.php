@@ -104,6 +104,41 @@ class CaixaPdvMovimentacaoQueryTest extends TestCase
         $this->assertFalse($linhas->contains(fn ($r) => (float) $r->entrada === 10.0));
     }
 
+    public function test_resumo_le_forma_pagamento_id_com_user_id_no_movimento(): void
+    {
+        $sessaoId = $this->sessao($this->pdv1->id, venda: 10);
+        DB::table('pdv_caixa_movimentos')->where('pdv_caixa_sessao_id', $sessaoId)->update([
+            'user_id' => $this->user->id,
+        ]);
+        DB::table('caixa_lancamentos')->insert([
+            'empresa_id' => $this->empresa->id,
+            'caixa_conta_id' => $this->pdv1->id,
+            'emissao' => now()->toDateString(),
+            'documento' => 'MANUAL-1',
+            'historico' => 'LANCAMENTO MANUAL',
+            'entrada' => 3,
+            'saida' => 0,
+            'forma_pagamento_id' => 7,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $totais = DB::query()
+            ->fromSub((new CaixaPdvMovimentacaoQuery((int) $this->pdv1->id))->build(), 'x')
+            ->selectRaw('ROUND(COALESCE(SUM(entrada),0),2) as entrada, ROUND(COALESCE(SUM(saida),0),2) as saida')
+            ->first();
+
+        $rows = DB::query()
+            ->fromSub((new CaixaPdvMovimentacaoQuery((int) $this->pdv1->id))->build(), 'x')
+            ->select(['id', 'documento', 'entrada', 'saida', 'historico', 'forma_pagamento_id'])
+            ->get();
+
+        $this->assertEquals(13.0, (float) $totais->entrada);
+        $this->assertEquals(0.0, (float) $totais->saida);
+        $this->assertTrue($rows->contains(fn ($r) => (int) $r->forma_pagamento_id === 7 && (float) $r->entrada === 3.0));
+        $this->assertTrue($rows->contains(fn ($r) => (float) $r->entrada === 10.0 && ($r->forma_pagamento_id === null || (int) $r->forma_pagamento_id === 0)));
+    }
+
     /**
      * @return array{linhas: int, vendas: int, entrada: float}
      */
@@ -221,6 +256,7 @@ class CaixaPdvMovimentacaoQueryTest extends TestCase
             $table->unsignedBigInteger('caixa_conta_id')->nullable();
             $table->decimal('entrada', 14, 2)->default(0);
             $table->decimal('saida', 14, 2)->default(0);
+            $table->unsignedBigInteger('forma_pagamento_id')->nullable();
             $table->timestamps();
         });
         Schema::create('pdv_caixa_sessoes', function (Blueprint $table): void {
@@ -244,6 +280,7 @@ class CaixaPdvMovimentacaoQueryTest extends TestCase
         Schema::create('pdv_caixa_movimentos', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('pdv_caixa_sessao_id');
+            $table->unsignedBigInteger('user_id')->nullable();
             $table->string('tipo', 30);
             $table->string('historico', 180)->nullable();
             $table->string('forma_pagamento', 60)->nullable();

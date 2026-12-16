@@ -162,7 +162,13 @@ trait ManagesPdvReceber
             return;
         }
 
-        DB::transaction(function () use ($conta, $valor): void {
+        $recebeu = false;
+
+        DB::transaction(function () use ($conta, $valor, &$recebeu): void {
+            if (! $this->exigirSessaoUnicaDoCaixa(true)) {
+                return;
+            }
+
             $conta->valor_recebido = round((float) $conta->valor_recebido + $valor, 2);
             $conta->recebido_em = now()->toDateString();
             $conta->save();
@@ -177,7 +183,19 @@ trait ManagesPdvReceber
                     'saida' => 0,
                 ]),
             );
+
+            $recebeu = true;
         });
+
+        if (! $recebeu) {
+            Notification::make()
+                ->title($this->caixaBloqueioTitulo ?? 'Caixa inconsistente.')
+                ->body(implode(' ', $this->caixaBloqueioLinhas) ?: 'A sessão não foi alterada.')
+                ->danger()
+                ->send();
+
+            return;
+        }
 
         $this->closePdvModal();
 

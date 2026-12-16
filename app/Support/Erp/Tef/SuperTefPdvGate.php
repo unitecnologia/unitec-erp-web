@@ -6,22 +6,23 @@ use App\Models\Terminal;
 use App\Support\Erp\Tef\TefProviderId;
 
 /**
- * Gate DEV: SuperTEF no PDV não sobe para cliente sem flag explícita.
- * Em APP_ENV=local (esta máquina) libera se o terminal estiver configurado.
+ * SuperTEF no PDV.
+ * Padrão: ligado em qualquer ambiente.
+ * UNITEC_SUPERTEF_PDV=false bloqueia globalmente, inclusive no DEV.
+ * A cobrança ainda exige terminal ativo, provedor SuperTEF, POS, chave e token.
  */
 final class SuperTefPdvGate
 {
     public static function featureEnabled(): bool
     {
-        if (filter_var(config('unitec.supertef_pdv.enabled', false), FILTER_VALIDATE_BOOL)) {
+        $flag = config('unitec.supertef_pdv.enabled');
+
+        // Ausente (config antiga ou chave removida) segue o padrão: ligado.
+        if ($flag === null || $flag === '__absent__') {
             return true;
         }
 
-        if (! filter_var(config('unitec.supertef_pdv.allow_local', true), FILTER_VALIDATE_BOOL)) {
-            return false;
-        }
-
-        return app()->environment('local');
+        return filter_var($flag, FILTER_VALIDATE_BOOL);
     }
 
     public static function terminalPronto(?Terminal $terminal): bool

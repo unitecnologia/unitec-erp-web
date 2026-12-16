@@ -20,6 +20,7 @@
 @includeWhen($modal === 'sangria', 'pdvui::modals.sangria')
 @includeWhen($modal === 'suprimento', 'pdvui::modals.suprimento')
 @includeWhen(in_array($modal, ['abrir_caixa', 'fechar_caixa'], true), 'pdvui::modals.caixa')
+@includeWhen($modal === 'acesso_negado', 'pdvui::modals.acesso-negado')
 @includeWhen($this->fechamentoMoedasModalOpen ?? false, 'pdvui::modals.contar-moedas')
 @includeWhen($modal === 'vendas_espera', 'pdvui::modals.vendas-espera')
 @includeWhen($modal === 'suspender_venda', 'pdvui::modals.suspender-venda')

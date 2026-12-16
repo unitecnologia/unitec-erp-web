@@ -14,6 +14,7 @@ use App\Support\Erp\Printing\Documents\PdvMovimentoCaixaCupomPrintDocument;
 use App\Support\Erp\Printing\PrintFacade;
 use Carbon\CarbonInterface;
 use App\Support\Erp\Pdv\PdvCaixaFechamentoService;
+use App\Support\Erp\Pdv\PdvCaixaSessaoResolver;
 use App\Support\Erp\Pdv\TerminalResolver;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
@@ -24,6 +25,11 @@ use Illuminate\Support\Facades\Schema;
 trait ManagesPdvCaixa
 {
     public ?int $caixaSessaoId = null;
+
+    protected ?string $caixaBloqueioTitulo = null;
+
+    /** @var list<string> */
+    protected array $caixaBloqueioLinhas = [];
 
     /** @var array{valor: string, usuario_id: string, senha: string} */
     public array $aberturaForm = [
@@ -152,33 +158,117 @@ trait ManagesPdvCaixa
 
     protected function loadCaixaFromDatabase(): void
     {
-        $terminal = TerminalResolver::make()->resolveOrCreateDefault($this->resolveEmpresaId());
+        $this->caixaBloqueioTitulo = null;
+        $this->caixaBloqueioLinhas = [];
+        $this->caixaSessaoId = null;
+        $this->caixaAberto = false;
+        session()->forget('erp.pdv.caixa_sessao_id');
 
-        $sessao = PdvCaixaSessao::query()
-            ->where('user_id', Auth::id())
-            ->whereNull('fechado_em')
-            ->when(
-                $this->resolveEmpresaId(),
-                fn ($query) => $query->where('empresa_id', $this->resolveEmpresaId()),
-            )
-            ->when(
-                $terminal?->id,
-                fn ($query) => $query->where('terminal_id', $terminal->id),
-            )
-            ->latest('id')
-            ->first();
+        $empresaId = (int) ($this->resolveEmpresaId() ?? 0);
+        $user = Auth::user();
+        $terminal = $empresaId > 0 ? TerminalResolver::make()->terminalDoCookie($empresaId) : null;
 
-        if (! $sessao) {
-            $this->caixaSessaoId = null;
-            $this->caixaAberto = false;
-            session()->forget('erp.pdv.caixa_sessao_id');
+        if ($empresaId <= 0 || ! $user || ! $terminal) {
+            if ($user && $empresaId > 0 && ! $terminal) {
+                $this->caixaBloqueioTitulo = 'Terminal não identificado';
+                $this->caixaBloqueioLinhas = [
+                    'Este navegador ainda não tem terminal vinculado nesta empresa. Nenhuma sessão foi aberta ou alterada.',
+                ];
+            }
 
             return;
         }
 
-        $this->caixaSessaoId = $sessao->id;
-        $this->caixaAberto = true;
-        session(['erp.pdv.caixa_sessao_id' => $sessao->id]);
+        $resolver = app(PdvCaixaSessaoResolver::class);
+        $caixaId = (int) ($user->caixaPdvVinculadoId($empresaId) ?? 0);
+
+        if ($caixaId <= 0 || ! $resolver->operadorPode($user, $empresaId, (int) $terminal->id, $caixaId)) {
+            return;
+        }
+
+        $busca = $resolver->classificar($empresaId, (int) $terminal->id, $caixaId);
+
+        if ($busca['estado'] === PdvCaixaSessaoResolver::UNICA && $busca['sessao']) {
+            $this->caixaSessaoId = (int) $busca['sessao']->id;
+            $this->caixaAberto = true;
+            session(['erp.pdv.caixa_sessao_id' => $this->caixaSessaoId]);
+
+            return;
+        }
+
+        if (in_array($busca['estado'], [PdvCaixaSessaoResolver::DUPLICADA, PdvCaixaSessaoResolver::LEGADA], true)) {
+            $this->marcarBloqueioCaixa($busca, $resolver);
+        }
+    }
+
+    /**
+     * @param  array{estado: string, sessao: ?PdvCaixaSessao, sessoes: \Illuminate\Support\Collection<int, PdvCaixaSessao>}  $busca
+     */
+    protected function marcarBloqueioCaixa(array $busca, PdvCaixaSessaoResolver $resolver): void
+    {
+        $this->caixaBloqueioTitulo = $busca['estado'] === PdvCaixaSessaoResolver::DUPLICADA
+            ? 'Caixa com sessões duplicadas'
+            : 'Sessão antiga sem Caixa PDV';
+        $this->caixaBloqueioLinhas = [$resolver->mensagem($busca)];
+    }
+
+    protected function exigirSessaoUnicaDoCaixa(bool $travar = true): ?PdvCaixaSessao
+    {
+        $this->caixaBloqueioTitulo = null;
+        $this->caixaBloqueioLinhas = [];
+
+        $empresaId = (int) ($this->resolveEmpresaId() ?? 0);
+        $terminal = $empresaId > 0 ? TerminalResolver::make()->terminalDoCookie($empresaId) : null;
+        $user = Auth::user();
+        $sessaoId = (int) ($this->caixaSessaoId ?? 0);
+
+        if ($empresaId <= 0 || ! $terminal || ! $user || $sessaoId <= 0) {
+            $this->caixaBloqueioTitulo = 'Terminal não identificado';
+            $this->caixaBloqueioLinhas = [
+                'O navegador não está vinculado a um terminal desta empresa. Nenhuma sessão de outro terminal foi usada.',
+            ];
+
+            return null;
+        }
+
+        $atual = PdvCaixaSessao::query()->find($sessaoId);
+
+        if (! $atual || $atual->fechado_em !== null) {
+            return null;
+        }
+
+        if ((int) $atual->empresa_id !== $empresaId || (int) $atual->terminal_id !== (int) $terminal->id) {
+            $this->caixaBloqueioTitulo = 'Caixa de outro terminal';
+            $this->caixaBloqueioLinhas = [
+                'Esta sessão não pertence ao terminal deste navegador e não foi alterada.',
+            ];
+
+            return null;
+        }
+
+        $caixaId = (int) ($atual->caixa_conta_id ?? 0);
+        $resolver = app(PdvCaixaSessaoResolver::class);
+
+        if (! $resolver->operadorPode($user, $empresaId, (int) $terminal->id, $caixaId)) {
+            $this->caixaBloqueioTitulo = 'Sem permissão neste caixa';
+            $this->caixaBloqueioLinhas = [
+                'Você não pode movimentar o Caixa PDV aberto neste terminal. A sessão não foi alterada.',
+            ];
+
+            return null;
+        }
+
+        $busca = $resolver->classificar($empresaId, (int) $terminal->id, $caixaId, $travar);
+
+        if ($busca['estado'] === PdvCaixaSessaoResolver::UNICA && (int) ($busca['sessao']?->id ?? 0) === $sessaoId) {
+            return $busca['sessao'];
+        }
+
+        if (in_array($busca['estado'], [PdvCaixaSessaoResolver::DUPLICADA, PdvCaixaSessaoResolver::LEGADA], true)) {
+            $this->marcarBloqueioCaixa($busca, $resolver);
+        }
+
+        return null;
     }
 
     protected function caixaSessaoAtual(): ?PdvCaixaSessao
@@ -596,10 +686,22 @@ trait ManagesPdvCaixa
             return;
         }
 
-        $terminal = TerminalResolver::make()->resolveOrCreateDefault($empresaId);
+        $terminal = $empresaId
+            ? TerminalResolver::make()->terminalDoCookie((int) $empresaId)
+            : null;
+
+        if (! $terminal) {
+            Notification::make()
+                ->title('Terminal não identificado.')
+                ->body('Este navegador não tem terminal vinculado nesta empresa. Nenhuma sessão foi aberta.')
+                ->danger()
+                ->send();
+
+            return;
+        }
 
         if (! $user->podeOperarPdvNoTerminal($terminal)) {
-            $nome = trim((string) ($terminal?->nome ?? '')) ?: 'este terminal';
+            $nome = trim((string) ($terminal->nome ?? '')) ?: 'este terminal';
 
             Notification::make()
                 ->title('PDV não liberado para este usuário.')
@@ -627,8 +729,21 @@ trait ManagesPdvCaixa
             return;
         }
 
-        if ((int) Auth::id() !== (int) $user->id) {
-            Auth::login($user);
+        $resolver = app(PdvCaixaSessaoResolver::class);
+        $logado = Auth::user();
+
+        if (
+            ! $logado
+            || ! $resolver->operadorPode($logado, (int) $empresaId, (int) $terminal->id, (int) $caixaContaId)
+            || ! $resolver->operadorPode($user, (int) $empresaId, (int) $terminal->id, (int) $caixaContaId)
+        ) {
+            Notification::make()
+                ->title('Sem permissão neste caixa.')
+                ->body('O operador e o responsável pela abertura precisam poder usar este terminal e esta conta Caixa PDV.')
+                ->danger()
+                ->send();
+
+            return;
         }
 
         if (! $this->aplicarVendedorDoUsuarioLogado() || ! $this->vendedorId) {
@@ -638,69 +753,36 @@ trait ManagesPdvCaixa
             return;
         }
 
-        // Nova sessão nunca usa Geral/null: só o Caixa PDV vinculado.
-        if (! $this->caixaContaIdEhPdvOperacional($caixaContaId)) {
-            Notification::make()
-                ->title('Caixa PDV inválido.')
-                ->body('O vínculo do usuário precisa ser uma conta tipo PDV ativa. Não use Caixa Geral.')
-                ->danger()
-                ->send();
-
-            return;
-        }
-
         $criouAgora = false;
-        $sessaoLegadaInvalida = false;
 
-        $sessao = DB::transaction(function () use (
+        $resultado = DB::transaction(function () use (
             $valorAbertura,
             $terminal,
             $user,
             $empresaId,
             $caixaContaId,
+            $resolver,
             &$criouAgora,
-            &$sessaoLegadaInvalida,
-        ): ?PdvCaixaSessao {
-            $sessaoAberta = PdvCaixaSessao::query()
-                ->where('user_id', $user->id)
-                ->whereNull('fechado_em')
-                ->when(
-                    $empresaId,
-                    fn ($query) => $query->where('empresa_id', $empresaId),
-                )
-                ->when(
-                    $terminal?->id,
-                    fn ($query) => $query->where('terminal_id', $terminal->id),
-                )
-                ->lockForUpdate()
-                ->latest('id')
-                ->first();
+        ): array {
+            $busca = $resolver->classificar((int) $empresaId, (int) $terminal->id, (int) $caixaContaId, true);
 
-            if ($sessaoAberta) {
-                // Não reescreve sessão antiga (ex.: id 8 com null). Bloqueia até fechar no PDV.
-                if (! $this->sessaoTemCaixaPdvValido($sessaoAberta)) {
-                    $sessaoLegadaInvalida = true;
-
-                    return null;
-                }
-
-                return $sessaoAberta;
+            if ($busca['estado'] !== PdvCaixaSessaoResolver::NENHUMA) {
+                return $busca;
             }
 
-            $dadosSessao = [
+            $sessao = PdvCaixaSessao::query()->create([
                 'user_id' => $user->id,
                 'empresa_id' => $empresaId,
-                'terminal_id' => $terminal?->id,
+                'terminal_id' => $terminal->id,
                 'valor_abertura' => $valorAbertura,
                 'aberto_em' => now(),
                 'caixa_conta_id' => $caixaContaId,
-            ];
-
-            $sessao = PdvCaixaSessao::query()->create($dadosSessao);
+            ]);
 
             PdvCaixaMovimento::query()->create(
                 $this->pdvMovimentoPayload('abertura', [
                     'pdv_caixa_sessao_id' => $sessao->id,
+                    'user_id' => $user->id,
                     'tipo' => 'abertura',
                     'historico' => 'ABERTURA DE CAIXA',
                     'entrada' => $valorAbertura,
@@ -710,16 +792,30 @@ trait ManagesPdvCaixa
 
             $criouAgora = true;
 
-            return $sessao;
+            return [
+                'estado' => 'criada',
+                'sessao' => $sessao,
+                'sessoes' => collect([$sessao]),
+            ];
         });
 
-        if ($sessaoLegadaInvalida || ! $sessao) {
+        if (in_array($resultado['estado'], [PdvCaixaSessaoResolver::DUPLICADA, PdvCaixaSessaoResolver::LEGADA], true)) {
             Notification::make()
-                ->title('Sessão aberta sem Caixa PDV.')
-                ->body(
-                    'Existe uma sessão antiga aberta neste terminal sem Caixa PDV vinculado. '
-                    .'Feche essa sessão pelo PDV antes de abrir uma nova. O histórico não será alterado automaticamente.'
-                )
+                ->title($resultado['estado'] === PdvCaixaSessaoResolver::DUPLICADA
+                    ? 'Caixa com sessões duplicadas.'
+                    : 'Sessão antiga sem Caixa PDV.')
+                ->body($resolver->mensagem($resultado))
+                ->danger()
+                ->send();
+
+            return;
+        }
+
+        $sessao = $resultado['sessao'] ?? null;
+
+        if (! $sessao) {
+            Notification::make()
+                ->title('Não foi possível abrir o caixa.')
                 ->danger()
                 ->send();
 
@@ -856,22 +952,17 @@ trait ManagesPdvCaixa
             return;
         }
 
-        $sessao = $this->caixaSessaoAtual();
-
-        if (! $sessao) {
-            $this->persistCaixaState(false);
-            $this->closePdvModal();
-
-            return;
-        }
-
         $lancamentos = [];
         $fechouAgora = false;
+        $bloqueio = null;
+        $sessaoFechadaId = 0;
 
-        DB::transaction(function () use ($sessao, &$lancamentos, &$fechouAgora): void {
-            $locked = PdvCaixaSessao::query()->whereKey($sessao->id)->lockForUpdate()->first();
+        DB::transaction(function () use (&$lancamentos, &$fechouAgora, &$bloqueio, &$sessaoFechadaId): void {
+            $locked = $this->exigirSessaoUnicaDoCaixa(true);
 
-            if ($locked === null || $locked->fechado_em !== null) {
+            if (! $locked) {
+                $bloqueio = $this->caixaBloqueioTitulo;
+
                 return;
             }
 
@@ -883,8 +974,19 @@ trait ManagesPdvCaixa
             ]);
 
             $lancamentos = app(PdvCaixaFechamentoService::class)->lancarNoLivroCaixa($locked->fresh());
+            $sessaoFechadaId = (int) $locked->id;
             $fechouAgora = true;
         });
+
+        if ($bloqueio) {
+            Notification::make()
+                ->title($this->caixaBloqueioTitulo ?? 'Caixa inconsistente.')
+                ->body(implode(' ', $this->caixaBloqueioLinhas))
+                ->danger()
+                ->send();
+
+            return;
+        }
 
         if (! $fechouAgora) {
             $this->persistCaixaState(false);
@@ -898,7 +1000,7 @@ trait ManagesPdvCaixa
             return;
         }
 
-        $sessaoId = (int) $sessao->id;
+        $sessaoId = $sessaoFechadaId;
 
         $this->persistCaixaState(false);
         $this->limparCupom();
@@ -1027,14 +1129,10 @@ trait ManagesPdvCaixa
         $saldo = 0.0;
 
         $movimento = DB::transaction(function () use ($valor, $historico, $forma, &$erro, &$saldo): ?PdvCaixaMovimento {
-            $sessao = PdvCaixaSessao::query()
-                ->whereKey($this->caixaSessaoId)
-                ->where('user_id', Auth::id())
-                ->lockForUpdate()
-                ->first();
+            $sessao = $this->exigirSessaoUnicaDoCaixa(true);
 
-            if (! $sessao || $sessao->fechado_em !== null) {
-                $erro = 'sessao';
+            if (! $sessao) {
+                $erro = $this->caixaBloqueioTitulo ? 'inconsistencia' : 'sessao';
 
                 return null;
             }
@@ -1060,12 +1158,18 @@ trait ManagesPdvCaixa
             );
         });
 
-        if ($erro === 'sessao' || ! $movimento) {
+        if ($erro === 'sessao' || $erro === 'inconsistencia' || ! $movimento) {
             Notification::make()
-                ->title($erro === 'saldo' ? 'Valor acima do saldo.' : 'Sessão de caixa não encontrada.')
+                ->title($erro === 'saldo'
+                    ? 'Valor acima do saldo.'
+                    : ($erro === 'inconsistencia'
+                        ? ($this->caixaBloqueioTitulo ?? 'Caixa inconsistente.')
+                        : 'Sessão de caixa não encontrada.'))
                 ->body($erro === 'saldo'
                     ? $forma.' disponível no Caixa PDV: R$ '.ErpMoney::formatBr($saldo)
-                    : 'A sangria só pode sair do Caixa PDV da sessão aberta.')
+                    : ($erro === 'inconsistencia'
+                        ? implode(' ', $this->caixaBloqueioLinhas)
+                        : 'A sangria só pode sair do Caixa PDV da sessão aberta.'))
                 ->warning()
                 ->send();
 
@@ -1123,6 +1227,10 @@ trait ManagesPdvCaixa
             : 'SUPRIMENTO DE CAIXA';
 
         $movimento = DB::transaction(function () use ($valor, $historico) {
+            if (! $this->exigirSessaoUnicaDoCaixa(true)) {
+                return null;
+            }
+
             return PdvCaixaMovimento::query()->create(
                 $this->pdvMovimentoPayload('suprimento', [
                     'pdv_caixa_sessao_id' => $this->caixaSessaoId,
@@ -1134,6 +1242,16 @@ trait ManagesPdvCaixa
                 ]),
             );
         });
+
+        if (! $movimento) {
+            Notification::make()
+                ->title($this->caixaBloqueioTitulo ?? 'Caixa inconsistente.')
+                ->body(implode(' ', $this->caixaBloqueioLinhas) ?: 'A sessão não foi alterada.')
+                ->danger()
+                ->send();
+
+            return;
+        }
 
         $this->suprimentoForm = [
             'historico' => 'SUPRIMENTO DE CAIXA',

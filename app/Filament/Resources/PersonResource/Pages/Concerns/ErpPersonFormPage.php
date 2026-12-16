@@ -135,7 +135,8 @@ trait ErpPersonFormPage
                 'data.celular2' => ['nullable', 'string', 'max:20', new CelularBrasileiroValido()],
             ];
 
-            if ($this->personHasRelevantAddress()) {
+            // Cadastro legado sem CEP/IBGE ainda precisa poder ser inativado.
+            if ($this->personHasRelevantAddress() && $this->personCadastroEstaAtivo()) {
                 $rules['data.cidade_codigo'] = [
                     'required',
                     'string',

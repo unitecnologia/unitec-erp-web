@@ -613,7 +613,7 @@ class ForcaVendasTelaVendaService
             $acrItem = (float) ($item['acrescimo'] ?? 0);
             $descItem = (float) ($item['desconto'] ?? 0);
 
-            if ($quantidade <= 0 || $precoInformado < 0) {
+            if ($quantidade <= 0 || $precoInformado <= 0) {
                 throw new \RuntimeException('Quantidade/preço inválidos no item '.$linha.'.');
             }
 

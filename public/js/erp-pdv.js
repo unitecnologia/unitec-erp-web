@@ -2084,28 +2084,49 @@ function findPdvLivewireComponent() {
     return getErpPdvComponent();
 }
 
+function pdvUiElementVisible(el) {
+    if (! (el instanceof Element)) {
+        return false;
+    }
+
+    if (el.hidden && ! el.classList.contains('is-open')) {
+        return false;
+    }
+
+    const style = window.getComputedStyle(el);
+
+    return style.display !== 'none'
+        && style.visibility !== 'hidden'
+        && style.opacity !== '0';
+}
+
+function pdvQueryVisible(root, selector) {
+    if (! root) {
+        return null;
+    }
+
+    const nodes = root.querySelectorAll(selector);
+
+    for (const el of nodes) {
+        if (pdvUiElementVisible(el)) {
+            return el;
+        }
+    }
+
+    return null;
+}
+
 function pdvHasBlockingUi(pdv) {
     if (! pdv) {
         return true;
     }
 
-    // Aviso "produto nÃ£o encontrado" NÃƒO bloqueia (permite seguir bipando).
-    // ConfirmaÃ§Ãµes/fiscal (classes extras) bloqueiam.
-    const candidates = pdv.querySelectorAll(
+    // Aviso "produto não encontrado" NÃO bloqueia (permite seguir bipando).
+    // Overlay Sair fechado permanece no DOM (hidden / display:none) e não conta.
+    return pdvQueryVisible(
+        pdv,
         '.erp-pdv-modal, .erp-pdv-overlay, .erp-pdv-confirm-overlay, .erp-pdv-fiscal-overlay, [data-erp-pdv-fiscal-progress].is-visible',
-    );
-
-    for (const el of candidates) {
-        const style = window.getComputedStyle(el);
-
-        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
-            continue;
-        }
-
-        return true;
-    }
-
-    return false;
+    ) !== null;
 }
 
 function tryFocusPdvSearchField() {
@@ -2873,8 +2894,15 @@ function isPdvCtrlPressed(event) {
  * @returns {boolean}
  */
 function isPdvFinalizarModalOpen() {
-    return !! document.getElementById('erp-pdv-finalizar-title')
-        || !! document.querySelector('.erp-pdv-finalizar');
+    const title = document.getElementById('erp-pdv-finalizar-title');
+
+    if (title && pdvUiElementVisible(title.closest('.erp-pdv-modal') || title)) {
+        return true;
+    }
+
+    const panel = document.querySelector('.erp-pdv-finalizar');
+
+    return !!(panel && pdvUiElementVisible(panel.closest('.erp-pdv-modal') || panel));
 }
 
 function isPdvFinalizarNestedOverlayOpen() {
@@ -3037,9 +3065,7 @@ function tryDispatchPdvCtrlShortcut(event) {
     }
 
     const letter = resolvePdvCtrlLetter(event);
-    const modalLocked = pdvRoot.querySelector('.erp-pdv-overlay') !== null
-        || pdvRoot.querySelector('.erp-pdv-modal') !== null
-        || isPdvFinalizarModalOpen();
+    const modalLocked = pdvHasBlockingUi(pdvRoot);
 
     if (event.repeat && (letter || event.code === 'KeyD')) {
         event.preventDefault();
@@ -3216,10 +3242,7 @@ function pdvMainScreenShortcutsLocked() {
         return true;
     }
 
-    return pdvRoot.querySelector(
-        '.erp-pdv-modal, .erp-pdv-overlay, .erp-pdv-confirm-overlay, .erp-pdv-fiscal-overlay',
-    ) !== null
-        || document.getElementById('erp-pdv-finalizar-title') !== null;
+    return pdvHasBlockingUi(pdvRoot);
 }
 
 function dispatchPdvShortcut(event, component) {
@@ -3330,28 +3353,27 @@ function handlePdvKeydown(event) {
         return;
     }
 
-    const overlayOpen = pdvRoot.querySelector('.erp-pdv-overlay') !== null;
-    const modalOpen = pdvRoot.querySelector('.erp-pdv-modal') !== null;
-    const isFormModal = pdvRoot.querySelector('.erp-pdv-modal__window--form, .erp-pdv-modal__window--small') !== null;
+    if (pdvHasBlockingUi(pdvRoot)) {
+        const overlayOpen = pdvQueryVisible(pdvRoot, '.erp-pdv-overlay') !== null;
 
-    if (overlayOpen) {
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            component.call('handlePdvEscape');
-        } else {
-            blockPdvMainFunctionKeys(event);
+        if (overlayOpen) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                component.call('handlePdvEscape');
+            } else {
+                blockPdvMainFunctionKeys(event);
+            }
+
+            return;
         }
 
-        return;
-    }
+        const isFormModal = pdvQueryVisible(
+            pdvRoot,
+            '.erp-pdv-modal__window--form, .erp-pdv-modal__window--small',
+        ) !== null;
 
-    if (modalOpen) {
         handlePdvModalKeydown(event, component, isFormModal);
 
-        return;
-    }
-
-    if (pdvRoot.querySelector('.erp-pdv-modal--bloqueio')) {
         return;
     }
 

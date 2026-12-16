@@ -147,8 +147,21 @@ class OrdemServico extends Model
         return $this->belongsTo(Empresa::class);
     }
 
+    /**
+     * OS gravada pela carga histórica (sem itens). O total veio do sistema de origem
+     * e não pode ser reaberto: o formulário recalcularia o valor a partir dos itens.
+     */
+    public function isHistoricoImportado(): bool
+    {
+        return str_starts_with(trim((string) $this->observacoes), 'roilson-csv');
+    }
+
     public function isEditable(): bool
     {
+        if ($this->isHistoricoImportado()) {
+            return false;
+        }
+
         return in_array($this->situacao, [self::SITUACAO_ABERTA, self::SITUACAO_ANDAMENTO], true);
     }
 

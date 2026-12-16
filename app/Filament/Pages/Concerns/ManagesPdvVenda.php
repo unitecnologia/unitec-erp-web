@@ -79,6 +79,11 @@ trait ManagesPdvVenda
 
     public ?int $pdvPendingLaunchProductId = null;
 
+    /** Grade já escolhida quando o preço de venda aplicável é zero. */
+    public ?int $pdvLaunchGradeId = null;
+
+    public ?string $pdvLaunchGradeDescricao = null;
+
     /** Momento do Ãºltimo item lanÃ§ado (evita Enter vazio do leitor abrir fechamento). */
     public ?float $pdvItemAddedAt = null;
 
@@ -1113,6 +1118,8 @@ trait ManagesPdvVenda
     {
         $this->pdvLaunchStep = 'search';
         $this->pdvPendingLaunchProductId = null;
+        $this->pdvLaunchGradeId = null;
+        $this->pdvLaunchGradeDescricao = null;
         $this->pdvLaunchTabelaNivel = null;
         $this->pdvLaunchPriceTableId = null;
 
@@ -1271,10 +1278,12 @@ trait ManagesPdvVenda
         }
 
         $preco = ErpMoney::parseBr($this->pdvLaunchPreco, 2);
+        $resolvido = $this->pdvPriceService()->resolvePrecoVenda($product, $quantidade);
 
-        if ($preco <= 0) {
-            $preco = $this->pdvPriceService()->resolvePrecoVenda($product, $quantidade);
-            $this->pdvLaunchPreco = ErpMoney::formatBr($preco);
+        if ($resolvido <= 0) {
+            $this->pdvLaunchPreco = '0,00';
+        } elseif ($preco <= 0) {
+            $this->pdvLaunchPreco = ErpMoney::formatBr($resolvido);
         }
 
         // Produto com preço variável: pede quantidade primeiro, depois preço.
@@ -1748,13 +1757,14 @@ trait ManagesPdvVenda
                 return;
             }
 
-            if ($product->preco_variavel) {
+            $quantidade = $this->resolveCaixaRapidoLaunchQuantidade();
+
+            if ($product->preco_variavel || $this->pdvPriceService()->precoDeVendaZerado($product, $quantidade)) {
                 $this->beginPdvLaunchPriceConfirmation($product);
 
                 return;
             }
 
-            $quantidade = $this->resolveCaixaRapidoLaunchQuantidade();
             $preco = $this->resolveCaixaRapidoLaunchPreco($product, $quantidade);
 
             if ($product->usa_imei) {
@@ -1866,7 +1876,7 @@ trait ManagesPdvVenda
             return;
         }
 
-        if ($product->preco_variavel) {
+        if ($product->preco_variavel || $preco <= 0) {
             $this->beginPdvLaunchPriceConfirmation($product);
 
             return;
@@ -2006,7 +2016,7 @@ trait ManagesPdvVenda
                 return;
             }
 
-            $this->pdvLaunchStep = 'search';
+            $this->resetLaunchFlow();
             $this->dispatch('erp-pdv-focus-search');
         }
     }
@@ -2061,6 +2071,23 @@ trait ManagesPdvVenda
 
             $this->clearPdvSearch();
             $this->sinalizarProdutoNaoEncontrado($termo);
+
+            return;
+        }
+
+        if ($this->pdvLaunchGradeId) {
+            $gradeId = $this->pdvLaunchGradeId;
+            $descricao = $this->pdvLaunchGradeDescricao;
+
+            if ($product->usa_imei) {
+                $this->pdvLaunchGradeId = null;
+                $this->pdvLaunchGradeDescricao = null;
+                $this->openPdvSerialModal($product, $quantidade, $preco, $gradeId, $descricao);
+
+                return;
+            }
+
+            $this->confirmAddProduct($product, $quantidade, $preco, $gradeId, null, $descricao);
 
             return;
         }
@@ -2166,8 +2193,11 @@ trait ManagesPdvVenda
             if ($this->pdvLaunchTabelaNivel) {
                 $tabelaNivel = $tabelaNivel ?? $this->pdvLaunchTabelaNivel;
                 $priceTableId = $priceTableId ?? $this->pdvLaunchPriceTableId;
-                $preco = app(\App\Support\Erp\ProductTabelaPrecoService::class)
+                $precoNivel = app(\App\Support\Erp\ProductTabelaPrecoService::class)
                     ->resolvePrecoNivel($product, (string) $tabelaNivel, $quantidade);
+                if ($precoNivel > 0) {
+                    $preco = $precoNivel;
+                }
             } elseif ($this->maybeRequireTabelaPrecoForProduct(
                 $product,
                 $quantidade,
@@ -2680,6 +2710,8 @@ trait ManagesPdvVenda
         $this->pdvLaunchPreco = '0,00';
         $this->pdvLaunchTabelaNivel = null;
         $this->pdvLaunchPriceTableId = null;
+        $this->pdvLaunchGradeId = null;
+        $this->pdvLaunchGradeDescricao = null;
     }
 
     public function getPdvRateioPessoaProperty(): bool
@@ -3351,6 +3383,12 @@ trait ManagesPdvVenda
 
         try {
             DB::transaction(function () use ($fiscal, $nfceOperacao, $formaPagamento, $total, $subtotal, $desconto, $acrescimo, $observacoes, $cpfNota, $troco, $dinheiro, &$vendaId, &$contasReceberCriadas): void {
+            if (! $this->exigirSessaoUnicaDoCaixa(true)) {
+                $texto = trim(($this->caixaBloqueioTitulo ?? '').' '.implode(' ', $this->caixaBloqueioLinhas));
+
+                throw new \RuntimeException($texto !== '' ? $texto : 'Caixa não disponível neste terminal.');
+            }
+
             $empresaPdvTx = (int) (\App\Support\Erp\ErpContext::currentEmpresaId() ?? 0);
             app(\App\Support\Erp\Financeiro\CaixaAbertoGuard::class)
                 ->assertPodeFinalizarVenda($empresaPdvTx > 0 ? $empresaPdvTx : null);

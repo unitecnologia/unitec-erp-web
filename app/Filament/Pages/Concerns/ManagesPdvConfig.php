@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages\Concerns;
 
+use App\Models\PdvCaixaMovimento;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\Pdv\PdvConfig;
 use App\Support\Erp\Pdv\PdvItemValidator;
@@ -10,6 +11,7 @@ use App\Support\Erp\Pdv\PdvNfceFiscalMensagens;
 use App\Support\Erp\Pdv\PdvProductPriceService;
 use App\Support\Erp\Pdv\PdvScaleBarcodeService;
 use Filament\Notifications\Notification;
+use Illuminate\Support\Facades\Auth;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
 
 trait ManagesPdvConfig
@@ -187,7 +189,13 @@ trait ManagesPdvConfig
             $payload['plano_conta_codigo'] = $plano;
         }
 
-        return $payload;
+        $operador = (int) ($payload['user_id'] ?? 0);
+
+        if ($operador <= 0) {
+            $operador = (int) (Auth::id() ?? 0);
+        }
+
+        return PdvCaixaMovimento::comOperador($payload, $operador > 0 ? $operador : null);
     }
 
     /**

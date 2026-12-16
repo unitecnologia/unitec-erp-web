@@ -241,6 +241,16 @@ trait ManagesPersonLookup
             || filled($this->data['cidade_nome'] ?? null);
     }
 
+    /**
+     * Checkbox Ativo chega como bool, 0/1 ou "0"/"1". Ausente = continua ativo.
+     */
+    protected function personCadastroEstaAtivo(): bool
+    {
+        $ativo = $this->data['ativo'] ?? true;
+
+        return filter_var($ativo, FILTER_VALIDATE_BOOLEAN);
+    }
+
     public function buscarCepPessoa(bool $silentIncompleteCep = false): void
     {
         $cep = (string) ($this->data['cep'] ?? '');

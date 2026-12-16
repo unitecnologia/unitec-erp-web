@@ -2,7 +2,7 @@
 
 return [
     'app_name' => 'UNI SISTEMAS 3.0',
-    'versao' => '6.4.1.294',
+    'versao' => '6.4.1.295',
     'licenca' => env('UNITEC_LICENCA_LOCAL', ''),
 
     /*
@@ -208,13 +208,16 @@ return [
     ),
 
     /*
-    | SuperTEF no PDV (débito integrado).
-    | Padrão: desligado para clientes. Em APP_ENV=local (DEV) allow_local libera
-    | somente se o terminal tiver SuperTEF ativo + chave + POS + token SH.
-    | Nunca republicar com enabled=true sem pedido explícito.
+    | SuperTEF no PDV (débito/crédito integrado).
+    | Padrão: ligado. O fechamento só aciona se o terminal estiver ativo,
+    | no provedor SuperTEF, com POS_ID, chave do cliente e token da software house.
+    | UNITEC_SUPERTEF_PDV=false bloqueia em qualquer ambiente, inclusive DEV.
+    | allow_local fica no array por compatibilidade e não reabre o gate.
     */
     'supertef_pdv' => [
-        'enabled' => filter_var(env('UNITEC_SUPERTEF_PDV', false), FILTER_VALIDATE_BOOL),
+        'enabled' => env('UNITEC_SUPERTEF_PDV', '__absent__') === '__absent__'
+            ? true
+            : filter_var(env('UNITEC_SUPERTEF_PDV'), FILTER_VALIDATE_BOOL),
         'allow_local' => filter_var(env('UNITEC_SUPERTEF_PDV_ALLOW_LOCAL', true), FILTER_VALIDATE_BOOL),
         'poll_seconds' => max(4, (int) env('UNITEC_SUPERTEF_PDV_POLL_SECONDS', 4)),
     ],

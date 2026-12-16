@@ -25,9 +25,9 @@ class ProductFormValidator
 
         $precoVenda = (float) ($data['preco_venda'] ?? 0);
 
-        if ($precoVenda <= 0) {
+        if ($precoVenda < 0) {
             throw ValidationException::withMessages([
-                'preco_venda' => 'Digite o Preço de Varejo!',
+                'preco_venda' => 'Preço de Varejo não pode ser negativo.',
             ]);
         }
 

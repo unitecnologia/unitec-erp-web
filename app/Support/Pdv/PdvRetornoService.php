@@ -18,6 +18,8 @@ use App\Models\Vendedor;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
 use App\Support\Erp\Nfce\NfceTentativaHistorico;
 use App\Support\Erp\Pdv\PdvCaixaMovimentoService;
+use App\Support\Erp\Pdv\PdvCaixaSessaoConflito;
+use App\Support\Erp\Pdv\PdvCaixaSessaoResolver;
 use App\Support\Erp\Pdv\PdvEstornoMotivo;
 use App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper;
 use App\Support\Erp\Pdv\PdvStockService;
@@ -51,7 +53,20 @@ class PdvRetornoService
     public function importar(array $vendas, int $empresaId, ?string $terminal = null): array
     {
         $empresa = Empresa::query()->find($empresaId);
-        $sessaoId = $this->resolverSessao($empresaId, $terminal);
+
+        try {
+            $sessaoId = $this->resolverSessao($empresaId, $terminal);
+        } catch (PdvCaixaSessaoConflito $e) {
+            return array_map(static function (mixed $venda) use ($e): array {
+                $uuid = is_array($venda) ? (string) ($venda['uuid'] ?? '') : '';
+
+                return [
+                    'uuid' => $uuid !== '' ? $uuid : null,
+                    'status' => 'erro',
+                    'mensagem' => $e->getMessage(),
+                ];
+            }, $vendas);
+        }
 
         $resultados = [];
 
@@ -601,37 +616,53 @@ class PdvRetornoService
     }
 
     /**
-     * Reaproveita a última sessão de caixa aberta do terminal/empresa; se não
-     * existir, cria uma sessão dedicada às importações offline.
+     * Reaproveita a única sessão aberta desta empresa, deste terminal e da conta
+     * Caixa PDV do usuário de importação. Não escolhe entre duplicatas e não
+     * grava em sessão de outro terminal.
      */
     private function resolverSessao(int $empresaId, ?string $terminal): int
     {
         $terminalId = $this->resolverTerminalId($empresaId, $terminal);
+
+        if ($terminalId === null) {
+            throw new PdvCaixaSessaoConflito(
+                'Terminal do PDV offline não identificado. Nenhuma sessão de outro terminal foi usada.'
+            );
+        }
+
         $userId = $this->resolverUsuario($empresaId);
+        $user = User::query()->find($userId);
+        $caixaContaId = (int) ($user?->caixaPdvVinculadoId($empresaId) ?? 0);
+        $resolver = app(PdvCaixaSessaoResolver::class);
 
-        $query = PdvCaixaSessao::query()
-            ->where('empresa_id', $empresaId)
-            ->whereNull('fechado_em');
-
-        if ($terminalId !== null) {
-            $query->where('terminal_id', $terminalId);
+        if (! $user || ! $resolver->operadorPode($user, $empresaId, $terminalId, $caixaContaId)) {
+            throw new PdvCaixaSessaoConflito(
+                'Usuário de importação sem permissão no terminal e no Caixa PDV. Nenhuma sessão foi criada ou alterada.'
+            );
         }
 
-        $sessao = $query->latest('id')->first();
+        return (int) DB::transaction(function () use ($resolver, $empresaId, $terminalId, $caixaContaId, $userId): int {
+            $busca = $resolver->classificar($empresaId, $terminalId, $caixaContaId, true);
 
-        if ($sessao !== null) {
+            if ($busca['estado'] === PdvCaixaSessaoResolver::UNICA && $busca['sessao']) {
+                return (int) $busca['sessao']->id;
+            }
+
+            if ($busca['estado'] !== PdvCaixaSessaoResolver::NENHUMA) {
+                throw new PdvCaixaSessaoConflito($resolver->mensagem($busca));
+            }
+
+            $sessao = PdvCaixaSessao::query()->create([
+                'user_id' => $userId,
+                'empresa_id' => $empresaId,
+                'terminal_id' => $terminalId,
+                'caixa_conta_id' => $caixaContaId,
+                'valor_abertura' => 0,
+                'aberto_em' => now(),
+            ]);
+
             return (int) $sessao->id;
-        }
-
-        $sessao = PdvCaixaSessao::query()->create([
-            'user_id' => $userId,
-            'empresa_id' => $empresaId,
-            'terminal_id' => $terminalId,
-            'valor_abertura' => 0,
-            'aberto_em' => now(),
-        ]);
-
-        return (int) $sessao->id;
+        });
     }
 
     private function resolverTerminalId(int $empresaId, ?string $terminal): ?int

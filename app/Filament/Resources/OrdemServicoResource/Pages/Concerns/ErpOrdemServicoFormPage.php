@@ -3846,6 +3846,10 @@ trait ErpOrdemServicoFormPage
                         throw new DomainException('Esta OS não pertence à empresa ativa.');
                     }
 
+                    if ($travada->isHistoricoImportado()) {
+                        throw new DomainException('OS histórica importada não pode ser alterada. Os valores originais ficam preservados.');
+                    }
+
                     if (! $travada->isEditable()) {
                         throw new DomainException('Ordem de serviço não pode ser alterada. Somente OS abertas ou em andamento podem ser editadas.');
                     }
@@ -3972,6 +3976,17 @@ trait ErpOrdemServicoFormPage
 
         foreach ($this->itens as $index => $row) {
             [$dataTermino, $horaTermino] = $this->parseConcluidoEm((string) ($row['concluido_em'] ?? ''));
+
+            $precoLinha = ErpMoney::parseBr($row['preco'] ?? 0);
+
+            if (filled($row['product_id'] ?? null) && $precoLinha <= 0) {
+                $existente = filled($row['id'] ?? null) ? $existentes->get((int) $row['id']) : null;
+                $historicoSemPreco = $existente && (float) $existente->preco <= 0;
+
+                if (! $historicoSemPreco) {
+                    throw new \RuntimeException('Informe o valor unitário do item.');
+                }
+            }
 
             $itemData = [
                 'empresa_id' => $empresaId,

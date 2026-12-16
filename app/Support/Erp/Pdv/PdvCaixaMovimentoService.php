@@ -8,6 +8,7 @@ use App\Models\PdvVendaPagamento;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\Financeiro\FormaPagamentoDestino;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
 
 final class PdvCaixaMovimentoService
 {
@@ -111,7 +112,11 @@ final class PdvCaixaMovimentoService
                 $historico .= ' - ' . $forma;
             }
 
-            PdvCaixaMovimento::query()->create($this->movimentoPayload($tipo, [
+            $operador = $direcao === 'estorno'
+                ? ((int) (Auth::id() ?? 0) ?: (int) $venda->user_id)
+                : (int) $venda->user_id;
+
+            PdvCaixaMovimento::query()->create(PdvCaixaMovimento::comOperador($this->movimentoPayload($tipo, [
                 'pdv_caixa_sessao_id' => $sessaoId,
                 'tipo' => $tipo,
                 'historico' => $historico,
@@ -119,7 +124,7 @@ final class PdvCaixaMovimentoService
                 'entrada' => $direcao === 'entrada' ? $liquido : 0,
                 'saida' => $direcao === 'estorno' ? $liquido : 0,
                 'pdv_venda_id' => $venda->id,
-            ]));
+            ]), $operador > 0 ? $operador : null));
         }
     }
 

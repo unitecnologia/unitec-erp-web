@@ -102,6 +102,17 @@ trait ManagesPdvGrade
         $this->closePdvModal();
         $this->resetPdvPendingLaunch(clearProduct: false);
 
+        if ($preco <= 0) {
+            $this->pdvPendingLaunchProductId = (int) $product->id;
+            $this->pdvLaunchGradeId = $gradeId > 0 ? $gradeId : null;
+            $this->pdvLaunchGradeDescricao = $descricao;
+            $this->pdvLaunchQtd = ErpMoney::formatBr($quantidade, 3);
+            $this->pdvLaunchPreco = '0,00';
+            $this->beginPdvLaunchPriceConfirmation($product);
+
+            return;
+        }
+
         if ($product->usa_imei) {
             $this->openPdvSerialModal($product, $quantidade, $preco, $gradeId, $descricao);
 
