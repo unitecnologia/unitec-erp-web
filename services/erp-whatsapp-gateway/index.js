@@ -35,7 +35,42 @@ function loadConfig() {
 }
 
 const runtimeConfig = loadConfig();
-const logger = pino({ level: process.env.LOG_LEVEL ?? 'warn' });
+
+function readJsonVersion(filePath) {
+  try {
+    const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+
+    return typeof data.version === 'string' ? data.version : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Laravel usa LOG_LEVEL=warning; o pino só aceita warn. */
+function pinoLogLevel(raw) {
+  const value = String(raw ?? 'warn').trim().toLowerCase();
+
+  if (value === 'warning') {
+    return 'warn';
+  }
+
+  if (['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'].includes(value)) {
+    return value;
+  }
+
+  return 'warn';
+}
+
+const GATEWAY_VERSION = readJsonVersion(path.join(__dirname, 'package.json'));
+const BAILEYS_VERSION = readJsonVersion(path.join(
+  __dirname,
+  'node_modules',
+  '@whiskeysockets',
+  'baileys',
+  'package.json',
+));
+
+const logger = pino({ level: pinoLogLevel(process.env.LOG_LEVEL) });
 const BAILEYS_VERSION_CACHE = path.join(runtimeConfig.sessionsPath, '.baileys-version.json');
 
 function currentConfig() {
@@ -962,7 +997,13 @@ const app = express();
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'erp-whatsapp-gateway' });
+  res.json({
+    ok: true,
+    service: 'erp-whatsapp-gateway',
+    gateway: GATEWAY_VERSION,
+    baileys: BAILEYS_VERSION,
+    node: process.version,
+  });
 });
 
 app.get('/sessions/:empresaId/status', requireAuth, (req, res) => {
@@ -1106,7 +1147,12 @@ app.post('/sessions/:empresaId/send', requireAuth, async (req, res) => {
 });
 
 const server = app.listen(runtimeConfig.port, runtimeConfig.host, () => {
-  logger.info(`Gateway WhatsApp ouvindo em http://${runtimeConfig.host}:${runtimeConfig.port}`);
+  logger.warn({
+    gateway: GATEWAY_VERSION,
+    baileys: BAILEYS_VERSION,
+    node: process.version,
+    listen: `http://${runtimeConfig.host}:${runtimeConfig.port}`,
+  }, 'Gateway WhatsApp iniciado');
   restoreSessions().catch((error) => {
     logger.error({ err: error }, 'Falha ao restaurar sessões');
   });

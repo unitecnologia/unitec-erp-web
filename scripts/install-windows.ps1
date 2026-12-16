@@ -366,34 +366,14 @@ Invoke-Step 'Preparando WhatsApp' {
         throw 'Node.js nao ficou disponivel para o gateway WhatsApp.'
     }
 
-    $npmExe = Get-UnitecNpmExecutable -AppPath $AppPath
     $gatewayPath = Join-Path $AppPath 'services\erp-whatsapp-gateway'
 
-    if (-not $npmExe -or -not (Test-Path $gatewayPath)) {
-        throw 'Gateway WhatsApp ou npm nao encontrado no pacote.'
+    if (-not (Test-Path $gatewayPath)) {
+        throw 'Gateway WhatsApp nao encontrado no pacote.'
     }
 
-    $gatewayDepsBundle = Join-Path $AppPath 'installer\assets\whatsapp-gateway-node-modules.zip'
-    $gatewayDepsTarget = Join-Path $gatewayPath 'node_modules'
-
-    if (-not (Test-Path (Join-Path $gatewayDepsTarget '@whiskeysockets\baileys\package.json'))) {
-        if (Test-Path $gatewayDepsBundle) {
-            Expand-Archive -Path $gatewayDepsBundle -DestinationPath $gatewayPath -Force
-        } else {
-            Push-Location $gatewayPath
-            try {
-                & $npmExe ci --omit=dev --no-fund --no-audit
-                if ($LASTEXITCODE -ne 0) {
-                    throw 'npm ci do gateway WhatsApp falhou.'
-                }
-            } finally {
-                Pop-Location
-            }
-        }
-    }
-
-    if (-not (Test-Path (Join-Path $gatewayDepsTarget '@whiskeysockets\baileys\package.json'))) {
-        throw 'Dependencias offline do gateway WhatsApp nao foram encontradas.'
+    if (-not (Install-UnitecWhatsAppGatewayDeps -AppPath $AppPath)) {
+        throw 'Dependencias offline do gateway WhatsApp nao foram encontradas (gateway-deps.zip).'
     }
 
     Write-Ok 'Gateway WhatsApp preparado.'

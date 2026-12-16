@@ -4,16 +4,12 @@
     Gera o pacote de dependencias do gateway WhatsApp (Baileys) para o UPDATE oficial.
 
 .DESCRIPTION
-    O ZIP do update nunca leva pastas node_modules. Para o gateway WhatsApp ser atualizado
-    no cliente SEM internet/npm, este script monta um ZIP unico e verificavel:
+    Instalador e UPDATE usam o MESMO artefato. O ZIP nunca leva node_modules solto.
 
       <GatewayDir>\gateway-deps.zip    node_modules/ de producao (npm ci do package-lock.json)
       <GatewayDir>\gateway-deps.json   manifesto: versao do Baileys, Node minimo, SHA256 do ZIP e do lock
 
-    O cliente (php artisan unitec:whatsapp-gateway-upgrade) confere o SHA256, faz backup das
-    sessoes e do node_modules atual, valida a instalacao nova e reinicia o gateway, com rollback.
-
-    Chamado por criar-pacote-update.ps1 (sobre o staging). Nao altera o repositorio.
+    Chamado por criar-pacote-update.ps1 e build-setup.ps1 (sobre o staging). Nao altera o repositorio.
 
 .EXAMPLE
     .\scripts\gerar-gateway-deps.ps1 -GatewayDir C:\Projetos\unitec-erp-web\dist\pacote-update\unitec-erp-web\services\erp-whatsapp-gateway
@@ -25,6 +21,29 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Test-UnitecGatewayBaileysPronto {
+    param([Parameter(Mandatory = $true)][string]$NodeModules)
+
+    $root = Join-Path $NodeModules '@whiskeysockets\baileys'
+    $pkgPath = Join-Path $root 'package.json'
+    if (-not (Test-Path -LiteralPath $pkgPath)) { return $false }
+
+    $pkg = Get-Content -LiteralPath $pkgPath -Raw | ConvertFrom-Json
+    $candidates = @()
+    if ($pkg.main) { $candidates += (Join-Path $root ([string]$pkg.main)) }
+    $candidates += @(
+        (Join-Path $root 'lib\index.js'),
+        (Join-Path $root 'lib\index.mjs'),
+        (Join-Path $root 'WAProto\index.js')
+    )
+
+    foreach ($path in $candidates) {
+        if ($path -and (Test-Path -LiteralPath $path)) { return $true }
+    }
+
+    return $false
+}
 
 if (-not (Test-Path -LiteralPath (Join-Path $GatewayDir 'package.json'))) { throw "package.json ausente em $GatewayDir" }
 if (-not (Test-Path -LiteralPath (Join-Path $GatewayDir 'package-lock.json'))) { throw "package-lock.json ausente em $GatewayDir (necessario para build reproduzivel)" }
@@ -43,7 +62,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $GatewayDir 'package.json') -Destination $tmp
     Copy-Item -LiteralPath (Join-Path $GatewayDir 'package-lock.json') -Destination $tmp
 
-    Write-Host ">> npm ci --omit=dev (Baileys $baileysWanted)" -ForegroundColor White
+    Write-Host ">> npm ci --omit=dev (Baileys $baileysWanted, ignore-scripts)" -ForegroundColor White
     Push-Location $tmp
     try {
         & npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error
@@ -55,6 +74,20 @@ try {
     if (-not (Test-Path -LiteralPath $baileysPkgPath)) { throw 'Baileys nao foi instalado.' }
     $baileys = Get-Content -LiteralPath $baileysPkgPath -Raw | ConvertFrom-Json
     if ([string]$baileys.version -ne $baileysWanted) { throw "Baileys instalado ($($baileys.version)) difere do package.json ($baileysWanted)." }
+
+    if (-not (Test-UnitecGatewayBaileysPronto -NodeModules $nm)) {
+        Write-Host '>> ignore-scripts incompleto; repetindo npm ci com scripts de instalacao' -ForegroundColor Yellow
+        Push-Location $tmp
+        try {
+            & npm ci --omit=dev --no-audit --no-fund --loglevel=error
+            if ($LASTEXITCODE -ne 0) { throw 'npm ci do gateway (com scripts) falhou.' }
+        } finally { Pop-Location }
+
+        if (-not (Test-UnitecGatewayBaileysPronto -NodeModules $nm)) {
+            throw 'Baileys instalado sem arquivos de runtime (lib/index). Pacote recusado.'
+        }
+    }
+
     $nodeMin = ([string]$baileys.engines.node) -replace '[^\d\.]', ''
     if ([string]::IsNullOrWhiteSpace($nodeMin)) { $nodeMin = '20.0.0' }
 

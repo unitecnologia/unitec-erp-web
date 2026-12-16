@@ -1332,6 +1332,69 @@ function Restart-UnitecWhatsAppGateway {
     return $false
 }
 
+function Get-UnitecWhatsAppGatewayDepsZip {
+    param([string]$AppPath)
+
+    $AppPath = Resolve-UnitecAppPath -Path $AppPath
+    $gatewayPath = Join-Path $AppPath 'services\erp-whatsapp-gateway'
+
+    foreach ($candidate in @(
+            (Join-Path $gatewayPath 'gateway-deps.zip'),
+            (Join-Path $AppPath 'installer\assets\gateway-deps.zip'),
+            (Join-Path $AppPath 'installer\assets\whatsapp-gateway-node-modules.zip')
+        )) {
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+
+    return $null
+}
+
+function Install-UnitecWhatsAppGatewayDeps {
+    param([string]$AppPath)
+
+    $AppPath = Resolve-UnitecAppPath -Path $AppPath
+    $gatewayPath = Join-Path $AppPath 'services\erp-whatsapp-gateway'
+    $baileysPkg = Join-Path $gatewayPath 'node_modules\@whiskeysockets\baileys\package.json'
+    $manifestPath = Join-Path $gatewayPath 'gateway-deps.json'
+    $installed = $null
+
+    if (Test-Path -LiteralPath $baileysPkg) {
+        try {
+            $installed = [string]((Get-Content -LiteralPath $baileysPkg -Raw | ConvertFrom-Json).version)
+        } catch {
+            $installed = $null
+        }
+    }
+
+    $wanted = $null
+    if (Test-Path -LiteralPath $manifestPath) {
+        try {
+            $wanted = [string]((Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).baileys)
+        } catch {
+            $wanted = $null
+        }
+    }
+
+    if ($installed -and $wanted -and $installed -eq $wanted) {
+        return $true
+    }
+
+    if ($installed -and -not $wanted) {
+        return $true
+    }
+
+    $zip = Get-UnitecWhatsAppGatewayDepsZip -AppPath $AppPath
+    if (-not $zip) {
+        return $false
+    }
+
+    Expand-Archive -Path $zip -DestinationPath $gatewayPath -Force
+
+    return (Test-Path -LiteralPath $baileysPkg)
+}
+
 function Start-UnitecWhatsAppGateway {
     param(
         [string]$AppPath,
@@ -1341,7 +1404,6 @@ function Start-UnitecWhatsAppGateway {
     $AppPath = Resolve-UnitecAppPath -Path $AppPath
     $gatewayPath = Join-Path $AppPath 'services\erp-whatsapp-gateway'
     $gatewayIndex = Join-Path $gatewayPath 'index.js'
-    $baileysPkg = Join-Path $gatewayPath 'node_modules\@whiskeysockets\baileys\package.json'
 
     if (-not (Test-Path $gatewayIndex)) {
         if (-not $Quiet) {
@@ -1361,32 +1423,10 @@ function Start-UnitecWhatsAppGateway {
     }
 
     Initialize-UnitecNodePath -AppPath $AppPath
-    $npmExe = Get-UnitecNpmExecutable -AppPath $AppPath
 
-    if (-not (Test-Path $baileysPkg)) {
-        if (-not $npmExe) {
-            if (-not $Quiet) {
-                Write-Host 'WhatsApp: npm nao encontrado para instalar dependencias do gateway.' -ForegroundColor Yellow
-            }
-
-            return $false
-        }
-
+    if (-not (Install-UnitecWhatsAppGatewayDeps -AppPath $AppPath)) {
         if (-not $Quiet) {
-            Write-Host 'Instalando dependencias do gateway WhatsApp (npm)...' -ForegroundColor White
-        }
-
-        Push-Location $gatewayPath
-        try {
-            & $npmExe install --no-fund --no-audit | Out-Null
-        } finally {
-            Pop-Location
-        }
-    }
-
-    if (-not (Test-Path $baileysPkg)) {
-        if (-not $Quiet) {
-            Write-Host 'WhatsApp: dependencias do gateway nao instaladas.' -ForegroundColor Yellow
+            Write-Host 'WhatsApp: gateway-deps.zip ausente; dependencias do gateway nao instaladas.' -ForegroundColor Yellow
         }
 
         return $false
@@ -1428,6 +1468,7 @@ function Start-UnitecWhatsAppGateway {
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.EnvironmentVariables['NODE_OPTIONS'] = '--dns-result-order=ipv4first'
+    $psi.EnvironmentVariables['LOG_LEVEL'] = 'warn'
     if (Test-Path $gatewayConfig) {
         $psi.EnvironmentVariables['ERP_WHATSAPP_CONFIG'] = $gatewayConfig
     }

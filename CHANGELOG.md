@@ -1,5 +1,18 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.294 (oficial — canal `update`)
+
+Base anterior: **6.4.1.293**. Hotfixes anteriores permanecem no canal próprio (não misturados neste ZIP). Pacote FULL: inclui as correções da 293 (NFC-e 537, PDV/F7, desconto por finalizadora, atalhos).
+
+### WhatsApp Gateway (Baileys 7.2.2)
+
+- Instalador e UPDATE usam o mesmo `gateway-deps.zip` + `gateway-deps.json` (SHA256). Cliente não executa `npm`.
+- Código (`index.js`) e `node_modules` só entram juntos, depois de parar o processo antigo; rollback restaura os dois.
+- `/health` informa gateway, Baileys e Node (sem credenciais). Só marca atualizado se a versão em execução bater com o manifesto.
+- `LOG_LEVEL=warning` do Laravel mapeado para `warn` (pino). Start real força `warn`.
+- Espera de 6 h só no mesmo ZIP e mesma versão do ERP; `--apply` no UPDATE, `--force` e versão nova tentam na hora. Processo que não parou (`adiado`) não entra nessa espera.
+- Sessões preservadas; 401 continua em quarentena. Falha do gateway não impede o apply do ERP (log `NAO atualizado`).
+
 ## 6.4.1.293 (oficial — canal `update`)
 
 Base anterior: **6.4.1.292**. Hotfixes anteriores permanecem no canal próprio (não misturados neste ZIP).

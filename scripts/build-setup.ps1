@@ -36,7 +36,8 @@ $OutputDir = Join-Path $ProjectRoot 'dist\output'
 $MariaDbAsset = Join-Path $ProjectRoot 'installer\assets\mariadb-win.zip'
 $Php84Asset = Join-Path $ProjectRoot 'installer\assets\php-8.4-win.zip'
 $NodeAsset = Join-Path $ProjectRoot 'installer\assets\node-win.zip'
-$WhatsAppGatewayDepsAsset = Join-Path $ProjectRoot 'installer\assets\whatsapp-gateway-node-modules.zip'
+$WhatsAppGatewayDepsAsset = Join-Path $ProjectRoot 'installer\assets\gateway-deps.zip'
+$WhatsAppGatewayDepsManifest = Join-Path $ProjectRoot 'installer\assets\gateway-deps.json'
 $VcRedistAsset = Join-Path $ProjectRoot 'installer\assets\vc_redist.x64.exe'
 $CaCertAsset = Join-Path $ProjectRoot 'installer\assets\cacert.pem'
 $HeidiSqlAsset = Join-Path $ProjectRoot 'installer\assets\HeidiSQL_12.18.0.7304_Setup.exe'
@@ -353,26 +354,26 @@ if (-not (Test-Path $NodeAsset)) {
     Compress-Archive -Path (Join-Path $nodeRuntimeDir '*') -DestinationPath $NodeAsset -CompressionLevel Optimal -Force
 }
 
-$gatewaySource = Join-Path $ProjectRoot 'services\erp-whatsapp-gateway'
-$gatewayNodeModules = Join-Path $gatewaySource 'node_modules'
-$npmRuntime = Get-UnitecNpmExecutable -AppPath $ProjectRoot
-if (-not $npmRuntime) {
-    throw 'npm nao esta disponivel para montar o pacote offline do WhatsApp.'
+$stagingGateway = Join-Path $StagingDir 'services\erp-whatsapp-gateway'
+if (-not (Test-Path (Join-Path $stagingGateway 'index.js'))) {
+    throw 'Staging sem services/erp-whatsapp-gateway/index.js'
 }
 
-if (-not (Test-Path $gatewayNodeModules)) {
-    Push-Location $gatewaySource
-    try {
-        & $npmRuntime ci --omit=dev --no-fund --no-audit
-        if ($LASTEXITCODE -ne 0) {
-            throw 'npm ci do gateway WhatsApp falhou ao montar o pacote offline.'
-        }
-    } finally {
-        Pop-Location
-    }
+Write-Host '>> Gerando dependencias do gateway WhatsApp (gateway-deps.zip, mesmo pacote do UPDATE)' -ForegroundColor White
+& (Join-Path $ProjectRoot 'scripts\gerar-gateway-deps.ps1') -GatewayDir $stagingGateway
+$stagingZip = Join-Path $stagingGateway 'gateway-deps.zip'
+$stagingManifest = Join-Path $stagingGateway 'gateway-deps.json'
+if (-not (Test-Path $stagingZip) -or -not (Test-Path $stagingManifest)) {
+    throw 'Pacote incompleto: gateway-deps.zip/json nao foram gerados no staging.'
 }
 
-Compress-Archive -Path $gatewayNodeModules -DestinationPath $WhatsAppGatewayDepsAsset -CompressionLevel Optimal -Force
+Ensure-Directory (Split-Path $WhatsAppGatewayDepsAsset -Parent)
+Copy-Item -LiteralPath $stagingZip -Destination $WhatsAppGatewayDepsAsset -Force
+Copy-Item -LiteralPath $stagingManifest -Destination $WhatsAppGatewayDepsManifest -Force
+$leftNodeModules = Get-ChildItem -Path $stagingGateway -Directory -Filter 'node_modules' -ErrorAction SilentlyContinue
+if ($leftNodeModules) {
+    throw 'Pacote contaminado: node_modules solto em services/erp-whatsapp-gateway do staging.'
+}
 
 if (-not (Test-Path $MariaDbAsset)) {
     if ($SkipRuntimeDownload) {

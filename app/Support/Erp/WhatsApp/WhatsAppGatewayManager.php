@@ -156,6 +156,20 @@ class WhatsAppGatewayManager
         $empresaId = (int) $empresa->getKey();
         $key = $this->resolveOrCreateKey($empresa);
 
+        $upgradeMsg = '';
+
+        try {
+            $upgrader = new GatewayDepsUpgrader($this);
+
+            if ($upgrader->pendente()) {
+                $resultado = $upgrader->executar();
+                $upgradeMsg = ' ['.$resultado['resultado'].'] '.$resultado['mensagem'];
+            }
+        } catch (\Throwable $e) {
+            report($e);
+            $upgradeMsg = ' Atualização do gateway falhou: '.$e->getMessage();
+        }
+
         if ($this->isHealthy($config)) {
             if (! $this->isAuthenticated($config, $empresaId, $key)) {
                 $this->writeRuntimeConfig($empresa->fresh());
@@ -163,9 +177,13 @@ class WhatsAppGatewayManager
             }
 
             if ($this->isAuthenticated($config, $empresaId, $key)) {
+                $pendente = (new GatewayDepsUpgrader($this))->pendente();
+
                 return [
                     'ok' => true,
-                    'message' => 'Serviço WhatsApp interno ativo.',
+                    'message' => $pendente
+                        ? 'Serviço WhatsApp interno ativo. Atualização do Baileys ainda pendente.'.$upgradeMsg
+                        : 'Serviço WhatsApp interno ativo.',
                 ];
             }
 
@@ -173,18 +191,6 @@ class WhatsAppGatewayManager
                 'ok' => false,
                 'message' => 'Gateway ativo, mas a chave interna não confere. Salve a empresa e rode scripts\\restart-whatsapp-gateway.ps1',
             ];
-        }
-
-        // Gateway parado: aproveita para concluir uma atualizacao de dependencias (Baileys) que ficou
-        // pendente depois do update oficial. Tem espera apos falha, backup e rollback; nunca bloqueia o start.
-        try {
-            $upgrader = new GatewayDepsUpgrader($this);
-
-            if ($upgrader->pendente()) {
-                $upgrader->executar();
-            }
-        } catch (\Throwable $e) {
-            report($e);
         }
 
         $preflight = $this->preflightChecks();
@@ -321,7 +327,7 @@ class WhatsAppGatewayManager
         if (! is_file($baileys)) {
             return [
                 'ok' => false,
-                'message' => 'Dependências do gateway não instaladas. Rode: cd services/erp-whatsapp-gateway && npm install',
+                'message' => 'Dependências do gateway não instaladas. Reaplique a atualização oficial ou rode php artisan unitec:whatsapp-gateway-upgrade --force',
             ];
         }
 
@@ -418,7 +424,11 @@ class WhatsAppGatewayManager
             return $this->startGatewayProcessWindows($nodeExecutable);
         }
 
-        $process = new Process([$nodeExecutable, 'index.js'], $this->gatewayRoot());
+        $process = new Process(
+            [$nodeExecutable, 'index.js'],
+            $this->gatewayRoot(),
+            self::gatewayChildEnv(),
+        );
         $process->setTimeout(null);
         $process->start();
 
@@ -441,8 +451,9 @@ class WhatsAppGatewayManager
 \$log = '{$logEscaped}'
 \$dir = Split-Path -Parent \$log
 if (-not (Test-Path \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null }
-Add-Content -Path \$log -Value ("{0} --- start {1} index.js" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), '{$nodeEscaped}')
+Add-Content -Path \$log -Value ("{0} --- start {1} index.js LOG_LEVEL=warn" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), '{$nodeEscaped}')
 # UseShellExecute=false para herdar NODE_OPTIONS (IPv4). Em IPv6 o Baileys sobe sem gerar QR.
+# LOG_LEVEL=warn: o .env do Laravel usa "warning" e o pino encerra o processo.
 \$psi = New-Object System.Diagnostics.ProcessStartInfo
 \$psi.FileName = '{$nodeEscaped}'
 \$psi.Arguments = 'index.js'
@@ -450,6 +461,7 @@ Add-Content -Path \$log -Value ("{0} --- start {1} index.js" -f (Get-Date -Forma
 \$psi.UseShellExecute = \$false
 \$psi.CreateNoWindow = \$true
 \$psi.EnvironmentVariables['NODE_OPTIONS'] = '--dns-result-order=ipv4first'
+\$psi.EnvironmentVariables['LOG_LEVEL'] = 'warn'
 \$p = [System.Diagnostics.Process]::Start(\$psi)
 if (-not \$p) { exit 1 }
 Start-Sleep -Milliseconds 800
@@ -493,6 +505,27 @@ POWERSHELL;
         File::put($this->pidPath(), $pid);
 
         return true;
+    }
+
+    /**
+     * Ambiente do processo Node: IPv4 e nível de log aceito pelo pino.
+     *
+     * @return array<string, string>
+     */
+    public static function gatewayChildEnv(): array
+    {
+        $env = [];
+
+        foreach (getenv() ?: [] as $key => $value) {
+            if (is_string($key) && is_string($value)) {
+                $env[$key] = $value;
+            }
+        }
+
+        $env['NODE_OPTIONS'] = '--dns-result-order=ipv4first';
+        $env['LOG_LEVEL'] = 'warn';
+
+        return $env;
     }
 
     protected function isProcessRunning(string $pid): bool

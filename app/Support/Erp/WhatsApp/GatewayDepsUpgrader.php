@@ -9,21 +9,15 @@ use Symfony\Component\Process\Process;
 use ZipArchive;
 
 /**
- * Atualiza as dependencias do gateway WhatsApp (Baileys) a partir do pacote do UPDATE oficial.
+ * Atualiza código + dependências do gateway WhatsApp a partir de gateway-deps.zip (instalador e UPDATE).
  *
- * O update copia index.js/package*.json e traz gateway-deps.zip + gateway-deps.json (node_modules nunca vai solto).
- * Este atualizador (chamado pelo apply e, se algo ficar pendente, no proximo start do gateway):
- *
- *  1. confere manifesto, tamanho e SHA256 do ZIP;
- *  2. verifica o Node (>= 20, exceto 21) e, se faltar, instala o Node 20 oficial (SHA256 fixo) em tools\node;
- *  3. copia sessoes + index.js/package*.json para storage/app/whatsapp/gateway-backups/<data>;
- *  4. extrai o node_modules novo numa pasta paralela e valida (versao + gateway de teste em porta livre,
- *     com sessoes vazias — nunca toca nas sessoes reais);
- *  5. para o gateway (sem logout), troca o node_modules e reinicia;
- *  6. espera as sessoes que estavam conectadas voltarem a "conectado" (sem QR);
- *  7. qualquer falha apos a troca restaura o node_modules antigo e as sessoes e reinicia o gateway.
- *
- * Nunca apaga a pasta de sessoes. Em qualquer falha antes da troca, nada na instalacao viva e alterado.
+ *  1. confere manifesto e SHA256;
+ *  2. Node >= 20, exceto 21;
+ *  3. backup de sessões e do código vivo (sem apagar sessões);
+ *  4. testa o par novo (index.js incoming + node_modules) em porta livre, sessões vazias;
+ *  5. para o processo antigo, troca código e node_modules juntos, sobe o novo;
+ *  6. só marca atualizado se /health reportar o Baileys esperado;
+ *  7. falha: rollback completo (código + node_modules + sessões sem creds).
  */
 final class GatewayDepsUpgrader
 {
@@ -89,15 +83,22 @@ final class GatewayDepsUpgrader
     }
 
     /**
-     * Pendente = ha pacote novo (gateway-deps.zip) e o Baileys instalado e diferente do pacote.
+     * Pendente = há manifesto e o disco/incoming ainda não conferem com o pacote.
      */
     public function pendente(): bool
     {
         try {
             $manifesto = $this->lerManifesto();
 
-            return $manifesto !== null
-                && $this->versaoBaileys($this->gatewayRoot().DIRECTORY_SEPARATOR.'node_modules') !== $manifesto['baileys'];
+            if ($manifesto === null) {
+                return false;
+            }
+
+            if ($this->temIncoming()) {
+                return true;
+            }
+
+            return $this->versaoBaileys($this->gatewayRoot().DIRECTORY_SEPARATOR.'node_modules') !== $manifesto['baileys'];
         } catch (\Throwable) {
             return false;
         }
@@ -146,17 +147,28 @@ final class GatewayDepsUpgrader
 
         $nodeModules = $this->gatewayRoot().DIRECTORY_SEPARATOR.'node_modules';
         $instalada = $this->versaoBaileys($nodeModules);
+        $config = $this->configGateway();
 
-        if ($instalada === $manifesto['baileys'] && ! $forcar) {
-            return $this->resultado('atualizado', 'Gateway WhatsApp já usa o Baileys '.$instalada.'.');
+        if ($instalada === $manifesto['baileys'] && ! $this->temIncoming() && ! $forcar) {
+            if ($apenasVerificar) {
+                return $this->resultado('pronto', 'Disco já está no Baileys '.$instalada.'.');
+            }
+
+            $erro = $this->confirmarVersaoExecutada($manifesto, $config, []);
+
+            if ($erro === null) {
+                $this->registrarSucesso($manifesto, executado: true);
+
+                return $this->resultado('atualizado', 'Gateway WhatsApp já executa o Baileys '.$instalada.'.');
+            }
+
+            return $this->falhar($manifesto, 'execucao_divergente', $erro, registrar: true);
         }
 
         $estado = $this->lerEstado();
 
-        if (! $forcar && ! $apenasVerificar
-            && ($estado['falha']['zip_sha256'] ?? null) === $manifesto['zip_sha256']
-            && time() - (int) ($estado['falha']['ts'] ?? 0) < self::ESPERA_APOS_FALHA_SEGUNDOS) {
-            return $this->resultado('aguardando', 'Última tentativa falhou ('.($estado['falha']['motivo'] ?? '').'); nova tentativa em até 6 horas.');
+        if ($this->deveEsperarBackoff($estado, $manifesto, $forcar, $apenasVerificar)) {
+            return $this->resultado('aguardando', 'Última tentativa falhou ('.($estado['falha']['motivo'] ?? '').'); nova tentativa em até 6 horas (--force para tentar agora).');
         }
 
         $zip = $this->gatewayRoot().DIRECTORY_SEPARATOR.$manifesto['zip'];
@@ -174,17 +186,18 @@ final class GatewayDepsUpgrader
             return $this->falhar($manifesto, 'node_incompativel', $node['mensagem'], registrar: ! $apenasVerificar);
         }
 
-        $livre = @disk_free_space($this->gatewayRoot());
+        $livre = array_key_exists('espacoLivre', $this->opcoes)
+            ? $this->opcoes['espacoLivre']
+            : @disk_free_space($this->gatewayRoot());
 
-        if ($livre !== false && $livre < self::ESPACO_MINIMO_BYTES) {
-            return $this->falhar($manifesto, 'sem_espaco', 'Espaço em disco insuficiente para atualizar o gateway ('.round($livre / 1048576).' MB livres).', registrar: ! $apenasVerificar);
+        if ($livre !== false && $livre !== null && (int) $livre < self::ESPACO_MINIMO_BYTES) {
+            return $this->falhar($manifesto, 'sem_espaco', 'Espaço em disco insuficiente para atualizar o gateway ('.round(((int) $livre) / 1048576).' MB livres).', registrar: ! $apenasVerificar);
         }
 
         if ($apenasVerificar) {
             return $this->resultado('pronto', 'Verificações ok (Node '.$node['versao'].'); atualização pode ser aplicada.');
         }
 
-        $config = $this->configGateway();
         $executando = $this->gatewayAtivo($config['port']);
         $sessoes = $this->sessoesComCredenciais();
         $conectadasAntes = [];
@@ -202,7 +215,7 @@ final class GatewayDepsUpgrader
 
         try {
             $this->prepararStaging($zip, $manifesto);
-            $this->testarGatewayNovo($node['executavel']);
+            $this->testarGatewayNovo($node['executavel'], $manifesto);
         } catch (\Throwable $e) {
             return $this->falhar($manifesto, 'validacao_falhou', $e->getMessage());
         }
@@ -211,41 +224,34 @@ final class GatewayDepsUpgrader
             $this->parar($config['port']);
 
             if ($this->gatewayAtivo($config['port'], tentativas: 3)) {
-                // Processo antigo nao encerrou (ex.: iniciado por outro usuario/elevado). Nada foi alterado.
-                $this->log('Adiado', 'gateway antigo continua ativo; atualizacao fica pendente');
+                $this->log('Adiado', 'gateway antigo continua ativo; codigo vivo e node_modules nao foram alterados');
 
-                return $this->resultado('adiado', 'Não foi possível parar o gateway em execução; a atualização será retomada no próximo início do gateway.');
+                return $this->resultado('adiado', 'Não foi possível parar o gateway em execução; a atualização será retomada no próximo início (sem espera de 6 horas).');
             }
         }
 
         try {
-            $this->trocarNodeModules();
+            $this->trocarCodigoENodeModules();
         } catch (\Throwable $e) {
             $this->reverter($config, $executando, $sessoes);
 
             return $this->falhar($manifesto, 'troca_falhou', $e->getMessage());
         }
 
-        if (! $executando) {
-            $this->registrarSucesso($manifesto);
-            $this->limparBackupsAntigos();
-
-            return $this->resultado('atualizado', 'Gateway WhatsApp atualizado para o Baileys '.$manifesto['baileys'].' (gateway estava parado; iniciará sob demanda).');
-        }
-
-        $erro = $this->iniciarEVerificar($config, $conectadasAntes);
+        $erro = $this->iniciarEVerificar($config, $conectadasAntes, $manifesto);
 
         if ($erro !== null) {
             $this->log('Falha', $erro.' — revertendo');
-            $this->reverter($config, true, $sessoes);
+            $this->reverter($config, $executando, $sessoes);
 
             return $this->falhar($manifesto, 'revertido', $erro);
         }
 
-        $this->registrarSucesso($manifesto);
+        $this->limparIncoming();
+        $this->registrarSucesso($manifesto, executado: true);
         $this->limparBackupsAntigos();
 
-        return $this->resultado('atualizado', 'Gateway WhatsApp atualizado para o Baileys '.$manifesto['baileys'].' (sessões preservadas).');
+        return $this->resultado('atualizado', 'Gateway WhatsApp executando Baileys '.$manifesto['baileys'].' (sessões preservadas).');
     }
 
     // --------------------------------------------------------- manifesto
@@ -533,18 +539,36 @@ final class GatewayDepsUpgrader
             throw new \RuntimeException('Baileys extraído não confere com o manifesto ('.$manifesto['baileys'].').');
         }
 
-        foreach (['index.js', 'package.json'] as $arquivo) {
-            if (! @copy($this->gatewayRoot().DIRECTORY_SEPARATOR.$arquivo, $staging.DIRECTORY_SEPARATOR.$arquivo)) {
+        foreach (GatewayUpdateLayout::CODIGO_VIVO as $arquivo) {
+            $origem = $this->arquivoCodigoNovo($arquivo);
+
+            if (! is_file($origem)) {
+                if ($arquivo === 'package-lock.json') {
+                    continue;
+                }
+
+                throw new \RuntimeException('Arquivo '.$arquivo.' ausente para o teste do gateway.');
+            }
+
+            if (! @copy($origem, $staging.DIRECTORY_SEPARATOR.$arquivo)) {
                 throw new \RuntimeException('Falha ao preparar '.$arquivo.' para o teste.');
             }
         }
     }
 
     /**
-     * Sobe o index.js atual com o node_modules novo numa porta livre, com sessoes VAZIAS, e espera /health.
+     * Sobe o index.js NOVO com o node_modules novo numa porta livre, com sessoes VAZIAS, e espera /health.
+     *
+     * @param  array{baileys: string}  $manifesto
      */
-    private function testarGatewayNovo(string $node): void
+    private function testarGatewayNovo(string $node, array $manifesto): void
     {
+        if ($this->opcoes['pularTeste'] ?? false) {
+            $this->log('Teste', 'pulado (opção de teste)');
+
+            return;
+        }
+
         $staging = $this->stagingDir();
         $porta = $this->portaLivre();
         $sessoesVazias = $staging.DIRECTORY_SEPARATOR.'sessions-teste';
@@ -566,12 +590,11 @@ final class GatewayDepsUpgrader
             throw new \RuntimeException('index.js com erro de sintaxe: '.mb_substr(trim($check->getErrorOutput()), 0, 300));
         }
 
-        $p = new Process([$node, 'index.js'], $staging, [
-            'ERP_WHATSAPP_CONFIG' => $cfg,
-            'NODE_OPTIONS' => '--dns-result-order=ipv4first',
-            // O LOG_LEVEL do .env do Laravel (ex.: "warning") vaza pelo Process e quebra o pino do gateway.
-            'LOG_LEVEL' => 'warn',
-        ]);
+        $env = WhatsAppGatewayManager::gatewayChildEnv();
+        $env['ERP_WHATSAPP_CONFIG'] = $cfg;
+        $env['LOG_LEVEL'] = 'warning';
+
+        $p = new Process([$node, 'index.js'], $staging, $env);
         $p->setTimeout(null);
         $p->start();
 
@@ -587,7 +610,15 @@ final class GatewayDepsUpgrader
                     $r = Http::timeout(2)->get('http://127.0.0.1:'.$porta.'/health');
 
                     if ($r->successful() && ($r->json('ok') === true)) {
-                        $this->log('Teste', 'gateway novo respondeu /health na porta '.$porta);
+                        $baileys = (string) $r->json('baileys', '');
+
+                        if ($baileys !== $manifesto['baileys']) {
+                            throw new \RuntimeException(
+                                'Health do teste reportou Baileys '.($baileys !== '' ? $baileys : '(vazio)').', esperado '.$manifesto['baileys'].'.'
+                            );
+                        }
+
+                        $this->log('Teste', 'gateway novo respondeu /health baileys='.$baileys.' node='.(string) $r->json('node', ''));
 
                         return;
                     }
@@ -613,7 +644,7 @@ final class GatewayDepsUpgrader
 
     // ------------------------------------------------------------- troca
 
-    private function trocarNodeModules(): void
+    private function trocarCodigoENodeModules(): void
     {
         $vivo = $this->gatewayRoot().DIRECTORY_SEPARATOR.'node_modules';
         $guardado = $this->backupAtual.DIRECTORY_SEPARATOR.'node_modules';
@@ -630,19 +661,39 @@ final class GatewayDepsUpgrader
 
             throw new \RuntimeException('Não foi possível ativar o node_modules novo.');
         }
+
+        foreach (GatewayUpdateLayout::CODIGO_VIVO as $arquivo) {
+            $origem = $this->stagingDir().DIRECTORY_SEPARATOR.$arquivo;
+
+            if (! is_file($origem)) {
+                continue;
+            }
+
+            $destino = $this->gatewayRoot().DIRECTORY_SEPARATOR.$arquivo;
+
+            if (! @copy($origem, $destino)) {
+                throw new \RuntimeException('Não foi possível ativar '.$arquivo.' novo.');
+            }
+        }
     }
 
     /**
      * @param  array{port: int, key: string}  $config
      * @param  list<string>  $conectadasAntes
+     * @param  array{baileys: string}  $manifesto
      */
-    private function iniciarEVerificar(array $config, array $conectadasAntes): ?string
+    private function iniciarEVerificar(array $config, array $conectadasAntes, array $manifesto): ?string
     {
         if (! $this->iniciar()) {
             return 'Gateway não iniciou com o Baileys novo.';
         }
 
         $config = $this->configGateway();
+        $healthErro = $this->aguardarHealthEsperado($config, $manifesto);
+
+        if ($healthErro !== null) {
+            return $healthErro;
+        }
 
         $limite = (int) ($this->opcoes['esperaSessao'] ?? self::ESPERA_SESSAO_SEGUNDOS);
         $pendentes = $conectadasAntes;
@@ -690,6 +741,15 @@ final class GatewayDepsUpgrader
                 }
 
                 File::deleteDirectory($falhou);
+            }
+
+            foreach (GatewayUpdateLayout::CODIGO_VIVO as $arquivo) {
+                $copia = $this->backupAtual.DIRECTORY_SEPARATOR.$arquivo;
+                $destino = $this->gatewayRoot().DIRECTORY_SEPARATOR.$arquivo;
+
+                if (is_file($copia) && ! @copy($copia, $destino)) {
+                    $this->log('Rollback', 'FALHOU ao restaurar '.$arquivo);
+                }
             }
 
             // Sessoes: restaura apenas o que sumiu (ex.: 401 -> quarentena). Nunca sobrescreve sessao existente.
@@ -817,6 +877,160 @@ final class GatewayDepsUpgrader
         return $ids;
     }
 
+    /**
+     * @param  array<string, mixed>  $estado
+     * @param  array{zip_sha256: string}  $manifesto
+     */
+    private function deveEsperarBackoff(array $estado, array $manifesto, bool $forcar, bool $apenasVerificar): bool
+    {
+        if ($forcar || $apenasVerificar || ($this->opcoes['ignorarEspera'] ?? false)) {
+            return false;
+        }
+
+        $falha = $estado['falha'] ?? null;
+
+        if (! is_array($falha)) {
+            return false;
+        }
+
+        if (($falha['zip_sha256'] ?? null) !== $manifesto['zip_sha256']) {
+            return false;
+        }
+
+        if ((string) ($falha['erp_versao'] ?? '') !== $this->versaoErp()) {
+            return false;
+        }
+
+        return time() - (int) ($falha['ts'] ?? 0) < self::ESPERA_APOS_FALHA_SEGUNDOS;
+    }
+
+    private function temIncoming(): bool
+    {
+        $dir = $this->incomingDir();
+
+        return is_file($dir.DIRECTORY_SEPARATOR.'index.js') || is_file($dir.DIRECTORY_SEPARATOR.'package.json');
+    }
+
+    private function incomingDir(): string
+    {
+        return $this->gatewayRoot().DIRECTORY_SEPARATOR.GatewayUpdateLayout::INCOMING_DIR;
+    }
+
+    private function arquivoCodigoNovo(string $arquivo): string
+    {
+        $incoming = $this->incomingDir().DIRECTORY_SEPARATOR.$arquivo;
+
+        if (is_file($incoming)) {
+            return $incoming;
+        }
+
+        return $this->gatewayRoot().DIRECTORY_SEPARATOR.$arquivo;
+    }
+
+    private function limparIncoming(): void
+    {
+        try {
+            File::deleteDirectory($this->incomingDir());
+        } catch (\Throwable) {
+        }
+    }
+
+    /**
+     * @param  array{baileys: string}  $manifesto
+     * @param  array{port: int, key: string}  $config
+     * @param  list<string>  $conectadasAntes
+     */
+    private function confirmarVersaoExecutada(array $manifesto, array $config, array $conectadasAntes): ?string
+    {
+        if ($this->gatewayAtivo($config['port'])) {
+            $info = $this->healthInfo($config);
+
+            if ((string) ($info['baileys'] ?? '') === $manifesto['baileys']) {
+                return null;
+            }
+
+            $this->parar($config['port']);
+
+            if ($this->gatewayAtivo($config['port'], tentativas: 3)) {
+                return 'Processo antigo continua ativo; versão em execução '.$this->resumoHealth($info).'.';
+            }
+        }
+
+        return $this->iniciarEVerificar($config, $conectadasAntes, $manifesto);
+    }
+
+    /**
+     * @param  array{port: int, key: string}  $config
+     * @param  array{baileys: string}  $manifesto
+     */
+    private function aguardarHealthEsperado(array $config, array $manifesto): ?string
+    {
+        $ultimo = null;
+
+        for ($i = 0; $i < 20; $i++) {
+            if ($i > 0) {
+                usleep(400_000);
+            }
+
+            $info = $this->healthInfo($config);
+            $ultimo = $info;
+
+            if ((string) ($info['baileys'] ?? '') === $manifesto['baileys'] && ($info['ok'] ?? false) === true) {
+                $this->log('Health', 'baileys='.$info['baileys'].' node='.($info['node'] ?? '').' gateway='.($info['gateway'] ?? ''));
+
+                return null;
+            }
+        }
+
+        return 'Versão em execução não confere com o pacote (esperado Baileys '.$manifesto['baileys'].', obtido '.$this->resumoHealth($ultimo).').';
+    }
+
+    /**
+     * @param  array{port: int, key: string}  $config
+     * @return array<string, mixed>
+     */
+    private function healthInfo(array $config): array
+    {
+        if (isset($this->opcoes['healthInfo']) && is_callable($this->opcoes['healthInfo'])) {
+            $raw = ($this->opcoes['healthInfo'])($config);
+
+            return is_array($raw) ? $raw : [];
+        }
+
+        try {
+            $r = Http::timeout(2)->acceptJson()->get('http://127.0.0.1:'.$config['port'].'/health');
+
+            if (! $r->successful()) {
+                return [];
+            }
+
+            $json = $r->json();
+
+            return is_array($json) ? $json : [];
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $info
+     */
+    private function resumoHealth(?array $info): string
+    {
+        if ($info === null || $info === []) {
+            return 'sem /health';
+        }
+
+        $baileys = (string) ($info['baileys'] ?? '');
+
+        return $baileys !== '' ? $baileys : 'health sem baileys';
+    }
+
+    private function versaoErp(): string
+    {
+        return (string) ($this->opcoes['erpVersao'] ?? config('unitec.versao', ''));
+    }
+
     // ----------------------------------------------------------- estado
 
     /**
@@ -829,7 +1043,13 @@ final class GatewayDepsUpgrader
 
         if ($registrar) {
             $estado = $this->lerEstado();
-            $estado['falha'] = ['zip_sha256' => $manifesto['zip_sha256'], 'ts' => time(), 'motivo' => $motivo, 'resultado' => $resultado];
+            $estado['falha'] = [
+                'zip_sha256' => $manifesto['zip_sha256'],
+                'ts' => time(),
+                'motivo' => $motivo,
+                'resultado' => $resultado,
+                'erp_versao' => $this->versaoErp(),
+            ];
             $this->gravarEstado($estado);
         }
 
@@ -839,14 +1059,16 @@ final class GatewayDepsUpgrader
     /**
      * @param  array{baileys: string}  $manifesto
      */
-    private function registrarSucesso(array $manifesto): void
+    private function registrarSucesso(array $manifesto, bool $executado = false): void
     {
         $this->gravarEstado([
             'baileys' => $manifesto['baileys'],
             'atualizado_em' => date('c'),
             'backup' => $this->backupAtual,
+            'executado' => $executado,
+            'erp_versao' => $this->versaoErp(),
         ]);
-        $this->log('Concluido', 'baileys='.$manifesto['baileys'].' backup='.$this->backupAtual);
+        $this->log('Concluido', 'baileys='.$manifesto['baileys'].' executado='.($executado ? 'sim' : 'nao').' backup='.$this->backupAtual);
     }
 
     /**

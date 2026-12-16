@@ -8,6 +8,7 @@ use App\Support\Erp\ErpUpdateService;
 use App\Support\Erp\License\LicencaRemotaService;
 use App\Support\Erp\Node\NodeRole;
 use App\Support\Erp\Printing\DeviceServiceLauncher;
+use App\Support\Erp\WhatsApp\GatewayUpdateLayout;
 use App\Support\Erp\WindowsSafeFilesystem;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
@@ -325,8 +326,7 @@ final class AtualizacaoApplyService
                 );
             }
 
-            // Gateway WhatsApp (Baileys): dependencias vem em gateway-deps.zip (node_modules nunca vai solto).
-            // Etapa NAO critica: com backup/rollback proprios; qualquer falha so e registrada e o ERP segue.
+            // Gateway WhatsApp: zip padronizado (gateway-deps.zip). Etapa NÃO crítica: o ERP conclui mesmo se falhar.
             $this->etapa = 'WhatsApp';
             self::writeProgress($appPath, [
                 'state' => 'finalizing',
@@ -337,10 +337,26 @@ final class AtualizacaoApplyService
             ]);
             AtualizacaoLog::line('WhatsApp', 'inicio gateway-upgrade', $appPath);
             try {
-                $this->runCliArtisan($appPath, 'unitec:whatsapp-gateway-upgrade');
-                AtualizacaoLog::line('WhatsApp', 'ok', $appPath);
+                $saida = $this->runCliArtisanCapture($appPath, 'unitec:whatsapp-gateway-upgrade --apply');
+                $linha = trim($saida['stdout'] !== '' ? $saida['stdout'] : $saida['stderr']);
+                $resultado = 'desconhecido';
+
+                if (preg_match('/\[([a-z_]+)\]/u', $linha, $m) === 1) {
+                    $resultado = $m[1];
+                }
+
+                if ($saida['code'] === 0 && $resultado === 'atualizado') {
+                    AtualizacaoLog::line('WhatsApp', 'atualizado — '.$linha, $appPath);
+                } else {
+                    AtualizacaoLog::line(
+                        'WhatsApp',
+                        'NAO atualizado (nao critico) resultado='.$resultado
+                        .' exit='.$saida['code'].' — '.$linha,
+                        $appPath,
+                    );
+                }
             } catch (\Throwable $e) {
-                AtualizacaoLog::line('WhatsApp', 'nao critico — '.$e->getMessage(), $appPath);
+                AtualizacaoLog::line('WhatsApp', 'NAO atualizado (nao critico) — '.$e->getMessage(), $appPath);
             }
 
             // Servidor: so agora publica a versao para as estacoes (arquivos + banco + runtime + health OK).
@@ -603,7 +619,10 @@ final class AtualizacaoApplyService
             $item = $entry['item'];
             $relative = $entry['relative'];
             $full = $item->getPathname();
-            $dest = $targetRoot.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relative);
+            $relativeDest = GatewayUpdateLayout::devePreservarCodigoVivo($relative, $targetRoot)
+                ? GatewayUpdateLayout::incomingRelative(basename($relative))
+                : $relative;
+            $dest = $targetRoot.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relativeDest);
 
             File::ensureDirectoryExists(dirname($dest));
             if (! @copy($full, $dest)) {
@@ -1815,6 +1834,41 @@ final class AtualizacaoApplyService
         $php = $this->resolvePhp($appPath);
         $command = '"'.$php.'" artisan '.$artisanArgs;
         $this->runShell($command, $appPath);
+    }
+
+    /**
+     * @return array{code: int, stdout: string, stderr: string}
+     */
+    private function runCliArtisanCapture(string $appPath, string $artisanArgs): array
+    {
+        $php = $this->resolvePhp($appPath);
+        $command = '"'.$php.'" artisan '.$artisanArgs;
+        $descriptor = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $proc = proc_open($command, $descriptor, $pipes, $appPath);
+        if (! is_resource($proc)) {
+            throw new RuntimeException('Nao foi possivel executar: '.$command);
+        }
+
+        fclose($pipes[0]);
+        $stdout = stream_get_contents($pipes[1]) ?: '';
+        $stderr = stream_get_contents($pipes[2]) ?: '';
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($proc);
+
+        AtualizacaoLog::line(
+            'Shell',
+            'exit='.$code.' cmd='.mb_substr($command, 0, 160)
+            .' stdout='.mb_substr(trim($stdout), 0, 240)
+            .' stderr='.mb_substr(trim($stderr), 0, 200),
+            $appPath,
+        );
+
+        return ['code' => $code, 'stdout' => $stdout, 'stderr' => $stderr];
     }
 
     private function runShell(string $command, string $cwd): void
