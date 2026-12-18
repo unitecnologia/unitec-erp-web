@@ -64,6 +64,14 @@ trait ManagesPdvVenda
     /** @var array<string, bool> */
     protected array $pdvExisteTaxaMemo = [];
 
+    /** Cronômetro do fechamento com NFC-e (só durante o request; não vai para o snapshot). */
+    protected ?\App\Support\Fiscal\NfceTransmissaoTempos $pdvNfceTempos = null;
+
+    protected string $pdvNfceTemposEtapaFinal = 'validacoes_pdv';
+
+    /** @var array<string, int|string|bool|null> */
+    protected array $pdvNfceTemposContexto = [];
+
     /** @var array<int, array<string, mixed>> */
     public array $cupomItens = [];
 
@@ -3537,6 +3545,69 @@ trait ManagesPdvVenda
         ?callable $imprimir,
         bool $askPrintAfter = false,
     ): void {
+        if (! $fiscal || blank($nfceOperacao)) {
+            $this->executarConclusaoVendaFinalizada($fiscal, $nfceOperacao, $tituloNotificacao, $imprimir, $askPrintAfter);
+
+            return;
+        }
+
+        $this->pdvNfceTempos = new \App\Support\Fiscal\NfceTransmissaoTempos();
+        $this->pdvNfceTemposEtapaFinal = 'validacoes_pdv';
+        $this->pdvNfceTemposContexto = [
+            'operacao' => (string) $nfceOperacao,
+            'itens' => count($this->cupomItens),
+            'resultado' => 'nao_finalizada',
+        ];
+
+        try {
+            $this->executarConclusaoVendaFinalizada($fiscal, $nfceOperacao, $tituloNotificacao, $imprimir, $askPrintAfter);
+        } finally {
+            $this->pdvNfceTempos->marcar($this->pdvNfceTemposEtapaFinal);
+            $this->pdvNfceTempos->registrar($this->pdvNfceTemposContexto);
+            $this->pdvNfceTempos = null;
+            $this->pdvNfceTemposContexto = [];
+        }
+    }
+
+    private function marcarTemposNfce(string $resultado, ?\App\Models\PdvVendaNfce $nfce, ?\Throwable $erro = null): void
+    {
+        if ($this->pdvNfceTempos === null) {
+            return;
+        }
+
+        $this->pdvNfceTempos->marcar($this->pdvNfceTempos->etapaFiscalAtual());
+        $this->pdvNfceTemposEtapaFinal = 'preparar_resposta';
+        $this->pdvNfceTemposContexto['resultado'] = $resultado;
+
+        $pdvVendaId = (int) ($this->pdvNfceTemposContexto['pdv_venda_id'] ?? 0);
+        if ($nfce === null && $pdvVendaId > 0) {
+            $nfce = \App\Models\PdvVendaNfce::query()->where('pdv_venda_id', $pdvVendaId)->first(['id', 'status']);
+        }
+
+        if ($nfce !== null) {
+            $this->pdvNfceTemposContexto['nfce_id'] = (int) $nfce->id;
+            $this->pdvNfceTemposContexto['status'] = (string) $nfce->status;
+        }
+
+        if ($erro !== null) {
+            $this->pdvNfceTemposContexto['erro'] = class_basename($erro);
+
+            if ($erro instanceof FiscalEngineException && filled($erro->sefazCodigo)) {
+                $this->pdvNfceTemposContexto['cstat'] = (string) $erro->sefazCodigo;
+            }
+        }
+    }
+
+    /**
+     * @param  (callable(int): void)|null  $imprimir
+     */
+    private function executarConclusaoVendaFinalizada(
+        bool $fiscal,
+        ?string $nfceOperacao,
+        string $tituloNotificacao,
+        ?callable $imprimir,
+        bool $askPrintAfter,
+    ): void {
         $formaPagamento = $this->resolveFormaPagamentoPrincipal();
         $observacoes = trim($this->finalizarForm['informacoes_adicionais'] ?? '');
         $cpfNota = trim($this->finalizarForm['cpf_nota'] ?? '');
@@ -3600,6 +3671,9 @@ trait ManagesPdvVenda
 
             return;
         }
+
+        $this->pdvNfceTempos?->marcar('validacoes_pdv');
+        $this->pdvNfceTemposEtapaFinal = 'transacao_venda';
 
         try {
             DB::transaction(function () use ($fiscal, $nfceOperacao, $formaPagamento, $total, $subtotal, $desconto, $acrescimo, $observacoes, $cpfNota, $troco, $dinheiro, &$vendaId, &$contasReceberCriadas): void {
@@ -3840,6 +3914,9 @@ trait ManagesPdvVenda
             $vendaId = $venda->id;
         });
         } catch (\Throwable $e) {
+            $this->pdvNfceTemposContexto['resultado'] = 'falha_venda';
+            $this->pdvNfceTemposContexto['erro'] = class_basename($e);
+
             $this->dispatch('erp-pdv-hide-fiscal-progress');
 
             Notification::make()
@@ -3851,6 +3928,10 @@ trait ManagesPdvVenda
 
             return;
         }
+
+        $this->pdvNfceTempos?->marcar('transacao_venda');
+        $this->pdvNfceTemposEtapaFinal = 'recarregar_venda';
+        $this->pdvNfceTemposContexto['pdv_venda_id'] = (int) $vendaId;
 
         $this->persistirPdvUltimoResumoVenda(
             $total,
@@ -3870,23 +3951,19 @@ trait ManagesPdvVenda
                     ->find($vendaId);
 
                 if ($vendaFiscal) {
-                    $onProgress = \App\Support\Fiscal\FiscalTransmitProgressBridge::forLivewire(
-                        $this,
-                        'erpPdvFiscalProgress',
-                        '__erpPdvSetFiscalStep',
-                    );
-
                     $nfce = (new PdvVendaNfceService())->registrar(
                         $vendaFiscal,
                         $this->pdvConfig()->empresa(),
                         (string) $nfceOperacao,
-                        $onProgress,
+                        $this->pdvNfceTempos?->progresso(),
                     );
                     $nfceSimulada = $nfce->simulada;
                     // Só "concluída" com autorização SEFAZ (ou simulada). Pendente/rejeitada/contingência = mensagem curta.
                     $nfceContingencia = ! $nfce->simulada && $nfce->status !== \App\Models\PdvVendaNfce::STATUS_AUTORIZADA;
+                    $this->marcarTemposNfce('emitida', $nfce);
                 }
             } catch (FiscalEngineException $e) {
+                $this->marcarTemposNfce('pendente', null, $e);
                 $this->dispatch('erp-pdv-hide-fiscal-progress');
                 $this->avancarNumeroNfceAposDuplicidade($e);
 
@@ -3900,6 +3977,7 @@ trait ManagesPdvVenda
 
                 return;
             } catch (\Throwable $e) {
+                $this->marcarTemposNfce('pendente', null, $e);
                 $this->dispatch('erp-pdv-hide-fiscal-progress');
 
                 $this->encerrarEsperaAtivaAposVenda($vendaId ? (int) $vendaId : null);

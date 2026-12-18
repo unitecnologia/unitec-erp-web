@@ -415,8 +415,9 @@ final class PdvDavCupomLayout
 
     /**
      * Linhas do item (Font A).
-     * 80mm: COD+DESC e valores na mesma linha (com quebra da descrição).
+     * 80mm: COD+DESC e valores na mesma linha.
      * 58mm: descrição em linhas próprias + valores alinhados à direita (sem sobrepor).
+     * Com $descricaoCompleta, a descrição pode ocupar linhas extras; sem isso, fica abreviada.
      *
      * @return list<string>
      */
@@ -447,6 +448,7 @@ final class PdvDavCupomLayout
                 $vlUni,
                 $ajuste,
                 $total,
+                $descricaoCompleta,
             );
         }
 
@@ -498,11 +500,19 @@ final class PdvDavCupomLayout
         string $vlUni,
         string $ajuste,
         string $total,
+        bool $descricaoCompleta = false,
     ): array {
         $titulo = rtrim($codigoCol.' '.$desc);
         $lines = [];
-        foreach (self::wrapText($titulo, $w) as $pedaco) {
-            $lines[] = $pedaco;
+        if (! $descricaoCompleta) {
+            if (mb_strlen($titulo) > $w) {
+                $titulo = mb_substr($titulo, 0, max(1, $w - 1)).'.';
+            }
+            $lines[] = $titulo;
+        } else {
+            foreach (self::wrapText($titulo, $w) as $pedaco) {
+                $lines[] = $pedaco;
+            }
         }
 
         $bloco = self::itemValuesBlock($qtdLabel, $und, $vlUni, $ajuste, $total, wide: false);

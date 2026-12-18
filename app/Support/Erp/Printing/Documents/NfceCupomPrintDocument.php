@@ -5,6 +5,7 @@ namespace App\Support\Erp\Printing\Documents;
 use App\Models\Empresa;
 use App\Models\PdvVenda;
 use App\Support\Erp\Fiscal\IbptLookupService;
+use App\Support\Erp\Pdv\PdvConfig;
 use App\Support\Erp\Pdv\PdvDavCupomLayout;
 use App\Support\Erp\Pdv\PdvFinalizarOperacao;
 use App\Support\Erp\Pdv\PdvNfceSimuladaService;
@@ -151,8 +152,9 @@ final class NfceCupomPrintDocument implements PrintDocument
 
         $itens = $venda->itens->values();
         $ultimo = $itens->count() - 1;
+        $descricaoCompleta = PdvConfig::make($this->empresa)->nfceDescricaoCompleta();
         foreach ($itens as $index => $item) {
-            foreach (PdvDavCupomLayout::formatItemLines($item, $w, true) as $linha) {
+            foreach (PdvDavCupomLayout::formatItemLines($item, $w, $descricaoCompleta) as $linha) {
                 $p->textRaw(EscPosCharset::encode($linha)."\n");
             }
             if ($index < $ultimo) {

@@ -44,6 +44,7 @@ class NfceCupomReportService
             operacao: (string) ($venda->nfce_operacao ?? PdvFinalizarOperacao::NFCE_TRANSMITIR),
             copias: 1,
             autoPrint: false,
+            charsPerLine: PdvConfig::make($empresa)->larguraBobinaChars(),
         );
     }
 

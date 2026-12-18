@@ -55,6 +55,7 @@ final class PdvNfceSimuladaService
             : null;
         $vendedorNome = trim((string) ($venda->vendedor_nome ?: $venda->vendedor?->nome ?: ''));
         $itemHeaderLines = PdvDavCupomLayout::itemHeaderLines($w);
+        $descricaoCompleta = PdvConfig::make($empresa)->nfceDescricaoCompleta();
 
         $data = [
             'venda' => $venda,
@@ -100,7 +101,7 @@ final class PdvNfceSimuladaService
             'itemHeader' => $itemHeaderLines[0] ?? PdvDavCupomLayout::itemHeaderLine($w),
             'itemHeaderLines' => $itemHeaderLines,
             'itemLines' => $venda->itens->map(
-                static fn ($item) => PdvDavCupomLayout::formatItemLines($item, $w, true)
+                static fn ($item) => PdvDavCupomLayout::formatItemLines($item, $w, $descricaoCompleta)
             )->values()->all(),
             'copias' => max(1, min(3, $copias)),
             'autoPrint' => $autoPrint,

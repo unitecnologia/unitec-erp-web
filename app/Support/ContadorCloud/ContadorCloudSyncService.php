@@ -7,12 +7,19 @@ use App\Models\ContadorCloudSyncLog;
 use App\Models\Empresa;
 use App\Models\Nfe;
 use App\Models\PdvVendaNfce;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 final class ContadorCloudSyncService
 {
     /** Tentativas automáticas antes de deixar só o reenvio manual. */
     private const MAX_AUTO_ATTEMPTS = 60;
+
+    /** Trava de envio por registro: maior que o timeout HTTP do portal; expira sozinha se o processo morrer. */
+    private const TRAVA_ENVIO_SEGUNDOS = 300;
+
+    private const TRAVA_FILA_SEGUNDOS = 30;
 
     public function __construct(
         private readonly ContadorCloudDocumentPayloadBuilder $payloadBuilder = new ContadorCloudDocumentPayloadBuilder(),
@@ -38,26 +45,18 @@ final class ContadorCloudSyncService
             unset($documento['xml_base64']);
         }
 
-        $chave = (string) ($documento['chave'] ?? '');
-        $evento = (string) ($documento['evento'] ?? ContadorCloudDocumentPayloadBuilder::EVENTO_AUTORIZADO);
+        $log = $this->registrarNaFila($empresa, $documento, $force);
 
-        if ($chave !== '' && ! $force && $this->jaRegistrado($empresa, $chave, $evento)) {
-            return null;
-        }
-
-        // Reenvio forçado (ex.: canceladas sem valorTotal): marca o envio anterior para não bloquear.
-        if ($force && $chave !== '') {
-            $this->marcarSuperseded($empresa, $chave, $evento);
-        }
-
-        if (! $immediate) {
-            return $this->criarPendente($empresa, $documento);
+        if ($log === null || ! $immediate) {
+            return $log;
         }
 
         $payload = $this->payloadBuilder->buildEnvelope($config, $documento);
-        $log = $this->enviar($empresa, $config, $documento, $payload, agendarRetrySeFalhar: true);
 
-        return $log;
+        return $this->comTravaDoRegistro(
+            $log,
+            fn (): ContadorCloudSyncLog => $this->enviar($empresa, $config, $documento, $payload, $log, agendarRetrySeFalhar: true),
+        ) ?? $log;
     }
 
     /**
@@ -66,6 +65,26 @@ final class ContadorCloudSyncService
     public static function agendarRetryAutomatico(?int $empresaId = null, int $limit = 100): void
     {
         ContadorCloudProcessPendingJob::dispatch(max(0, (int) $empresaId), $limit)->afterResponse();
+    }
+
+    /**
+     * Envia só este registro da fila depois que a resposta HTTP já foi entregue.
+     * Falha fica para o reenvio agendado (contador-cloud:retry).
+     */
+    public static function agendarEnvioRegistro(ContadorCloudSyncLog $log): void
+    {
+        ContadorCloudProcessPendingJob::dispatch((int) $log->empresa_id, 1, (int) $log->id)->afterResponse();
+    }
+
+    public function processarRegistro(int $logId): ?ContadorCloudSyncLog
+    {
+        $log = ContadorCloudSyncLog::query()->find($logId);
+
+        if ($log === null) {
+            return null;
+        }
+
+        return $this->retryComTrava($log, somenteRetentavel: true) ?? $log;
     }
 
     /**
@@ -105,9 +124,11 @@ final class ContadorCloudSyncService
         $ignorados = 0;
 
         foreach ($query->get() as $log) {
-            $resultado = $this->retry($log);
+            $resultado = $this->retryComTrava($log, somenteRetentavel: true);
 
-            if ($resultado->status === ContadorCloudSyncLog::STATUS_SENT) {
+            if ($resultado === null) {
+                $ignorados++;
+            } elseif ($resultado->status === ContadorCloudSyncLog::STATUS_SENT) {
                 $enviados++;
             } elseif ($resultado->status === ContadorCloudSyncLog::STATUS_SKIPPED) {
                 $ignorados++;
@@ -120,6 +141,55 @@ final class ContadorCloudSyncService
     }
 
     public function retry(ContadorCloudSyncLog $log): ContadorCloudSyncLog
+    {
+        return $this->retryComTrava($log, somenteRetentavel: false) ?? $log;
+    }
+
+    /**
+     * null = outro processo está enviando este registro agora (nada foi feito).
+     * Com somenteRetentavel, relê o status após a trava: registro já enviado/ignorado não sai de novo.
+     */
+    private function retryComTrava(ContadorCloudSyncLog $log, bool $somenteRetentavel): ?ContadorCloudSyncLog
+    {
+        return $this->comTravaDoRegistro($log, function () use ($log, $somenteRetentavel): ContadorCloudSyncLog {
+            $log->refresh();
+
+            if ($somenteRetentavel && ! $this->retentavel($log)) {
+                return $log;
+            }
+
+            return $this->retryLiberado($log);
+        });
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T|null
+     */
+    private function comTravaDoRegistro(ContadorCloudSyncLog $log, callable $callback): mixed
+    {
+        $lock = Cache::lock('contador-cloud:sync-log:'.$log->id, self::TRAVA_ENVIO_SEGUNDOS);
+
+        if (! $lock->get()) {
+            return null;
+        }
+
+        try {
+            return $callback();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function retentavel(ContadorCloudSyncLog $log): bool
+    {
+        return $log->status === ContadorCloudSyncLog::STATUS_PENDING
+            || ($log->status === ContadorCloudSyncLog::STATUS_FAILED && (int) $log->attempts < self::MAX_AUTO_ATTEMPTS);
+    }
+
+    private function retryLiberado(ContadorCloudSyncLog $log): ContadorCloudSyncLog
     {
         $empresa = $log->empresa;
 
@@ -277,6 +347,50 @@ final class ContadorCloudSyncService
     }
 
     /**
+     * Grava o documento na fila persistente (uma linha por chave/evento ainda em envio).
+     * A trava por documento impede dois processos de criarem a mesma linha ao mesmo tempo.
+     *
+     * @param  array<string, mixed>  $documento
+     */
+    private function registrarNaFila(Empresa $empresa, array $documento, bool $force): ?ContadorCloudSyncLog
+    {
+        $chave = (string) ($documento['chave'] ?? '');
+        $evento = (string) ($documento['evento'] ?? ContadorCloudDocumentPayloadBuilder::EVENTO_AUTORIZADO);
+
+        $registrar = function () use ($empresa, $documento, $force, $chave, $evento): ?ContadorCloudSyncLog {
+            if ($chave !== '' && ! $force && $this->jaRegistrado($empresa, $chave, $evento)) {
+                return null;
+            }
+
+            // Reenvio forçado (ex.: canceladas sem valorTotal): marca o envio anterior para não bloquear.
+            if ($force && $chave !== '') {
+                $this->marcarSuperseded($empresa, $chave, $evento);
+            }
+
+            return $this->criarPendente($empresa, $documento);
+        };
+
+        if ($chave === '') {
+            return $registrar();
+        }
+
+        $lock = Cache::lock('contador-cloud:fila:'.$empresa->id.':'.$chave.':'.$evento, self::TRAVA_FILA_SEGUNDOS);
+
+        try {
+            $lock->block(5);
+        } catch (LockTimeoutException) {
+            // Sem a trava, a checagem de duplicidade no banco continua valendo; não perde o documento.
+            return $registrar();
+        }
+
+        try {
+            return $registrar();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
      * @param  array<string, mixed>  $documento
      */
     private function criarPendente(Empresa $empresa, array $documento): ContadorCloudSyncLog
@@ -377,16 +491,22 @@ final class ContadorCloudSyncService
         ]);
     }
 
+    /** Enviado, na fila ou em falha ainda coberta pelo reenvio automático (que já leva o mesmo XML). */
     private function jaRegistrado(Empresa $empresa, string $chave, string $evento): bool
     {
         return ContadorCloudSyncLog::query()
             ->where('empresa_id', $empresa->id)
             ->where('chave', $chave)
             ->where('evento', $evento)
-            ->whereIn('status', [
-                ContadorCloudSyncLog::STATUS_SENT,
-                ContadorCloudSyncLog::STATUS_PENDING,
-            ])
+            ->where(function ($q): void {
+                $q->whereIn('status', [
+                    ContadorCloudSyncLog::STATUS_SENT,
+                    ContadorCloudSyncLog::STATUS_PENDING,
+                ])->orWhere(function ($failed): void {
+                    $failed->where('status', ContadorCloudSyncLog::STATUS_FAILED)
+                        ->where('attempts', '<', self::MAX_AUTO_ATTEMPTS);
+                });
+            })
             ->exists();
     }
 
@@ -399,6 +519,7 @@ final class ContadorCloudSyncService
             ->whereIn('status', [
                 ContadorCloudSyncLog::STATUS_SENT,
                 ContadorCloudSyncLog::STATUS_PENDING,
+                ContadorCloudSyncLog::STATUS_FAILED,
             ])
             ->update([
                 'status' => ContadorCloudSyncLog::STATUS_SKIPPED,

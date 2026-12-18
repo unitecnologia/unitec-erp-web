@@ -3,6 +3,7 @@
 namespace App\Support\ContadorCloud;
 
 use App\Models\Compra;
+use App\Models\ContadorCloudSyncLog;
 use App\Models\Empresa;
 use App\Models\Nfe;
 use App\Models\Nfse;
@@ -39,12 +40,7 @@ final class ContadorCloudPortalHookService
             return;
         }
 
-        $nfce->loadMissing('pdvVenda');
-
-        $this->safeDispatch(
-            $empresa,
-            $this->payloadBuilder->fromNfce($nfce, $empresa, ContadorCloudDocumentPayloadBuilder::EVENTO_AUTORIZADO),
-        );
+        $this->enfileirarNfce($nfce, $empresa, ContadorCloudDocumentPayloadBuilder::EVENTO_AUTORIZADO);
     }
 
     public function onNfceCancelada(PdvVendaNfce $nfce, Empresa $empresa): void
@@ -67,12 +63,7 @@ final class ContadorCloudPortalHookService
             return;
         }
 
-        $nfce->loadMissing('pdvVenda');
-
-        $this->safeDispatch(
-            $empresa,
-            $this->payloadBuilder->fromNfce($nfce, $empresa, ContadorCloudDocumentPayloadBuilder::EVENTO_CONTINGENCIA),
-        );
+        $this->enfileirarNfce($nfce, $empresa, ContadorCloudDocumentPayloadBuilder::EVENTO_CONTINGENCIA);
     }
 
     public function onNfeContingencia(Nfe $nfe, Empresa $empresa): void
@@ -137,6 +128,32 @@ final class ContadorCloudPortalHookService
             $empresa,
             $this->payloadBuilder->fromCompra($compra, $empresa),
         );
+    }
+
+    /**
+     * NFC-e emitida: grava o XML na fila persistente e envia ao portal só depois da resposta HTTP,
+     * para o PDV liberar a venda e imprimir sem esperar o portal. Falha fica para contador-cloud:retry.
+     */
+    private function enfileirarNfce(PdvVendaNfce $nfce, Empresa $empresa, string $evento): void
+    {
+        $documento = null;
+
+        try {
+            $nfce->loadMissing('pdvVenda');
+            $documento = $this->payloadBuilder->fromNfce($nfce, $empresa, $evento);
+            $log = $this->syncService->dispatch($empresa, $documento, immediate: false);
+
+            if ($log !== null && $log->status === ContadorCloudSyncLog::STATUS_PENDING) {
+                ContadorCloudSyncService::agendarEnvioRegistro($log);
+            }
+        } catch (\Throwable $exception) {
+            Log::error('Portal do Contador: erro inesperado ao enfileirar NFC-e.', [
+                'empresa_id' => $empresa->id,
+                'nfce_id' => $nfce->id,
+                'evento' => $evento,
+                'message' => $exception->getMessage(),
+            ]);
+        }
     }
 
     /**
