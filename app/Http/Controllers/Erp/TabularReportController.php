@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Empresa;
 use App\Support\Erp\ErpAccess;
 use App\Support\Erp\Reports\Tabular\ChartableTabularReport;
+use App\Support\Erp\Reports\Tabular\Definitions\HistoricoVendasReport;
 use App\Support\Erp\Reports\Tabular\ExpandableTabularReport;
 use App\Support\Erp\Reports\Tabular\ReportRegistry;
 use App\Support\Erp\Reports\Tabular\TabularReportDefinition;
@@ -46,6 +47,19 @@ class TabularReportController extends Controller
         // Exportações do fluxo "gerar explícito" exigem ?gerar=1 (evita PDF/CSV da abertura vazia).
         if ($requiresGenerate && $wantsExport && ! $request->boolean('gerar')) {
             abort(422, 'Gere o relatório antes de exportar.');
+        }
+
+        if ($usesVendasGeralFilters && ($request->boolean('gerar') || $wantsExport)
+            && ! HistoricoVendasReport::hasDocFiscalSelection($request)) {
+            $params = $request->query();
+            foreach (['gerar', 'pdf', 'csv', 'auto'] as $key) {
+                unset($params[$key]);
+            }
+            $params['doc_sel'] = '1';
+            unset($params['doc_nfe'], $params['doc_nfce'], $params['doc_sem']);
+            $params['erro'] = 'Selecione pelo menos um tipo de documento fiscal.';
+
+            return redirect()->to(route('erp.reports.vendas-geral.filtros').'?'.http_build_query($params));
         }
 
         $built = $report->build($request);

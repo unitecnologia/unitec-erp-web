@@ -290,6 +290,8 @@ function bindErpPdvLivewireEvents() {
                 window.setTimeout(() => tryFocusPdvSearchField(), 30);
                 window.setTimeout(() => tryFocusPdvSearchField(), 100);
             }
+
+            pdvRestaurarConsultaTaxaLocal();
         });
     });
 
@@ -2526,6 +2528,114 @@ function getErpPdvComponent(page = document.querySelector('.erp-pdv-page')) {
     return null;
 }
 
+/** Índice local da Consulta de taxas. Seta não vai ao servidor. */
+let erpPdvConsultaTaxaIndex = null;
+
+function pdvConsultaTaxaRows() {
+    return Array.from(document.querySelectorAll('#erp-pdv-cartao-consulta-taxas tbody tr[data-erp-pdv-consulta-taxa-index]'));
+}
+
+function pdvIndiceConsultaTaxaAtual() {
+    if (erpPdvConsultaTaxaIndex != null) {
+        return erpPdvConsultaTaxaIndex;
+    }
+
+    const marcada = document.querySelector('#erp-pdv-cartao-consulta-taxas tbody tr.erp-pdv__grid-row--selected');
+    const indice = Number(marcada?.getAttribute('data-erp-pdv-consulta-taxa-index'));
+
+    return Number.isInteger(indice) ? indice : 0;
+}
+
+function pdvMarcarConsultaTaxa(index, remember) {
+    const rows = pdvConsultaTaxaRows();
+
+    if (rows.length === 0) {
+        return;
+    }
+
+    const alvo = Math.max(0, Math.min(rows.length - 1, index));
+
+    rows.forEach((row) => {
+        const i = Number(row.getAttribute('data-erp-pdv-consulta-taxa-index'));
+        row.classList.toggle('erp-pdv__grid-row--selected', i === alvo);
+    });
+
+    if (remember) {
+        erpPdvConsultaTaxaIndex = alvo;
+    }
+
+    rows.find((row) => Number(row.getAttribute('data-erp-pdv-consulta-taxa-index')) === alvo)
+        ?.scrollIntoView({ block: 'nearest' });
+}
+
+function pdvMoverConsultaTaxaLocal(delta) {
+    pdvMarcarConsultaTaxa(pdvIndiceConsultaTaxaAtual() + delta, true);
+}
+
+function pdvRestaurarConsultaTaxaLocal() {
+    if (! document.getElementById('erp-pdv-cartao-consulta-taxas')) {
+        erpPdvConsultaTaxaIndex = null;
+
+        return;
+    }
+
+    if (erpPdvConsultaTaxaIndex == null) {
+        return;
+    }
+
+    pdvMarcarConsultaTaxa(erpPdvConsultaTaxaIndex, false);
+}
+
+function pdvComponentFromEl(el) {
+    const host = el?.closest?.('[wire\\:id]');
+
+    if (! host || ! window.Livewire) {
+        return null;
+    }
+
+    return window.Livewire.find(host.getAttribute('wire:id'));
+}
+
+function pdvAplicarConsultaTaxaLocal(component) {
+    const index = pdvIndiceConsultaTaxaAtual();
+    erpPdvConsultaTaxaIndex = null;
+
+    if (component && typeof component.call === 'function') {
+        component.call('aplicarConsultaTaxaCartaoCanhoto', index);
+    }
+}
+
+function handlePdvConsultaTaxaClick(event) {
+    const row = event.target?.closest?.('#erp-pdv-cartao-consulta-taxas tbody tr[data-erp-pdv-consulta-taxa-index]');
+
+    if (row) {
+        pdvMarcarConsultaTaxa(Number(row.getAttribute('data-erp-pdv-consulta-taxa-index')), true);
+
+        return;
+    }
+
+    const usar = event.target?.closest?.('#erp-pdv-consulta-taxa-usar');
+
+    if (! usar) {
+        return;
+    }
+
+    event.preventDefault();
+    pdvAplicarConsultaTaxaLocal(pdvComponentFromEl(usar));
+}
+
+function handlePdvConsultaTaxaDblClick(event) {
+    const row = event.target?.closest?.('#erp-pdv-cartao-consulta-taxas tbody tr[data-erp-pdv-consulta-taxa-index]');
+
+    if (! row) {
+        return;
+    }
+
+    event.preventDefault();
+    pdvMarcarConsultaTaxa(Number(row.getAttribute('data-erp-pdv-consulta-taxa-index')), true);
+    pdvAplicarConsultaTaxaLocal(pdvComponentFromEl(row));
+}
+
 function bindErpPdvKeys() {
     // Rebind do capture: SPA Filament pode ficar com listener velho.
     window.removeEventListener('keydown', handlePdvModifierCapture, true);
@@ -2546,6 +2656,9 @@ function bindErpPdvKeys() {
     }
 
     erpPdvKeysBound = true;
+
+    document.addEventListener('click', handlePdvConsultaTaxaClick);
+    document.addEventListener('dblclick', handlePdvConsultaTaxaDblClick);
 
     window.addEventListener('blur', resetPdvCtrlLatch);
 
@@ -3707,18 +3820,14 @@ function handlePdvFinalizarModalKeydown(event, component) {
         if (consultaTaxasLista) {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
-                component.call('moveFinalizarCartaoConsultaTaxaSelection', event.key === 'ArrowDown' ? 1 : -1);
-                window.setTimeout(() => {
-                    document.querySelector('#erp-pdv-cartao-consulta-taxas .erp-pdv__grid-row--selected')
-                        ?.scrollIntoView({ block: 'nearest' });
-                }, 30);
+                pdvMoverConsultaTaxaLocal(event.key === 'ArrowDown' ? 1 : -1);
 
                 return;
             }
 
             if (event.key === 'Enter') {
                 event.preventDefault();
-                component.call('aplicarConsultaTaxaCartaoCanhoto');
+                pdvAplicarConsultaTaxaLocal(component);
 
                 return;
             }

@@ -11,11 +11,23 @@ use App\Models\Nfe;
 use App\Models\NfeEvento;
 use App\Models\VendasParametro;
 
+use App\Support\ContadorCloud\ContadorCloudPortalHookService;
+
 use App\Support\Erp\Nfe\NfeFiscalConfig;
 
 use App\Support\Erp\Nfe\NfeEventoLogger;
 
 use App\Support\Erp\Nfe\NfeInutilizacaoMotivo;
+
+use Illuminate\Support\Facades\Auth;
+
+use Illuminate\Support\Facades\DB;
+
+use Illuminate\Support\Facades\Log;
+
+use Illuminate\Support\Facades\Schema;
+
+use Throwable;
 
 use Unitec\FiscalEngine\Certificate\CertificateLoader;
 
@@ -117,7 +129,7 @@ final class NfeInutilizacaoService
 
 
 
-        return $this->engine->inutilizarNfe(new InutilizarNfeRequest(
+        $response = $this->engine->inutilizarNfe(new InutilizarNfeRequest(
             certificate: $certificate,
             cnpj: (string) $empresa->cnpj,
             tpAmb: $tpAmb,
@@ -127,6 +139,110 @@ final class NfeInutilizacaoService
             justificativa: $justificativa,
             uf: FiscalEmitenteUf::resolve($empresa, $parametros),
         ));
+
+        $this->persistirRetorno(
+            $empresa,
+            $serie,
+            $numeroInicial,
+            $numeroFinal,
+            $justificativa,
+            $response,
+            $tpAmb,
+        );
+
+        return $response;
+    }
+
+    /**
+     * Grava o procInutNFe e o protocolo devolvidos pela SEFAZ.
+     * Vale mesmo quando não existe NF-e local na faixa. Não inventa XML de inutilização antiga.
+     */
+    public function persistirRetorno(
+        Empresa $empresa,
+        int $serie,
+        int $numeroInicial,
+        int $numeroFinal,
+        string $justificativa,
+        InutilizarNfeResponse $response,
+        ?int $ambiente = null,
+    ): ?int {
+        if (! $response->inutilizada) {
+            return null;
+        }
+
+        $xml = trim((string) $response->xml);
+        $protocolo = trim((string) $response->protocolo);
+        $codigo = trim((string) $response->statusCodigo);
+
+        if (! InutilizacaoFiscalConfirmacao::xmlDeInutilizacao($xml)
+            || ! InutilizacaoFiscalConfirmacao::protocoloPresente($protocolo)
+            || ! InutilizacaoFiscalConfirmacao::codigoValido($codigo)) {
+            Log::warning('Inutilização de NF-e sem XML, protocolo ou confirmação fiscal para gravar.', [
+                'empresa_id' => $empresa->id,
+                'serie' => $serie,
+                'numero_inicial' => $numeroInicial,
+                'numero_final' => $numeroFinal,
+                'status_codigo' => $codigo,
+            ]);
+
+            return null;
+        }
+
+        if (! Schema::hasTable('nfe_inutilizacoes')) {
+            Log::warning('Tabela nfe_inutilizacoes ausente; XML de inutilização de NF-e não foi gravado.', [
+                'empresa_id' => $empresa->id,
+                'protocolo' => $protocolo,
+            ]);
+
+            return null;
+        }
+
+        $ambiente ??= NfceFiscalCertificateResolver::tpAmb(VendasParametro::forEmpresa((int) $empresa->id));
+        $serie = max(0, $serie);
+
+        $existente = DB::table('nfe_inutilizacoes')
+            ->where('empresa_id', (int) $empresa->id)
+            ->where('protocolo', $protocolo)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($existente !== null) {
+            return (int) $existente->id;
+        }
+
+        try {
+            $id = (int) DB::table('nfe_inutilizacoes')->insertGetId([
+                'empresa_id' => (int) $empresa->id,
+                'modelo' => '55',
+                'serie' => $serie,
+                'ambiente' => $ambiente,
+                'numero_inicial' => $numeroInicial,
+                'numero_final' => $numeroFinal,
+                'protocolo' => mb_substr($protocolo, 0, 30, 'UTF-8'),
+                'status_codigo' => mb_substr($codigo, 0, 5, 'UTF-8'),
+                'justificativa' => mb_substr($justificativa, 0, 255, 'UTF-8'),
+                'xml' => $xml,
+                'user_id' => Auth::id(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return null;
+        }
+
+        $row = DB::table('nfe_inutilizacoes')->where('id', $id)->first();
+
+        if ($row !== null) {
+            try {
+                app(ContadorCloudPortalHookService::class)->onInutilizacaoRegistrada($row, $empresa, '55');
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+        }
+
+        return $id;
     }
 
     public function marcarNotasLocaisInutilizadas(

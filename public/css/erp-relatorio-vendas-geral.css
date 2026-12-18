@@ -157,6 +157,18 @@
     grid-column: span 2;
 }
 
+.erp-rvg-doc-checks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.85rem;
+    min-height: 32px;
+}
+
+.erp-rvg-alert[hidden] {
+    display: none;
+}
+
 .erp-rvg-field--cliente,
 .erp-rvg-field--cidade {
     position: relative;

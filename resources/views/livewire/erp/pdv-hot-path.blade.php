@@ -15,6 +15,7 @@
                 <col class="erp-pdv__col-und">
                 <col class="erp-pdv__col-preco">
                 <col class="erp-pdv__col-total">
+                <col class="erp-pdv__col-desconto-item">
                 @if ($mesaAberta)
                     <col class="erp-pdv__col-imprimir">
                 @endif
@@ -30,6 +31,7 @@
                     <th class="erp-pdv__grid-col-center">Und.</th>
                     <th class="erp-pdv__grid-col-num">Preço R$</th>
                     <th class="erp-pdv__grid-col-num">Total R$</th>
+                    <th class="erp-pdv__grid-col-center erp-pdv__th-desconto-item" aria-label="Desconto"></th>
                     @if ($mesaAberta)
                         <th class="erp-pdv__grid-col-center erp-pdv__th-imprimir" aria-label="Imprimir item"></th>
                     @endif
@@ -89,6 +91,15 @@
                             @endif
                         </td>
                         <td class="erp-pdv__grid-col-num">{{ number_format((float) ($item['total'] ?? 0), 2, ',', '') }}</td>
+                        <td class="erp-pdv__grid-col-center erp-pdv__td-desconto-item">
+                            <button
+                                type="button"
+                                class="erp-pdv__item-pct"
+                                wire:click.stop="abrirDescontoItem({{ $index }})"
+                                title="Desconto / Acréscimo"
+                                aria-label="Desconto do item {{ $index + 1 }}"
+                            >%</button>
+                        </td>
                         @if ($mesaAberta)
                             <td class="erp-pdv__grid-col-center erp-pdv__td-imprimir">
                                 <button
@@ -109,7 +120,7 @@
                     </tr>
                 @empty
                     <tr class="erp-pdv__grid-empty">
-                        <td colspan="{{ $mesaAberta ? 10 : 9 }}">&nbsp;</td>
+                        <td colspan="{{ $mesaAberta ? 11 : 10 }}">&nbsp;</td>
                     </tr>
                 @endforelse
             </tbody>

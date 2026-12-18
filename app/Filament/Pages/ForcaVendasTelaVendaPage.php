@@ -202,6 +202,12 @@ class ForcaVendasTelaVendaPage extends Page
     /** Quando true, adicionarItem remorpha a tela (Ctrl+D na barra precisa fechar modal + limpar form). */
     private bool $fvRemorphAposIncluir = false;
 
+    /** Flush grava várias linhas e reconcilia o repasse uma vez, no fim. */
+    private bool $fvRepasseReconciliarAdiado = false;
+
+    /** ID da finalizadora que recebeu o gross-up. Persiste entre os flushes da mesma venda. */
+    public ?int $fvRepasseCartaoFormaId = null;
+
     /** Key do item retirado da grade para edição na barra (duplo clique). */
     public ?string $editingItemKey = null;
 
@@ -329,6 +335,9 @@ class ForcaVendasTelaVendaPage extends Page
     public bool $fvDescontoAutomaticoAtivo = false;
 
     public bool $fvDescontoCabecalhoTravado = false;
+
+    /** Desconto já gravado no pedido. Acima do teto continua válido; aumento manual não. */
+    public float $fvDescontoImportadoValor = 0.0;
 
     public string $acrescimoPedidoPct = '0,00';
 
@@ -484,6 +493,7 @@ class ForcaVendasTelaVendaPage extends Page
         $this->descontoPedidoValor = '0,00';
         $this->fvDescontoAutomaticoAtivo = false;
         $this->fvDescontoCabecalhoTravado = false;
+        $this->fvDescontoImportadoValor = 0.0;
         $this->acrescimoPedidoPct = '0,00';
         $this->acrescimoPedidoValor = '0,00';
         $this->syncFvFinalizarFormAcrescimoFromPedido();
@@ -799,10 +809,14 @@ class ForcaVendasTelaVendaPage extends Page
         }
 
         try {
-            $this->assertContextoEmpresaOperavel();
-            app(ForcaVendasTelaVendaService::class)->assertOrderDaEmpresa($order, (int) $this->vendaEmpresaId);
-            app(ForcaVendasTelaVendaService::class)->assertEditavel($order);
-        } catch (\Throwable) {
+            $this->conferirPedidoAbertoSemRenovar($order);
+        } catch (\Throwable $e) {
+            Notification::make()
+                ->title('Não foi possível gravar a observação.')
+                ->body($e->getMessage())
+                ->warning()
+                ->send();
+
             return;
         }
 
@@ -1556,7 +1570,7 @@ class ForcaVendasTelaVendaPage extends Page
     /**
      * Digitação normal (60 → 60,00). Não usa máscara de centavos do PDV.
      */
-    private function normalizarValorPagamentoLinha(int $index, string $raw): void
+    private function normalizarValorPagamentoLinha(int $index, string $raw, bool $reconciliarRepasse = true): void
     {
         $raw = trim($raw);
         $somenteDigitos = preg_replace('/\D+/', '', $raw) ?? '';
@@ -1572,6 +1586,10 @@ class ForcaVendasTelaVendaPage extends Page
 
         if ($this->meioEhTroca($this->meiosPagamento[$index] ?? [])) {
             $this->sincronizarObservacaoTroca();
+        }
+
+        if ($reconciliarRepasse && ! $this->fvRepasseReconciliarAdiado) {
+            $this->reconciliarRepasseCartaoTvSeFinalizadoraMudou();
         }
     }
 
@@ -1675,6 +1693,36 @@ class ForcaVendasTelaVendaPage extends Page
             return;
         }
 
+        $ignorarOrderId = null;
+        $pedidoEdicaoId = (int) ($this->pedidoId ?? 0);
+
+        if ($pedidoEdicaoId > 0) {
+            try {
+                $this->assertContextoEmpresaOperavel();
+                $orderEdicao = ForcaVendasOrder::query()->find($pedidoEdicaoId);
+
+                if (! $orderEdicao instanceof ForcaVendasOrder) {
+                    Notification::make()
+                        ->title('Pedido em edição não encontrado.')
+                        ->warning()
+                        ->send();
+
+                    return;
+                }
+
+                $this->conferirPedidoAbertoSemRenovar($orderEdicao);
+                $ignorarOrderId = (int) $orderEdicao->id;
+            } catch (\RuntimeException $e) {
+                Notification::make()
+                    ->title('Não é possível incluir o item.')
+                    ->body($e->getMessage())
+                    ->warning()
+                    ->send();
+
+                return;
+            }
+        }
+
         if (EstoqueNegativoPolicy::ativo() && ! $product->is_servico) {
             $editKey = $this->editingItemKey;
             $jaNoPedido = 0.0;
@@ -1688,7 +1736,11 @@ class ForcaVendasTelaVendaPage extends Page
                 }
             }
 
-            $disponivel = app(EstoqueReservaService::class)->disponivel($product, null, $this->estoqueId);
+            $disponivel = app(EstoqueReservaService::class)->disponivel(
+                $product,
+                $ignorarOrderId,
+                $this->estoqueId,
+            );
 
             if ($disponivel < ($qtd + $jaNoPedido)) {
                 Notification::make()
@@ -2280,6 +2332,9 @@ class ForcaVendasTelaVendaPage extends Page
         $this->etapa = 'finalizacao';
         ErpScreen::set('Finalização do Pedido');
         $this->fvDividirPor = '1';
+        if ($this->finalizarCartaoRepasseValorAplicado > 0.004) {
+            $this->desfazerRepasseCartaoCanhoto();
+        }
         $this->resetFinalizarCartaoCanhoto();
         $this->carregarMeiosPagamento();
         $this->ensureFvCanhotoOpcoesCached();
@@ -2318,6 +2373,7 @@ class ForcaVendasTelaVendaPage extends Page
             return;
         }
 
+        $this->desfazerRepasseCartaoAoVoltarLancamento();
         $this->etapa = 'venda';
         ErpScreen::set('Tela de Venda');
         $this->dispatch('fv-tela-venda-focus-barcode');
@@ -2407,6 +2463,7 @@ class ForcaVendasTelaVendaPage extends Page
 
         if (is_string($valorSugerido) && trim($valorSugerido) !== '') {
             $this->meiosPagamento[$index]['valor'] = ErpMoney::formatBr(ErpMoney::parseBr($valorSugerido, 2), 2);
+            $this->reconciliarRepasseCartaoTvSeFinalizadoraMudou();
         }
 
         $this->skipRender();
@@ -2419,15 +2476,22 @@ class ForcaVendasTelaVendaPage extends Page
      */
     public function flushValoresPagamento(array $valores, ?int $selectedIndex = null, bool $skipRender = true): void
     {
-        foreach ($valores as $index => $raw) {
-            $i = (int) $index;
+        $this->fvRepasseReconciliarAdiado = true;
+        try {
+            foreach ($valores as $index => $raw) {
+                $i = (int) $index;
 
-            if (! isset($this->meiosPagamento[$i])) {
-                continue;
+                if (! isset($this->meiosPagamento[$i])) {
+                    continue;
+                }
+
+                $this->normalizarValorPagamentoLinha($i, (string) $raw);
             }
-
-            $this->normalizarValorPagamentoLinha($i, (string) $raw);
+        } finally {
+            $this->fvRepasseReconciliarAdiado = false;
         }
+
+        $this->reconciliarRepasseCartaoTvSeFinalizadoraMudou();
 
         if ($selectedIndex !== null && isset($this->meiosPagamento[$selectedIndex])) {
             $this->selectedPagamentoIndex = $selectedIndex;
@@ -2539,6 +2603,7 @@ class ForcaVendasTelaVendaPage extends Page
                 (int) $idxAuto,
                 ErpMoney::parseBr($this->meiosPagamento[$idxAuto]['valor'] ?? '0'),
             );
+            $this->reconciliarRepasseCartaoTvSeFinalizadoraMudou();
         }
 
         if (! $this->sincronizarClienteFinalizacaoBusca($clienteBusca, skipRender: false)) {
@@ -2625,12 +2690,13 @@ class ForcaVendasTelaVendaPage extends Page
         }
 
         if ($valorFromInput !== null) {
-            $this->normalizarValorPagamentoLinha($index, $valorFromInput);
+            $this->normalizarValorPagamentoLinha($index, $valorFromInput, reconciliarRepasse: false);
         }
 
         $meio = $this->meiosPagamento[$index];
         $valor = ErpMoney::parseBr($meio['valor'] ?? '0');
         $this->aplicarDescontoAutomaticoFvNaDigitacao($index, $valor);
+        $this->reconciliarRepasseCartaoTvSeFinalizadoraMudou();
         $meio = $this->meiosPagamento[$index];
         $valor = ErpMoney::parseBr($meio['valor'] ?? '0');
 
@@ -2723,6 +2789,14 @@ class ForcaVendasTelaVendaPage extends Page
             $this->fvSairNavigateUrl = null;
             $this->rearmarGuardSaidaTelaVenda();
             Notification::make()->title($e->getMessage())->warning()->send();
+
+            return;
+        }
+
+        if (! $this->validarDescontoFechamentoPedido()) {
+            $this->gravando = false;
+            $this->fvSairNavigateUrl = null;
+            $this->rearmarGuardSaidaTelaVenda();
 
             return;
         }
@@ -2919,6 +2993,12 @@ class ForcaVendasTelaVendaPage extends Page
         } catch (\Throwable $e) {
             $this->gravando = false;
             Notification::make()->title($e->getMessage())->warning()->send();
+
+            return;
+        }
+
+        if (! $this->validarDescontoFechamentoPedido()) {
+            $this->gravando = false;
 
             return;
         }
@@ -3178,6 +3258,22 @@ class ForcaVendasTelaVendaPage extends Page
 
                         if ($orderGravado->orcamento_id) {
                             $this->orcamentoOrigemId = (int) $orderGravado->orcamento_id;
+                        }
+
+                        // Pedido já aberto: a trava segue deste operador até o fim do F10.
+                        // Não renova nem retoma trava vencida entre a gravação e o faturamento.
+                        if ($existente) {
+                            $userF10 = Auth::user();
+                            if (! $userF10 instanceof \App\Models\User) {
+                                throw new \RuntimeException('Usuário não autenticado.');
+                            }
+
+                            $travado = ForcaVendasOrder::query()->find((int) $orderGravado->id);
+                            if (! $travado instanceof ForcaVendasOrder) {
+                                throw new \RuntimeException('Pedido em edição não encontrado.');
+                            }
+
+                            $svc->assertTravasPropriasTelaVenda($travado, $userF10);
                         }
 
                         // Mantém o Cache::lock durante estoque + CR (anti duplo F10).
@@ -4254,6 +4350,7 @@ class ForcaVendasTelaVendaPage extends Page
         $descPct = (float) ($pedido->percentual_desconto ?? ($payload['percentual_desconto'] ?? 0));
         $this->descontoPedidoValor = $this->formatMoney($descValor);
         $this->descontoPedidoPct = $this->formatMoney($descPct);
+        $this->fvDescontoImportadoValor = $this->descontoPedidoEfetivo();
         $this->fvDescontoAutomaticoAtivo = false;
         $this->fvDescontoCabecalhoTravado = $descValor > 0.004 || $descPct > 0.004;
         $this->acrescimoPedidoValor = '0,00';
@@ -5333,6 +5430,63 @@ class ForcaVendasTelaVendaPage extends Page
     }
 
     /**
+     * Pulso da Tela de Vendas: renova a trava do pedido aberto a cada 5 minutos.
+     * Não redesenha a tela e não retoma trava vencida.
+     */
+    public function renovarTravaPedidoEmEdicao(): void
+    {
+        $this->skipRender();
+
+        $pedidoId = (int) ($this->pedidoId ?? 0);
+        if ($pedidoId <= 0) {
+            return;
+        }
+
+        $user = Auth::user();
+        if (! $user instanceof \App\Models\User) {
+            return;
+        }
+
+        try {
+            $this->assertContextoEmpresaOperavel();
+            $order = ForcaVendasOrder::query()->find($pedidoId);
+
+            if (! $order instanceof ForcaVendasOrder) {
+                throw new \RuntimeException('Pedido em edição não encontrado.');
+            }
+
+            app(ForcaVendasTelaVendaService::class)->assertOrderDaEmpresa($order, (int) $this->vendaEmpresaId);
+            app(ForcaVendasTelaVendaService::class)->renovarTravasTelaVenda($order, $user);
+        } catch (\Throwable $e) {
+            Notification::make()
+                ->title('A edição deste pedido não pode continuar.')
+                ->body($e->getMessage())
+                ->warning()
+                ->send();
+        }
+    }
+
+    /**
+     * Confere empresa, situação, faturamento e travas, sem renovar.
+     *
+     * @throws \RuntimeException
+     */
+    private function conferirPedidoAbertoSemRenovar(ForcaVendasOrder $order): void
+    {
+        $this->assertContextoEmpresaOperavel();
+
+        $user = Auth::user();
+        if (! $user instanceof \App\Models\User) {
+            throw new \RuntimeException('Usuário não autenticado.');
+        }
+
+        $svc = app(ForcaVendasTelaVendaService::class);
+        $svc->assertOrderDaEmpresa($order, (int) $this->vendaEmpresaId);
+        $svc->assertEditavelSemRenovar($order);
+        $svc->assertTravasPropriasTelaVenda($order, $user);
+    }
+
+    /**
      * Garante que a sessão ainda é a empresa congelada da venda.
      * Bloqueia F3/F4/F10/Sair após troca de empresa em outra aba.
      *
@@ -5827,6 +5981,14 @@ class ForcaVendasTelaVendaPage extends Page
             return;
         }
 
+        $deltaRepasseAntes = round((float) $this->finalizarCartaoRepasseValorAplicado, 2);
+        $alvoPrazo = PdvFinalizarPagamentosHelper::isFormaAPrazoPagamento($this->meiosPagamento[$index] ?? []);
+        if ($alvoPrazo && $deltaRepasseAntes > 0.004) {
+            $this->retirarSomenteDeltaRepasseCartaoTv(sincronizarDom: false);
+        } else {
+            $this->reconciliarRepasseCartaoTvSeFinalizadoraMudou(sincronizarDom: false);
+        }
+
         $alvoTroca = $this->meioEhTroca($this->meiosPagamento[$index]);
         $outros = 0.0;
 
@@ -5873,6 +6035,15 @@ class ForcaVendasTelaVendaPage extends Page
                     $this->meiosPagamento[$i]['valor'] = $pagamento['valor'];
                 }
             }
+        }
+
+        $this->reconciliarRepasseCartaoTvSeFinalizadoraMudou(sincronizarDom: false);
+        if (
+            $deltaRepasseAntes > 0.004
+            && $this->finalizarCartaoRepasseValorAplicado <= 0.004
+            && $this->etapa === 'finalizacao'
+        ) {
+            $this->dispatchFvFinTotaisAposRepasseCartao();
         }
 
         $this->selectedPagamentoIndex = $index;
@@ -5999,6 +6170,7 @@ class ForcaVendasTelaVendaPage extends Page
         $this->finalizarCartaoTaxaPreview = null;
         $this->resetConsultaTaxasCartaoCanhoto();
         $this->resetRepasseCartaoCanhotoEstado(desfazerAcrescimo: false);
+        $this->fvRepasseCartaoFormaId = null;
         $this->fvCanhotoOcultarParcelas = false;
         $this->fvCanhotoTotalLabel = '0,00';
         $this->fvCanhotoParcelasTotalLabel = '';
@@ -6361,16 +6533,11 @@ class ForcaVendasTelaVendaPage extends Page
     {
         $cartaoIndex = null;
         $cartaoValor = null;
+        $idxRepasse = $this->indiceFinalizadoraRepasseTv();
 
-        foreach ($this->meiosPagamento as $i => $meio) {
-            if (! PdvFinalizarPagamentosHelper::isFormaUsaPos($meio)) {
-                continue;
-            }
-            $cartaoIndex = (int) $i;
-            $cartaoValor = (string) ($meio['valor'] ?? '0,00');
-            if (ErpMoney::parseBr($cartaoValor) > 0) {
-                break;
-            }
+        if ($idxRepasse !== null) {
+            $cartaoIndex = $idxRepasse;
+            $cartaoValor = (string) ($this->meiosPagamento[$idxRepasse]['valor'] ?? '0,00');
         }
 
         $total = $this->totalLiquido();
@@ -6430,25 +6597,172 @@ class ForcaVendasTelaVendaPage extends Page
     }
 
     /**
+     * Cartão deixou de ser o gross-up: tira só o Δ. Não reescreve o valor digitado nem as outras formas.
+     */
+    private function reconciliarRepasseCartaoTvSeFinalizadoraMudou(bool $sincronizarDom = true): void
+    {
+        if ($this->finalizarCartaoRepasseEmSync) {
+            return;
+        }
+
+        $delta = round((float) $this->finalizarCartaoRepasseValorAplicado, 2);
+        if ($delta <= 0.004) {
+            return;
+        }
+
+        if ($this->contarCartoesPosComValor() > 1) {
+            $this->retirarSomenteDeltaRepasseCartaoTv($sincronizarDom);
+
+            return;
+        }
+
+        $cobrado = round((float) $this->finalizarCartaoRepasseBaseValor + $delta, 2);
+        $idx = $this->indiceFinalizadoraRepasseTv();
+        $atual = $idx === null
+            ? 0.0
+            : ErpMoney::parseBr($this->meiosPagamento[$idx]['valor'] ?? '0');
+
+        if ($idx !== null && abs($atual - $cobrado) <= 0.009) {
+            return;
+        }
+
+        $this->retirarSomenteDeltaRepasseCartaoTv($sincronizarDom);
+    }
+
+    /**
+     * Subtrai só a taxa do acréscimo e invalida o canhoto. Pagamentos digitados permanecem.
+     */
+    private function retirarSomenteDeltaRepasseCartaoTv(bool $sincronizarDom = true): void
+    {
+        if ($this->finalizarCartaoRepasseEmSync) {
+            return;
+        }
+
+        $delta = round((float) $this->finalizarCartaoRepasseValorAplicado, 2);
+        if ($delta <= 0.004) {
+            return;
+        }
+
+        $wasSyncing = $this->finalizarCartaoRepasseEmSync;
+        $this->finalizarCartaoRepasseEmSync = true;
+        try {
+            $this->gravarAcrescimoFormSemDeltaRepasse(round(
+                $this->parseDecimal($this->acrescimoPedidoValor) - $delta,
+                2,
+            ));
+            $this->finalizarCartaoRepasseMarcado = false;
+            $this->finalizarCartaoRepasseDisponivel = false;
+            $this->finalizarCartaoRepasseValorAplicado = 0.0;
+            $this->finalizarCartaoRepasseBaseValor = 0.0;
+            $this->finalizarCartaoCanhotoConfirmado = false;
+            $this->finalizarCartaoParcelasRows = [];
+            $this->fvCanhotoRepasseDeltaLabel = '';
+            $this->fvCanhotoRepasseBlocoVisivel = $this->finalizarCartaoRepasseAviso !== '';
+        } finally {
+            $this->finalizarCartaoRepasseEmSync = $wasSyncing;
+        }
+
+        if ($sincronizarDom && $this->etapa === 'finalizacao') {
+            $this->dispatchFvFinTotaisAposRepasseCartao();
+        }
+
+        $this->fvRepasseCartaoFormaId = null;
+    }
+
+    /**
+     * Linha da finalizadora vinculada ao repasse. Não percorre os cartões em ordem.
+     */
+    private function indiceFinalizadoraRepasseTv(): ?int
+    {
+        $id = (int) ($this->fvRepasseCartaoFormaId ?? 0);
+        if ($id <= 0) {
+            return null;
+        }
+
+        foreach ($this->meiosPagamento as $i => $meio) {
+            if (! is_array($meio)) {
+                continue;
+            }
+
+            if ((int) ($meio['id'] ?? 0) === $id) {
+                return (int) $i;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Uma única forma POS com valor recebe a taxa. Duas ou mais: não vincula.
+     */
+    private function vincularFormaQueRecebeRepasseTv(): ?int
+    {
+        $encontrado = null;
+
+        foreach ($this->meiosPagamento as $i => $meio) {
+            if (! is_array($meio) || ! PdvFinalizarPagamentosHelper::isFormaUsaPos($meio)) {
+                continue;
+            }
+
+            if (ErpMoney::parseBr($meio['valor'] ?? '0') <= 0) {
+                continue;
+            }
+
+            if ($encontrado !== null) {
+                return null;
+            }
+
+            $encontrado = (int) $i;
+        }
+
+        if ($encontrado === null) {
+            return null;
+        }
+
+        $id = (int) ($this->meiosPagamento[$encontrado]['id'] ?? 0);
+        if ($id <= 0) {
+            return null;
+        }
+
+        $this->fvRepasseCartaoFormaId = $id;
+
+        return $encontrado;
+    }
+
+    /**
+     * Volta ao lançamento: desfaz o gross-up enquanto o Δ ainda existe e só depois zera o controle.
+     */
+    private function desfazerRepasseCartaoAoVoltarLancamento(): void
+    {
+        $tinha = $this->finalizarCartaoRepasseValorAplicado > 0.004;
+
+        if ($tinha) {
+            $this->desfazerRepasseCartaoCanhoto();
+        }
+
+        $this->finalizarCartaoCanhotoConfirmado = false;
+        $this->finalizarCartaoParcelasRows = [];
+        $this->resetRepasseCartaoCanhotoEstado(desfazerAcrescimo: false);
+        $this->resetFvCanhotoTaxaUi();
+    }
+
+    /**
      * Adapters do trait PDV → meios/acréscimo da Tela de Venda.
      */
     protected function atualizarValorPagamentoCartaoCanhoto(float $valor): void
     {
         $valorBr = ErpMoney::formatBr(round(max(0, $valor), 2));
+        $idx = $this->indiceFinalizadoraRepasseTv();
 
-        foreach ($this->meiosPagamento as $i => $meio) {
-            if (! PdvFinalizarPagamentosHelper::isFormaUsaPos($meio)) {
-                continue;
-            }
-            if (ErpMoney::parseBr($meio['valor'] ?? '0') <= 0 && $this->finalizarCartaoRepasseValorAplicado <= 0) {
-                if ($this->finalizarCartaoRepasseBaseValor <= 0) {
-                    continue;
-                }
-            }
-
-            $this->meiosPagamento[$i]['valor'] = $valorBr;
-            break;
+        if ($idx === null && (int) ($this->fvRepasseCartaoFormaId ?? 0) <= 0) {
+            $idx = $this->vincularFormaQueRecebeRepasseTv();
         }
+
+        if ($idx === null) {
+            return;
+        }
+
+        $this->meiosPagamento[$idx]['valor'] = $valorBr;
     }
 
     protected function contarCartoesPosComValor(): int
@@ -6472,18 +6786,38 @@ class ForcaVendasTelaVendaPage extends Page
      */
     protected function aplicarRepasseCartaoCanhoto(): bool
     {
+        if ((int) ($this->fvRepasseCartaoFormaId ?? 0) <= 0) {
+            $this->vincularFormaQueRecebeRepasseTv();
+        }
+
         $this->syncFvFinalizarFormAcrescimoFromPedido();
         $ok = $this->pdvAplicarRepasseCartaoCanhoto();
         $this->syncFvFinalizarFormAcrescimoFromPedido();
+
+        if (! $ok && $this->finalizarCartaoRepasseValorAplicado <= 0.004) {
+            $this->fvRepasseCartaoFormaId = null;
+        }
 
         return $ok;
     }
 
     protected function desfazerRepasseCartaoCanhoto(): void
     {
+        $tinhaVinculo = (int) ($this->fvRepasseCartaoFormaId ?? 0) > 0
+            || $this->finalizarCartaoRepasseValorAplicado > 0.004;
+
         $this->syncFvFinalizarFormAcrescimoFromPedido();
         $this->pdvDesfazerRepasseCartaoCanhoto();
         $this->syncFvFinalizarFormAcrescimoFromPedido();
+
+        if ($tinhaVinculo) {
+            $this->fvCanhotoTotalLabel = ErpMoney::formatBr($this->finalizarCartaoTotalValor);
+            if ($this->etapa === 'finalizacao') {
+                $this->dispatchFvFinTotaisAposRepasseCartao();
+            }
+        }
+
+        $this->fvRepasseCartaoFormaId = null;
     }
 
     protected function syncFvFinalizarFormAcrescimoFromPedido(): void
@@ -6497,10 +6831,6 @@ class ForcaVendasTelaVendaPage extends Page
 
     protected function gravarAcrescimoFormSemDeltaRepasse(float $acrescimo): void
     {
-        if (! $this->fvAcrescimoVendaHabilitado()) {
-            return;
-        }
-
         $valor = max(0, round($acrescimo, 2));
         $this->acrescimoPedidoValor = ErpMoney::formatBr($valor);
         $base = $this->baseItensParaAjuste();
@@ -6512,41 +6842,85 @@ class ForcaVendasTelaVendaPage extends Page
 
     protected function motivoImpedimentoRepasseCartao(float $pct): ?string
     {
-        if (! $this->fvAcrescimoVendaHabilitado()) {
-            return 'Acréscimo de venda desabilitado nos parâmetros. Informe antes da cobrança na maquininha; a venda pode seguir sem repasse.';
-        }
-
         $base = $this->resolverBaseOriginalRepasseCartao();
         $calc = app(\App\Support\Erp\Pdv\CartaoTaxaCalculoService::class)->calcularRepasseIntegral($base, $pct);
         if ($calc === null) {
             return 'Taxa inválida para repasse integral (deve ser maior que 0% e menor que 100%).';
         }
 
-        $delta = (float) $calc['valor_taxa'];
-        $atual = $this->parseDecimal($this->acrescimoPedidoValor);
-        $semTaxa = round($atual - $this->finalizarCartaoRepasseValorAplicado, 2);
-        $projetado = round($semTaxa + $delta, 2);
-
-        $maxPct = $this->fvAcrescimoMaximoPct();
-        if ($maxPct > 0) {
-            $subtotal = $this->baseItensParaAjuste();
-            $maxValor = round($subtotal * $maxPct / 100, 2);
-            if ($projetado > $maxValor + 0.004) {
-                return 'Repasse ultrapassa o limite de acréscimo ('.ErpMoney::formatBr($maxPct).'%). A venda pode seguir sem repasse.';
-            }
-        }
-
         return null;
     }
 
-    private function fvDescontoVendaHabilitado(): bool
+    public function fvDescontoVendaHabilitado(): bool
     {
         return (bool) (ErpContext::currentEmpresa()?->param_pdv_habilitar_desconto ?? false);
     }
 
-    private function fvDescontoMaximoPct(): float
+    public function fvDescontoMaximoPct(): float
     {
         return (float) (ErpContext::currentEmpresa()?->param_desconto_maximo ?? 0);
+    }
+
+    /**
+     * Mesma regra do F7: campo oculto não aceita desconto novo; pedido já gravado conserva o valor.
+     * Teto só barra aumento acima de param_desconto_maximo (0 = sem teto).
+     */
+    private function validarDescontoFechamentoPedido(): bool
+    {
+        if (! $this->fvDescontoVendaHabilitado()) {
+            $importado = round($this->fvDescontoImportadoValor, 2);
+            if ($this->descontoPedidoEfetivo() > $importado + 0.004) {
+                $this->descontoPedidoValor = $this->formatMoney($importado);
+                $base = $this->baseItensParaAjuste();
+                $this->descontoPedidoPct = $base > 0
+                    ? $this->formatMoney(($importado / $base) * 100)
+                    : '0,00';
+            }
+
+            return true;
+        }
+
+        $base = $this->baseItensParaAjuste();
+        $bruto = $this->descontoPedidoBruto();
+
+        if ($bruto > $base + 0.004) {
+            Notification::make()->title('Desconto maior que o subtotal da venda.')->warning()->send();
+
+            return false;
+        }
+
+        $maxPct = $this->fvDescontoMaximoPct();
+        $importado = round($this->fvDescontoImportadoValor, 2);
+
+        if ($maxPct > 0 && $bruto > $importado + 0.004) {
+            $maxDesconto = round($base * $maxPct / 100, 2);
+
+            if ($bruto > $maxDesconto + 0.004) {
+                Notification::make()
+                    ->title('Desconto maior que o máximo permitido ('.ErpMoney::formatBr($maxPct).'%).')
+                    ->warning()
+                    ->send();
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function descontoPedidoBruto(): float
+    {
+        $valor = $this->parseDecimal($this->descontoPedidoValor);
+        if ($valor > 0) {
+            return round($valor, 2);
+        }
+
+        $pct = $this->parseDecimal($this->descontoPedidoPct);
+        if ($pct > 0) {
+            return round(($this->baseItensParaAjuste() * $pct) / 100, 2);
+        }
+
+        return 0.0;
     }
 
     private function aplicarDescontoAutomaticoFvNaForma(int $index, bool $misto): void
@@ -6616,9 +6990,54 @@ class ForcaVendasTelaVendaPage extends Page
             return;
         }
 
+        $meioInformado = $this->meiosPagamento[$index] ?? [];
+        if (! $this->meioEhDinheiro($meioInformado) && $valorDigitado > $totalAntes + 0.009) {
+            return;
+        }
+
+        $descontoAtivoAntes = $this->fvDescontoAutomaticoAtivo;
         $this->aplicarDescontoAutomaticoFvNaForma($index, false);
-        $this->meiosPagamento[$index]['valor'] = ErpMoney::formatBr($this->totalLiquido());
-        $this->syncFvDescontoAutomaticoNoDom();
+
+        $meio = $this->meiosPagamento[$index] ?? [];
+        $descontoEfetivo = $this->fvDescontoAutomaticoAtivo
+            && FormaPagamentoDescontoAutomatico::formaTemDescontoAutomatico($meio);
+        $pagamentoIntegralValido = abs($valorDigitado - $totalAntes) <= 0.009;
+
+        if ($descontoEfetivo && ! $this->meioEhDinheiro($meio) && $pagamentoIntegralValido) {
+            $this->meiosPagamento[$index]['valor'] = ErpMoney::formatBr($this->totalLiquido());
+
+            return;
+        }
+
+        $this->meiosPagamento[$index]['valor'] = ErpMoney::formatBr($valorDigitado);
+
+        if (! $descontoEfetivo && $descontoAtivoAntes) {
+            $this->syncFvDescontoAutomaticoNoDom();
+        }
+
+        if ($descontoEfetivo || $descontoAtivoAntes) {
+            $this->reporValorDigitadoAposDescontoFv($index);
+        }
+    }
+
+    /**
+     * O sync do desconto reequilibra a linha selecionada. Devolve o valor digitado e recalcula o troco.
+     */
+    private function reporValorDigitadoAposDescontoFv(int $index): void
+    {
+        if (! isset($this->meiosPagamento[$index])) {
+            return;
+        }
+
+        $valorJs = json_encode((string) $this->meiosPagamento[$index]['valor'], JSON_UNESCAPED_UNICODE);
+        $idJs = json_encode('erp-fv-finalizar-valor-'.$index, JSON_UNESCAPED_UNICODE);
+        $this->js(
+            '(() => {'
+            .'const input = document.getElementById('.$idJs.');'
+            .'if (input) { input.value = '.$valorJs.'; delete input.dataset.erpMaskSynced; }'
+            .'window.erpFvRecalcAjusteLocal && window.erpFvRecalcAjusteLocal(null, { rebalance: false });'
+            .'})();'
+        );
     }
 
     private function limparDescontoAutomaticoFv(bool $syncDom): void
@@ -6648,16 +7067,6 @@ class ForcaVendasTelaVendaPage extends Page
         );
     }
 
-    private function fvAcrescimoVendaHabilitado(): bool
-    {
-        return (bool) (ErpContext::currentEmpresa()?->param_pdv_habilitar_acrescimo ?? false);
-    }
-
-    private function fvAcrescimoMaximoPct(): float
-    {
-        return (float) (ErpContext::currentEmpresa()?->param_acrescimo_maximo ?? 0);
-    }
-
     /**
      * Copia %/R$ digitados no F4 (sem request por tecla) para as propriedades do pedido.
      *
@@ -6665,23 +7074,39 @@ class ForcaVendasTelaVendaPage extends Page
      */
     private function aplicarAjustePedidoDoDom(array $ajuste): void
     {
-        foreach (['desconto_pct', 'desconto_valor', 'acrescimo_pct', 'acrescimo_valor'] as $key) {
+        foreach (['acrescimo_pct', 'acrescimo_valor'] as $key) {
             if (! array_key_exists($key, $ajuste)) {
                 return;
             }
         }
 
-        $descValorNovo = $this->parseDecimal($this->sanitizarNumero((string) $ajuste['desconto_valor']));
-        $descAtual = $this->parseDecimal($this->descontoPedidoValor);
-        if (abs($descValorNovo - $descAtual) > 0.004) {
-            $this->fvDescontoAutomaticoAtivo = false;
-            $this->fvDescontoCabecalhoTravado = true;
+        if (
+            $this->fvDescontoVendaHabilitado()
+            && array_key_exists('desconto_pct', $ajuste)
+            && array_key_exists('desconto_valor', $ajuste)
+        ) {
+            $descValorNovo = $this->parseDecimal($this->sanitizarNumero((string) $ajuste['desconto_valor']));
+            $descAtual = $this->parseDecimal($this->descontoPedidoValor);
+            if (abs($descValorNovo - $descAtual) > 0.004) {
+                $this->fvDescontoAutomaticoAtivo = false;
+                $this->fvDescontoCabecalhoTravado = true;
+            }
+
+            $this->descontoPedidoPct = $this->sanitizarNumero((string) $ajuste['desconto_pct']);
+            $this->descontoPedidoValor = $this->sanitizarNumero((string) $ajuste['desconto_valor']);
         }
 
-        $this->descontoPedidoPct = $this->sanitizarNumero((string) $ajuste['desconto_pct']);
-        $this->descontoPedidoValor = $this->sanitizarNumero((string) $ajuste['desconto_valor']);
+        $acrAntesValor = $this->acrescimoPedidoValor;
+        $acrAntesPct = $this->acrescimoPedidoPct;
         $this->acrescimoPedidoPct = $this->sanitizarNumero((string) $ajuste['acrescimo_pct']);
         $this->acrescimoPedidoValor = $this->sanitizarNumero((string) $ajuste['acrescimo_valor']);
+
+        $repasseDelta = (float) ($this->finalizarCartaoRepasseValorAplicado ?? 0);
+        $repasseAtivo = (bool) ($this->finalizarCartaoRepasseMarcado ?? false) && $repasseDelta > 0.004;
+        if ($repasseAtivo && $this->parseDecimal($this->acrescimoPedidoValor) + 0.004 < $repasseDelta) {
+            $this->acrescimoPedidoValor = $acrAntesValor;
+            $this->acrescimoPedidoPct = $acrAntesPct;
+        }
 
         $qtdPagos = 0;
         foreach ($this->meiosPagamento as $meio) {
@@ -6814,10 +7239,14 @@ class ForcaVendasTelaVendaPage extends Page
         }
 
         try {
-            $this->assertContextoEmpresaOperavel();
-            app(ForcaVendasTelaVendaService::class)->assertOrderDaEmpresa($order, (int) $this->vendaEmpresaId);
-            app(ForcaVendasTelaVendaService::class)->assertEditavel($order);
-        } catch (\Throwable) {
+            $this->conferirPedidoAbertoSemRenovar($order);
+        } catch (\Throwable $e) {
+            Notification::make()
+                ->title('Não foi possível gravar o CPF.')
+                ->body($e->getMessage())
+                ->warning()
+                ->send();
+
             return;
         }
 
@@ -7073,7 +7502,7 @@ class ForcaVendasTelaVendaPage extends Page
 
     /**
      * Itens da gravação com o desconto/acréscimo do pedido rateados proporcionalmente
-     * ao total de cada linha (a sobra de arredondamento fica no último item).
+     * ao saldo de cada linha, em centavos.
      *
      * @return list<array<string, mixed>>
      */
@@ -7105,6 +7534,12 @@ class ForcaVendasTelaVendaPage extends Page
     }
 
     /**
+     * Rateio proporcional em centavos (maior resto).
+     * A soma das parcelas é o valor informado. Nenhuma parcela é negativa.
+     * Até a base, cada parcela fica limitada ao saldo da linha; acima da base,
+     * o acréscimo pode superar o valor do item. O desconto individual da linha
+     * não entra neste rateio: o saldo já é o total líquido dela.
+     *
      * @return array<int, float>
      */
     private function ratearValorNosItens(float $valor, float $base): array
@@ -7115,18 +7550,62 @@ class ForcaVendasTelaVendaPage extends Page
             return $rateio;
         }
 
-        $ultimo = count($this->itens) - 1;
-        $acumulado = 0.0;
+        $alvo = (int) round($valor * 100);
+        if ($alvo <= 0) {
+            return $rateio;
+        }
+
+        $pesos = [];
+        $baseCentavos = 0;
 
         foreach ($this->itens as $index => $item) {
-            if ($index === $ultimo) {
-                $rateio[$index] = round($valor - $acumulado, 2);
+            $peso = max(0, (int) round(((float) ($item['total'] ?? 0)) * 100));
+            $pesos[$index] = $peso;
+            $baseCentavos += $peso;
+        }
+
+        if ($baseCentavos <= 0) {
+            return $rateio;
+        }
+
+        $centavos = [];
+        $restos = [];
+
+        foreach ($pesos as $index => $peso) {
+            $numerador = $alvo * $peso;
+            $centavos[$index] = intdiv($numerador, $baseCentavos);
+            $restos[$index] = $numerador % $baseCentavos;
+        }
+
+        $faltam = $alvo - array_sum($centavos);
+        $limitarAoSaldo = round($valor, 2) <= round($base, 2);
+
+        while ($faltam > 0) {
+            $escolhido = null;
+
+            foreach ($restos as $index => $resto) {
+                if ($limitarAoSaldo && $centavos[$index] >= $pesos[$index]) {
+                    continue;
+                }
+
+                if ($escolhido === null
+                    || $resto > $restos[$escolhido]
+                    || ($resto === $restos[$escolhido] && $index < $escolhido)) {
+                    $escolhido = $index;
+                }
+            }
+
+            if ($escolhido === null) {
                 break;
             }
 
-            $parte = round($valor * ((float) $item['total'] / $base), 2);
-            $rateio[$index] = $parte;
-            $acumulado = round($acumulado + $parte, 2);
+            $centavos[$escolhido]++;
+            $restos[$escolhido] -= $baseCentavos;
+            $faltam--;
+        }
+
+        foreach ($centavos as $index => $qtd) {
+            $rateio[$index] = round($qtd / 100, 2);
         }
 
         return $rateio;

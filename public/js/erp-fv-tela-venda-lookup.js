@@ -9,6 +9,7 @@
     let lookupAbort = null;
     let lookupSeq = 0;
     let lookupRows = [];
+    let lookupRowsTerm = '';
     let selectedIndex = 0;
 
     function barcodeInput() {
@@ -59,6 +60,7 @@
         }
 
         lookupRows = [];
+        lookupRowsTerm = '';
         selectedIndex = 0;
 
         if (input) {
@@ -68,6 +70,12 @@
 
     function suggestButtons() {
         return Array.from(document.querySelectorAll('#fv-tv-produto-sugestoes [role="option"]'));
+    }
+
+    function listaEhDaPesquisaAtual() {
+        const typed = String(barcodeInput()?.value || '').trim();
+
+        return typed !== '' && lookupRowsTerm === typed && suggestButtons().length > 0;
     }
 
     function markSelected(index) {
@@ -88,16 +96,19 @@
         buttons[selectedIndex]?.scrollIntoView({ block: 'nearest' });
     }
 
-    function renderProdutoLookup(rows) {
+    function renderProdutoLookup(rows, term) {
         const root = lookupRoot();
         const input = barcodeInput();
+        const renderedTerm = String(term || '').trim();
 
         if (! root) {
             return;
         }
 
-        if (! rows.length) {
+        if (! rows.length || renderedTerm === '') {
             root.innerHTML = '';
+            lookupRowsTerm = '';
+            selectedIndex = 0;
             if (input) {
                 input.setAttribute('aria-expanded', 'false');
             }
@@ -137,6 +148,7 @@
             + items
             + '</ul>';
 
+        lookupRowsTerm = renderedTerm;
         selectedIndex = 0;
 
         if (input) {
@@ -159,6 +171,10 @@
             closeProdutoLookup();
 
             return;
+        }
+
+        if (term !== lookupRowsTerm) {
+            closeProdutoLookup();
         }
 
         lookupTimer = window.setTimeout(() => {
@@ -211,7 +227,7 @@
             }
 
             lookupRows = Array.isArray(payload.results) ? payload.results : [];
-            renderProdutoLookup(lookupRows);
+            renderProdutoLookup(lookupRows, typed);
         }).catch((error) => {
             if (error?.name === 'AbortError') {
                 return;
@@ -286,7 +302,7 @@
         const typed = String(input?.value || '').trim();
         const buttons = suggestButtons();
 
-        if (buttons.length > 0) {
+        if (listaEhDaPesquisaAtual()) {
             const btn = buttons[selectedIndex] || buttons[0];
             const id = Number(btn?.getAttribute('data-id') || 0);
 
@@ -301,7 +317,7 @@
             }
         }
 
-        // Enter com código/EAN direto (lista ainda não carregou ou match exato).
+        // Código/EAN: lista da pesquisa atual ainda não chegou, ou não há sugestão.
         confirmarCodigoProduto(typed);
     }
 
@@ -330,7 +346,7 @@
         }
 
         const key = event.key;
-        const open = suggestButtons().length > 0;
+        const open = listaEhDaPesquisaAtual();
 
         if (key === 'ArrowDown' || key === 'ArrowUp') {
             if (! open) {
@@ -344,7 +360,7 @@
         }
 
         if (key === 'Escape') {
-            if (open) {
+            if (suggestButtons().length > 0) {
                 event.preventDefault();
                 closeProdutoLookup();
             }
@@ -368,7 +384,7 @@
     function onLookupClick(event) {
         const btn = event.target?.closest?.('#fv-tv-produto-sugestoes [role="option"]');
 
-        if (! btn) {
+        if (! btn || ! listaEhDaPesquisaAtual()) {
             return;
         }
 
@@ -387,7 +403,7 @@
     function onLookupMouseEnter(event) {
         const btn = event.target?.closest?.('#fv-tv-produto-sugestoes [role="option"]');
 
-        if (! btn) {
+        if (! btn || ! listaEhDaPesquisaAtual()) {
             return;
         }
 
@@ -412,12 +428,12 @@
             const input = barcodeInput();
             const typed = String(input?.value || '').trim();
 
-            if (term !== '' && typed !== '' && typed !== term) {
+            if (typed !== term) {
                 return;
             }
 
             lookupRows = results;
-            renderProdutoLookup(lookupRows);
+            renderProdutoLookup(lookupRows, term);
         });
     });
 

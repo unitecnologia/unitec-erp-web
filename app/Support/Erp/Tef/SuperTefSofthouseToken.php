@@ -53,6 +53,35 @@ final class SuperTefSofthouseToken
     }
 
     /**
+     * ok = texto legível; ausente = nada gravado; ilegivel = há cifra, mas esta instalação não abre.
+     */
+    public static function estado(?int $empresaId = null): string
+    {
+        if (! self::columnExists()) {
+            return 'ausente';
+        }
+
+        $empresa = self::resolveEmpresa($empresaId);
+        $raw = trim((string) ($empresa?->getRawOriginal(self::COLUMN) ?? ''));
+
+        if ($raw === '') {
+            $fallback = Empresa::query()
+                ->whereNotNull(self::COLUMN)
+                ->where(self::COLUMN, '!=', '')
+                ->orderBy('id')
+                ->first();
+
+            if ($fallback === null) {
+                return 'ausente';
+            }
+
+            return self::get((int) $fallback->id) !== '' ? 'ok' : 'ilegivel';
+        }
+
+        return self::get($empresa?->id ? (int) $empresa->id : $empresaId) !== '' ? 'ok' : 'ilegivel';
+    }
+
+    /**
      * Grava o token em todas as empresas (mesmo cipher).
      * String vazia + keepExisting=true não altera o valor atual.
      */

@@ -220,15 +220,19 @@ class HistoricoVendasReport extends AbstractTabularReport implements ChartableTa
                 'options' => ['todos' => 'Todos'] + Venda::statusLabels(),
             ],
             [
-                'key' => 'doc_tipo',
-                'label' => 'Tipo de documento fiscal',
-                'type' => 'select',
-                'options' => [
-                    'todos' => 'Todos',
-                    'nfe' => 'Com NF-e',
-                    'nfce' => 'Com NFC-e',
-                    'sem' => 'Sem documento fiscal',
-                ],
+                'key' => 'doc_nfe',
+                'label' => 'NF-e',
+                'type' => 'checkbox',
+            ],
+            [
+                'key' => 'doc_nfce',
+                'label' => 'NFC-e',
+                'type' => 'checkbox',
+            ],
+            [
+                'key' => 'doc_sem',
+                'label' => 'Pedido',
+                'type' => 'checkbox',
             ],
             ['key' => '_sec_params', 'label' => 'Parâmetros', 'type' => 'section'],
             [
@@ -965,24 +969,126 @@ class HistoricoVendasReport extends AbstractTabularReport implements ChartableTa
             $this->applyNumeroFilter($query, $numeroQ);
         }
 
-        $docTipo = (string) $request->query('doc_tipo', 'todos');
-        if ($docTipo === 'nfe') {
-            $query->whereHas('nfes', function (Builder $nfe): void {
-                $nfe->whereIn('status', [Nfe::STATUS_TRANSMITIDA, Nfe::STATUS_CONTINGENCIA]);
+        $this->applyDocFiscalFilter($query, $request);
+
+        return $query;
+    }
+
+    /**
+     * Combinação independente: NF-e, NFC-e e Pedido (OR).
+     * Os três marcados equivalem a Todos e não restringem a consulta.
+     *
+     * @return array{nfe: bool, nfce: bool, sem: bool}
+     */
+    public static function docFiscalFlagsFromRequest(Request $request): array
+    {
+        $hasNew = $request->query->has('doc_sel')
+            || $request->query->has('doc_nfe')
+            || $request->query->has('doc_nfce')
+            || $request->query->has('doc_sem');
+
+        if ($hasNew) {
+            return [
+                'nfe' => $request->boolean('doc_nfe'),
+                'nfce' => $request->boolean('doc_nfce'),
+                'sem' => $request->boolean('doc_sem'),
+            ];
+        }
+
+        return match ((string) $request->query('doc_tipo', 'todos')) {
+            'nfe' => ['nfe' => true, 'nfce' => false, 'sem' => false],
+            'nfce' => ['nfe' => false, 'nfce' => true, 'sem' => false],
+            'sem' => ['nfe' => false, 'nfce' => false, 'sem' => true],
+            default => ['nfe' => true, 'nfce' => true, 'sem' => true],
+        };
+    }
+
+    public static function hasDocFiscalSelection(Request $request): bool
+    {
+        $flags = self::docFiscalFlagsFromRequest($request);
+
+        return $flags['nfe'] || $flags['nfce'] || $flags['sem'];
+    }
+
+    /**
+     * @param  Builder<\Illuminate\Database\Eloquent\Model>  $query
+     */
+    private function applyDocFiscalFilter(Builder $query, Request $request): void
+    {
+        $flags = self::docFiscalFlagsFromRequest($request);
+        $nfe = $flags['nfe'];
+        $nfce = $flags['nfce'];
+        $sem = $flags['sem'];
+
+        if ($nfe && $nfce && $sem) {
+            return;
+        }
+
+        if (! $nfe && ! $nfce && ! $sem) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        if ($nfe && ! $nfce && ! $sem) {
+            $query->whereHas('nfes', function (Builder $rel): void {
+                $rel->whereIn('status', [Nfe::STATUS_TRANSMITIDA, Nfe::STATUS_CONTINGENCIA]);
             });
-        } elseif ($docTipo === 'nfce') {
-            $query->whereHas('pdvVenda.nfce', function (Builder $nfc): void {
-                $nfc->whereIn('status', [
+
+            return;
+        }
+
+        if (! $nfe && $nfce && ! $sem) {
+            $query->whereHas('pdvVenda.nfce', function (Builder $rel): void {
+                $rel->whereIn('status', [
                     PdvVendaNfce::STATUS_AUTORIZADA,
                     PdvVendaNfce::STATUS_SIMULADA,
                     PdvVendaNfce::STATUS_CONTINGENCIA,
                 ]);
             });
-        } elseif ($docTipo === 'sem') {
-            $query->semDocumentoFiscalEmitido();
+
+            return;
         }
 
-        return $query;
+        if (! $nfe && ! $nfce && $sem) {
+            $query->semDocumentoFiscalEmitido();
+
+            return;
+        }
+
+        // OR com EXISTS: a venda entra uma vez, mesmo com NF-e e NFC-e.
+        $query->where(function (Builder $outer) use ($nfe, $nfce, $sem): void {
+            $started = false;
+
+            if ($nfe) {
+                $outer->whereHas('nfes', function (Builder $rel): void {
+                    $rel->whereIn('status', [Nfe::STATUS_TRANSMITIDA, Nfe::STATUS_CONTINGENCIA]);
+                });
+                $started = true;
+            }
+
+            if ($nfce) {
+                $method = $started ? 'orWhereHas' : 'whereHas';
+                $outer->{$method}('pdvVenda.nfce', function (Builder $rel): void {
+                    $rel->whereIn('status', [
+                        PdvVendaNfce::STATUS_AUTORIZADA,
+                        PdvVendaNfce::STATUS_SIMULADA,
+                        PdvVendaNfce::STATUS_CONTINGENCIA,
+                    ]);
+                });
+                $started = true;
+            }
+
+            if ($sem) {
+                if ($started) {
+                    $outer->orWhere(function (Builder $inner): void {
+                        $inner->semDocumentoFiscalEmitido();
+                    });
+                } else {
+                    $outer->semDocumentoFiscalEmitido();
+                }
+            }
+        });
     }
 
     /**
@@ -1199,9 +1305,21 @@ class HistoricoVendasReport extends AbstractTabularReport implements ChartableTa
             $notes[] = 'NÚMERO/DOC: '.$numero;
         }
 
-        $docTipo = (string) $request->query('doc_tipo', 'todos');
-        if ($docTipo !== '' && $docTipo !== 'todos') {
-            $notes[] = 'DOC. FISCAL: '.$docTipo;
+        $docFlags = self::docFiscalFlagsFromRequest($request);
+        if (! ($docFlags['nfe'] && $docFlags['nfce'] && $docFlags['sem'])) {
+            $docLabels = [];
+            if ($docFlags['nfe']) {
+                $docLabels[] = 'NF-E';
+            }
+            if ($docFlags['nfce']) {
+                $docLabels[] = 'NFC-E';
+            }
+            if ($docFlags['sem']) {
+                $docLabels[] = 'PEDIDO';
+            }
+            if ($docLabels !== []) {
+                $notes[] = 'DOC. FISCAL: '.implode(', ', $docLabels);
+            }
         }
 
         if ((int) $request->query('caixa', 0) > 0 || (int) $request->query('usuario', 0) > 0) {
@@ -1553,9 +1671,10 @@ class HistoricoVendasReport extends AbstractTabularReport implements ChartableTa
             array_splice($columns, 3, 0, ['cidade']);
         }
 
-        $docTipo = (string) $request->query('doc_tipo', 'todos');
+        $docFlags = self::docFiscalFlagsFromRequest($request);
+        $docFiltrado = ! ($docFlags['nfe'] && $docFlags['nfce'] && $docFlags['sem']);
         $numeroQ = trim((string) $request->query('numero_q', ''));
-        if ($docTipo !== 'todos' || $numeroQ !== '') {
+        if ($docFiltrado || $numeroQ !== '') {
             $idx = array_search('plataforma', $columns, true);
             array_splice($columns, $idx === false ? 5 : $idx + 1, 0, ['doc_fiscal']);
         }
@@ -1992,6 +2111,8 @@ class HistoricoVendasReport extends AbstractTabularReport implements ChartableTa
      */
     private function filtersSnapshot(Request $request, $de, $ate): array
     {
+        $docFlags = self::docFiscalFlagsFromRequest($request);
+
         return [
             'de' => $de->toDateString(),
             'ate' => $ate->toDateString(),
@@ -2005,7 +2126,10 @@ class HistoricoVendasReport extends AbstractTabularReport implements ChartableTa
             'numero_q' => (string) $request->query('numero_q', ''),
             'origem' => (string) $request->query('origem', 'todos'),
             'status' => (string) $request->query('status', Venda::STATUS_FECHADO),
-            'doc_tipo' => (string) $request->query('doc_tipo', 'todos'),
+            'doc_sel' => '1',
+            'doc_nfe' => $docFlags['nfe'] ? '1' : '',
+            'doc_nfce' => $docFlags['nfce'] ? '1' : '',
+            'doc_sem' => $docFlags['sem'] ? '1' : '',
             'exibir_produtos' => $request->boolean('exibir_produtos') ? '1' : '',
             'mostrar_resumo' => $request->boolean('mostrar_resumo') ? '1' : '',
             'apenas_resumo' => $request->boolean('apenas_resumo') ? '1' : '',

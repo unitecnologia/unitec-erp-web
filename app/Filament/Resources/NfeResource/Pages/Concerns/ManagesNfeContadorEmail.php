@@ -185,12 +185,7 @@ trait ManagesNfeContadorEmail
 
             Notification::make()
                 ->title('Pacote enviado por e-mail ao contador.')
-                ->body(sprintf(
-                    '%d nota(s), %d XML(s) — competência %s.',
-                    $pacote['totalNotas'],
-                    $pacote['totalXml'],
-                    $pacote['periodo']['labelShort'],
-                ))
+                ->body($this->nfeContadorResumoPacote($pacote))
                 ->success()
                 ->send();
 
@@ -271,12 +266,7 @@ trait ManagesNfeContadorEmail
 
             Notification::make()
                 ->title('Pacote enviado por WhatsApp ao contador.')
-                ->body(sprintf(
-                    '%d nota(s), %d XML(s) — competência %s.',
-                    $pacote['totalNotas'],
-                    $pacote['totalXml'],
-                    $pacote['periodo']['labelShort'],
-                ))
+                ->body($this->nfeContadorResumoPacote($pacote))
                 ->success()
                 ->send();
 
@@ -301,6 +291,7 @@ trait ManagesNfeContadorEmail
      *     competencia: string,
      *     totalNotas: int,
      *     totalXml: int,
+     *     totalInutilizacoes: int,
      *     periodo: array{de: string, ate: string, label: string, labelShort: string}
      * }|null
      */
@@ -312,10 +303,10 @@ trait ManagesNfeContadorEmail
 
         $pacote = $service->buildPacoteMensal($empresa, $this->nfeContadorCompetencia);
 
-        if ($pacote['totalNotas'] === 0) {
+        if ($pacote['totalNotas'] === 0 && ($pacote['totalInutilizacoes'] ?? 0) === 0) {
             Notification::make()
                 ->title('Nenhuma NF-e encontrada no mês selecionado.')
-                ->body('O pacote não foi enviado. Verifique a competência ou as notas transmitidas.')
+                ->body('O pacote não foi enviado. Verifique a competência, as notas transmitidas ou as inutilizações gravadas.')
                 ->warning()
                 ->send();
 
@@ -327,6 +318,18 @@ trait ManagesNfeContadorEmail
         }
 
         return $pacote;
+    }
+
+    /**
+     * @param  array{totalNotas: int, totalXml: int, totalInutilizacoes?: int, periodo: array{labelShort: string}}  $pacote
+     */
+    protected function nfeContadorResumoPacote(array $pacote): string
+    {
+        $inutilizacoes = (int) ($pacote['totalInutilizacoes'] ?? 0);
+
+        return sprintf('%d nota(s), %d XML(s)', $pacote['totalNotas'], $pacote['totalXml'])
+            .($inutilizacoes > 0 ? sprintf(', %d inutilização(ões)', $inutilizacoes) : '')
+            .' — competência '.$pacote['periodo']['labelShort'].'.';
     }
 
     /**

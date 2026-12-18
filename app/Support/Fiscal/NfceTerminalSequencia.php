@@ -44,19 +44,19 @@ final class NfceTerminalSequencia
 
     public static function serieEfetiva(?Terminal $terminal, ?VendasParametro $parametros): string
     {
-        $serie = trim((string) ($terminal?->serie ?: ''));
+        $serie = trim((string) ($terminal?->serie ?? ''));
         if ($serie !== '') {
             return $serie;
         }
 
-        $serie = trim((string) ($parametros?->serie ?: ''));
+        $serie = trim((string) ($parametros?->serie ?? ''));
 
         return $serie !== '' ? $serie : '1';
     }
 
     public static function serieEfetivaInt(?Terminal $terminal, ?VendasParametro $parametros): int
     {
-        return (int) ltrim(self::serieEfetiva($terminal, $parametros), '0') ?: 1;
+        return NfceNumeracao::serieInt(self::serieEfetiva($terminal, $parametros));
     }
 
     /**

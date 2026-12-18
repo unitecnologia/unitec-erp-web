@@ -6,8 +6,10 @@ use App\Models\Empresa;
 use App\Models\PdvVendaNfce;
 use App\Models\VendasParametro;
 use App\Support\ContadorCloud\ContadorCloudConfig;
+use App\Support\Erp\ErpTimezone;
 use App\Support\Erp\Queries\NfceListQueryBuilder;
 use App\Support\Erp\Reports\NfceRelatorioReportService;
+use App\Support\Fiscal\InutilizacaoFiscalConfirmacao;
 use App\Support\Fiscal\NfceNumeracao;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -33,6 +35,7 @@ class NfceContadorPacoteService
      *     totalNotas: int,
      *     totalXml: int,
      *     totalInutilizacoes: int,
+     *     divergenciasDhEmi: int,
      *     periodo: array{de: string, ate: string, label: string, labelShort: string}
      * }
      */
@@ -40,7 +43,6 @@ class NfceContadorPacoteService
     {
         $periodo = NfceRelatorioReportService::competenciaPeriod($competencia);
         $config = ContadorCloudConfig::fromEmpresa($empresa);
-        $nfces = $this->nfcesForCompetencia($empresa, $competencia, $config->enviarCanceladas);
 
         $workDir = storage_path('app/temp/nfce-contador/'.uniqid('pacote-', true));
 
@@ -54,7 +56,8 @@ class NfceContadorPacoteService
             throw new RuntimeException('Não foi possível criar a pasta de XML do pacote.');
         }
 
-        $xmlCount = $this->exportXmlFiles($nfces, $xmlDir, $config->enviarCanceladas);
+        $exportacao = $this->exportarXmlsEmLotes($empresa, $competencia, $config->enviarCanceladas, $xmlDir);
+        $this->gravarAvisoDivergenciasDhEmi($workDir, $exportacao['divergencias']);
 
         $inutilizacoes = $this->inutilizacoesForCompetencia($empresa, $competencia);
         $this->exportInutilizacaoXmlFiles($inutilizacoes, $xmlDir);
@@ -95,9 +98,10 @@ class NfceContadorPacoteService
             'path' => $zipPath,
             'name' => $zipName,
             'competencia' => $competencia,
-            'totalNotas' => $nfces->count(),
-            'totalXml' => $xmlCount,
+            'totalNotas' => $exportacao['notas'],
+            'totalXml' => $exportacao['xml'],
             'totalInutilizacoes' => $inutilizacoes->count(),
+            'divergenciasDhEmi' => count($exportacao['divergencias']),
             'periodo' => $periodo,
         ];
     }
@@ -132,42 +136,134 @@ class NfceContadorPacoteService
     }
 
     /**
-     * @return EloquentCollection<int, PdvVendaNfce>
+     * Competência do F11: fechamento da venda no mês, com o mesmo escopo de empresa da listagem.
+     *
+     * @return Builder<PdvVendaNfce>
      */
-    public function nfcesForCompetencia(Empresa $empresa, string $competencia, bool $includeCanceladas): EloquentCollection
+    private function queryDaCompetencia(Empresa $empresa, string $competencia, bool $includeCanceladas): Builder
     {
         $periodo = NfceRelatorioReportService::competenciaPeriod($competencia);
+        $tabela = (new PdvVendaNfce)->getTable();
         $statuses = [PdvVendaNfce::STATUS_AUTORIZADA];
 
         if ($includeCanceladas) {
             $statuses[] = PdvVendaNfce::STATUS_CANCELADA;
         }
 
-        return PdvVendaNfce::query()
-            ->with(['pdvVenda.itens.product'])
-            ->whereIn('status', $statuses)
-            ->where(function (Builder $outer) use ($empresa): void {
-                $empresaId = (int) $empresa->id;
-                $outer->where('empresa_id', $empresaId)
-                    ->orWhere(function (Builder $inner) use ($empresaId): void {
-                        $inner->whereNull('empresa_id')
-                            ->whereHas('pdvVenda.sessao', fn (Builder $sessao): Builder => $sessao
-                                ->where('empresa_id', $empresaId));
-                    });
-            })
-            ->where(function (Builder $query) use ($periodo): void {
-                $query->whereBetween('autorizada_em', [
-                    Carbon::parse($periodo['de'])->startOfDay(),
-                    Carbon::parse($periodo['ate'])->endOfDay(),
-                ])->orWhere(function (Builder $fallback) use ($periodo): void {
-                    $fallback->whereNull('autorizada_em')
-                        ->whereHas('pdvVenda', fn (Builder $venda): Builder => $venda
-                            ->whereDate('fechado_em', '>=', $periodo['de'])
-                            ->whereDate('fechado_em', '<=', $periodo['ate']));
-                });
-            })
-            ->orderBy('id')
-            ->get();
+        $inicio = Carbon::parse($periodo['de'])->startOfDay();
+        $fimExclusivo = Carbon::parse($periodo['ate'])->addDay()->startOfDay();
+
+        $query = PdvVendaNfce::query()->whereIn("{$tabela}.status", $statuses);
+        NfceEmpresaEscopo::aplicarNaListagem($query, (int) $empresa->id);
+
+        return $query->whereHas('pdvVenda', fn (Builder $venda): Builder => $venda
+            ->where('fechado_em', '>=', $inicio)
+            ->where('fechado_em', '<', $fimExclusivo));
+    }
+
+    /**
+     * Grava os XMLs em lotes de 100 e solta cada lote antes do próximo.
+     *
+     * @return array{notas: int, xml: int, divergencias: list<string>}
+     */
+    private function exportarXmlsEmLotes(Empresa $empresa, string $competencia, bool $includeCanceladas, string $xmlDir): array
+    {
+        $tabela = (new PdvVendaNfce)->getTable();
+        $notas = (int) $this->queryDaCompetencia($empresa, $competencia, $includeCanceladas)->count();
+        $xml = 0;
+        $divergencias = [];
+        $ultimoId = 0;
+
+        do {
+            $lote = $this->queryDaCompetencia($empresa, $competencia, $includeCanceladas)
+                ->select([
+                    "{$tabela}.id",
+                    "{$tabela}.pdv_venda_id",
+                    "{$tabela}.serie",
+                    "{$tabela}.numero",
+                    "{$tabela}.status",
+                    "{$tabela}.chave",
+                    "{$tabela}.xml",
+                    "{$tabela}.xml_cancelamento",
+                ])
+                ->with(['pdvVenda' => static fn ($venda) => $venda->select(['id', 'fechado_em'])])
+                ->where("{$tabela}.id", '>', $ultimoId)
+                ->orderBy("{$tabela}.id")
+                ->limit(100)
+                ->get();
+
+            if ($lote->isEmpty()) {
+                break;
+            }
+
+            foreach ($lote as $nfce) {
+                $aviso = $this->linhaDivergenciaDhEmi($nfce);
+                if ($aviso !== null) {
+                    $divergencias[] = $aviso;
+                }
+            }
+
+            $xml += $this->exportXmlFiles($lote, $xmlDir, $includeCanceladas);
+            $ultimoId = (int) $lote->last()->id;
+            unset($lote);
+            gc_collect_cycles();
+        } while (true);
+
+        return [
+            'notas' => $notas,
+            'xml' => $xml,
+            'divergencias' => $divergencias,
+        ];
+    }
+
+    private function linhaDivergenciaDhEmi(PdvVendaNfce $nfce): ?string
+    {
+        $fechado = $nfce->pdvVenda?->fechado_em;
+        $xml = (string) ($nfce->xml ?? '');
+
+        if ($fechado === null || ! preg_match('/<dhEmi>(\d{4}-\d{2}-\d{2})(?:T([^<]*))?/', $xml, $encontrado)) {
+            return null;
+        }
+
+        $mesFechado = ErpTimezone::toLocal($fechado)->format('Y-m');
+        $mesXml = $encontrado[1] !== '' ? substr($encontrado[1], 0, 7) : '';
+
+        if ($mesXml === '' || $mesXml === $mesFechado) {
+            return null;
+        }
+
+        $dhEmi = $encontrado[1].(isset($encontrado[2]) && $encontrado[2] !== '' ? 'T'.$encontrado[2] : '');
+
+        return sprintf(
+            'NFC-e %s série %s — fechamento %s — dhEmi %s',
+            (string) (int) $nfce->numero,
+            (string) (int) $nfce->serie,
+            ErpTimezone::toLocal($fechado)->format('d/m/Y H:i'),
+            $dhEmi,
+        );
+    }
+
+    /**
+     * @param  list<string>  $divergencias
+     */
+    private function gravarAvisoDivergenciasDhEmi(string $workDir, array $divergencias): void
+    {
+        if ($divergencias === []) {
+            return;
+        }
+
+        $linhas = [
+            'Notas em que o mês do fechamento da venda difere do mês de emissão (dhEmi) do XML.',
+            'Os XMLs originais não foram alterados.',
+            '',
+            ...$divergencias,
+            '',
+        ];
+
+        file_put_contents(
+            $workDir.DIRECTORY_SEPARATOR.'divergencias-dhemi.txt',
+            implode(PHP_EOL, $linhas),
+        );
     }
 
     /**
@@ -227,8 +323,9 @@ class NfceContadorPacoteService
     }
 
     /**
-     * Inutilizações homologadas na SEFAZ (cStat 102 / protocolo) da empresa, no ambiente fiscal atual,
-     * gravadas dentro da competência. Uma por série+faixa (a mais recente), sem repetir protocolo.
+     * Inutilizações com confirmação fiscal válida (cStat 102 ou 563, protocolo e XML) da empresa,
+     * no ambiente fiscal atual, gravadas dentro da competência. Uma por série+faixa (a mais recente),
+     * sem repetir protocolo. Não reconstrói XML ausente.
      *
      * @return Collection<int, object>
      */
@@ -247,7 +344,9 @@ class NfceContadorPacoteService
             ->where('ambiente', $ambiente)
             ->whereNotNull('protocolo')
             ->where('protocolo', '<>', '')
-            ->where(fn ($q) => $q->where('status_codigo', '102')
+            ->whereNotNull('xml')
+            ->where('xml', '<>', '')
+            ->where(fn ($q) => $q->whereIn('status_codigo', InutilizacaoFiscalConfirmacao::CODIGOS)
                 ->orWhereNull('status_codigo')
                 ->orWhere('status_codigo', ''))
             ->whereBetween('created_at', [
@@ -257,6 +356,11 @@ class NfceContadorPacoteService
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->get(['id', 'serie', 'numero_inicial', 'numero_final', 'protocolo', 'status_codigo', 'justificativa', 'xml', 'created_at'])
+            ->filter(fn ($row): bool => InutilizacaoFiscalConfirmacao::confirmacaoValida(
+                (string) ($row->xml ?? ''),
+                (string) ($row->protocolo ?? ''),
+                (string) ($row->status_codigo ?? ''),
+            ))
             ->unique(fn ($row): string => (int) $row->serie.'|'.(int) $row->numero_inicial.'|'.(int) $row->numero_final)
             ->unique(fn ($row): string => trim((string) $row->protocolo))
             ->sortBy(fn ($row): string => sprintf('%05d-%09d', (int) $row->serie, (int) $row->numero_inicial))
@@ -273,7 +377,7 @@ class NfceContadorPacoteService
         foreach ($inutilizacoes as $row) {
             $xml = trim((string) ($row->xml ?? ''));
 
-            if ($xml === '') {
+            if (! InutilizacaoFiscalConfirmacao::xmlDeInutilizacao($xml)) {
                 continue;
             }
 

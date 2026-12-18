@@ -3,6 +3,8 @@
 
     $columnTotals = NfeListagemReport::columnTotals($nfes, $columns);
     $hasNfes = count($nfes) > 0;
+    $inutilizacoesRows = $inutilizacoesRows ?? [];
+    $temInutilizacoes = count($inutilizacoesRows) > 0;
 @endphp
 <div class="nfe-list-doc">
     <div class="nfe-list-doc__frame">
@@ -102,4 +104,32 @@
             <span class="nfe-list-doc__footer-page">Pág. 1</span>
         </div>
     </div>
+
+    @if ($temInutilizacoes)
+        <div class="nfe-list-doc__frame" style="margin-top: 8mm;">
+            <div class="nfe-list-doc__title">NUMERAÇÕES INUTILIZADAS</div>
+            <table class="nfe-list-doc__table">
+                <thead>
+                    <tr>
+                        <th>SÉRIE</th>
+                        <th>FAIXA</th>
+                        <th>DATA</th>
+                        <th>PROTOCOLO</th>
+                        <th>JUSTIFICATIVA</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach ($inutilizacoesRows as $row)
+                        <tr>
+                            <td>{{ $row['serie'] }}</td>
+                            <td>{{ $row['faixa'] }}</td>
+                            <td>{{ $row['data'] }}</td>
+                            <td>{{ $row['protocolo'] }}</td>
+                            <td>{{ $row['justificativa'] }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    @endif
 </div>

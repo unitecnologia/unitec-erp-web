@@ -6,7 +6,7 @@ use App\Models\PdvVendaNfce;
 use App\Support\Fiscal\NfceContingenciaJustificativa;
 
 /**
- * Texto do rodapé amarelo da listagem NFC-e (Contingência / Duplicidade / Rejeitado).
+ * Texto do rodapé amarelo da listagem NFC-e (Contingência / Duplicidade / Rejeitado / Gravados).
  */
 final class NfceListAvisoRodape
 {
@@ -53,6 +53,26 @@ final class NfceListAvisoRodape
                     $exigeConfirmacaoManual => 'A chave conflitante está fora do prazo de consulta SEFAZ (cStat 526). Confirme no portal público e use F5 | Transmitir — o sistema pedirá confirmação manual e só então emitirá com número novo, sem alterar a venda nem documentos já autorizados.',
                     default => 'O número pode já ter sido usado na SEFAZ com outra chave. Use F4 | Recuperar para tentar restaurar a nota autorizada. Se o conflito for confirmado como outra emissão, use F5 | Transmitir (novo número).',
                 },
+            ];
+        }
+
+        if ($statusFilter === PdvVendaNfce::TAB_GRAVADOS
+            && (string) $record->status === PdvVendaNfce::STATUS_PENDENTE) {
+            $motivo = trim((string) ($record->motivo_rejeicao ?? ''));
+            if ($motivo === '') {
+                return null;
+            }
+
+            $temNumero = filled($record->numero);
+
+            return [
+                'titulo' => $temNumero
+                    ? 'NFC-e '.$numero.' gravada — não transmitida'
+                    : 'NFC-e gravada — não transmitida',
+                'motivo' => $motivo,
+                'ajuda' => $temNumero
+                    ? 'A venda já está concluída. Corrija o problema indicado e use F5 | Transmitir para regularizar com o mesmo número.'
+                    : 'A venda já está concluída. Corrija o problema indicado e use F5 | Transmitir para regularizar.',
             ];
         }
 

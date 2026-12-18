@@ -28,8 +28,6 @@ class SuperTefPdvLivewireFluxoTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Config::set('unitec.supertef_pdv.enabled', true);
-        Config::set('unitec.supertef_pdv.allow_local', true);
         Config::set('unitec.supertef_pdv.poll_seconds', 4);
         $this->criarSchemaMinimo();
         $this->app->instance(
@@ -1548,6 +1546,16 @@ class SuperTefPdvHarness extends Component
                 return true;
             }
         };
+    }
+
+    protected function resolverOperacaoFinalizarPdv(string $operacao): string
+    {
+        return $operacao;
+    }
+
+    protected function operacaoFinalizarPermitidaPdv(string $operacao): bool
+    {
+        return $operacao !== '';
     }
 
     protected function executarFinalizarVendaPedido(bool $imprimir = true, bool $askPrintAfter = false): void

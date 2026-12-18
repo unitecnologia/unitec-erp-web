@@ -9,6 +9,7 @@ use App\Rules\CelularBrasileiroValido;
 use App\Support\Erp\Mail\FiscalMailService;
 use App\Support\Erp\Mail\SmtpErrorMessage;
 use App\Support\Erp\Nfce\NfceContadorPacoteService;
+use App\Support\Erp\Nfce\NfceEmpresaEscopo;
 use App\Support\Erp\Reports\NfceRelatorioReportService;
 use App\Support\Erp\WhatsApp\WhatsAppMessageHelper;
 use App\Support\Erp\WhatsApp\WhatsAppPhone;
@@ -324,9 +325,14 @@ trait ManagesNfceContadorEmail
     {
         $inutilizacoes = (int) ($pacote['totalInutilizacoes'] ?? 0);
 
+        $divergencias = (int) ($pacote['divergenciasDhEmi'] ?? 0);
+
         return sprintf('%d nota(s), %d XML(s)', $pacote['totalNotas'], $pacote['totalXml'])
             .($inutilizacoes > 0 ? sprintf(', %d inutilização(ões)', $inutilizacoes) : '')
-            .' — competência '.$pacote['periodo']['labelShort'].'.';
+            .' — competência '.$pacote['periodo']['labelShort'].'.'
+            .($divergencias > 0
+                ? ' '.$divergencias.' nota(s) com mês do XML (dhEmi) diferente do fechamento. Veja divergencias-dhemi.txt no ZIP.'
+                : '');
     }
 
     protected function buildNfceContadorPacoteOrNotify(NfceContadorPacoteService $service, Empresa $empresa): ?array
@@ -358,7 +364,7 @@ trait ManagesNfceContadorEmail
      * Bloqueia o pacote do contador se houver NFC-e em contingência ou duplicidade
      * na competência. Só deve ser chamado no F11 / envio (não na listagem).
      *
-     * Data da competência: mesma regra do pacote (autorizada_em; se null, fechado_em da venda).
+     * Data da competência: fechado_em da venda, a mesma janela dos XMLs e do PDF.
      */
     protected function assertNfceContadorSemPendencias(Empresa $empresa, string $competencia): bool
     {
@@ -429,29 +435,16 @@ trait ManagesNfceContadorEmail
         Carbon $inicio,
         Carbon $proximoMes,
     ): int {
-        // Intervalo half-open em horário local (mesma competência do pacote: autorizada_em / fechado_em).
         $inicioStr = $inicio->format('Y-m-d H:i:s');
         $proximoStr = $proximoMes->format('Y-m-d H:i:s');
 
-        return (int) PdvVendaNfce::query()
-            ->where('empresa_id', $empresaId)
-            ->whereIn('status', $statuses)
-            ->where(function (Builder $query) use ($inicioStr, $proximoStr): void {
-                $query->where(function (Builder $autorizada) use ($inicioStr, $proximoStr): void {
-                    $autorizada->whereNotNull('autorizada_em')
-                        ->where('autorizada_em', '>=', $inicioStr)
-                        ->where('autorizada_em', '<', $proximoStr);
-                })->orWhere(function (Builder $fallback) use ($inicioStr, $proximoStr): void {
-                    $fallback->whereNull('autorizada_em')
-                        ->whereExists(function ($sub) use ($inicioStr, $proximoStr): void {
-                            $sub->selectRaw('1')
-                                ->from('pdv_vendas')
-                                ->whereColumn('pdv_vendas.id', 'pdv_venda_nfce.pdv_venda_id')
-                                ->where('pdv_vendas.fechado_em', '>=', $inicioStr)
-                                ->where('pdv_vendas.fechado_em', '<', $proximoStr);
-                        });
-                });
-            })
+        $query = PdvVendaNfce::query()->whereIn('status', $statuses);
+        NfceEmpresaEscopo::aplicarNaListagem($query, $empresaId);
+
+        return (int) $query
+            ->whereHas('pdvVenda', fn (Builder $venda): Builder => $venda
+                ->where('fechado_em', '>=', $inicioStr)
+                ->where('fechado_em', '<', $proximoStr))
             ->count();
     }
 
@@ -464,6 +457,11 @@ trait ManagesNfceContadorEmail
 
         if ($pacote['totalXml'] === 0) {
             $message .= "\n\nAtenção: nenhum XML foi encontrado nas notas do período. O relatório PDF foi incluído no ZIP.";
+        }
+
+        $divergencias = (int) ($pacote['divergenciasDhEmi'] ?? 0);
+        if ($divergencias > 0) {
+            $message .= "\n\nAtenção: {$divergencias} nota(s) têm o mês de emissão do XML (dhEmi) diferente do mês de fechamento da venda. A relação está em divergencias-dhemi.txt. Os XMLs originais não foram alterados.";
         }
 
         return $message;

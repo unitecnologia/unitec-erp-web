@@ -48,7 +48,19 @@ class CartaoTaxaPdvPosWiringTest extends TestCase
         $this->assertStringContainsString('Consultar taxas', $blade);
         $this->assertStringContainsString('finalizarCartaoConsultarTaxasDisponivel', $blade);
         $this->assertStringContainsString('erp-pdv-cartao-consulta-taxas', $blade);
-        $this->assertStringContainsString('wire:dblclick="aplicarConsultaTaxaCartaoCanhoto"', $blade);
+        $this->assertStringContainsString('data-erp-pdv-consulta-taxa-index', $blade);
+        $this->assertStringContainsString('id="erp-pdv-consulta-taxa-usar"', $blade);
+        $this->assertStringNotContainsString('CartaoMaquininha::optionsAtivas()', $blade);
+        $this->assertStringNotContainsString('wire:dblclick="aplicarConsultaTaxaCartaoCanhoto"', $blade);
+        $pdv = (string) file_get_contents(app_path('Filament/Pages/Concerns/ManagesPdvVenda.php'));
+        $js = (string) file_get_contents(public_path('js/erp-pdv.js'));
+        $this->assertStringContainsString('pdvExisteTaxaCadastradaCanhoto', $pdv);
+        $this->assertStringContainsString('->exists()', $pdv);
+        $this->assertStringContainsString('pdvCartaoPularRecalculoTaxa', $pdv);
+        $this->assertStringContainsString('wire:model.live="finalizarCartaoParcelasQtd"', $blade);
+        $this->assertStringContainsString('pdvMoverConsultaTaxaLocal', $js);
+        $this->assertStringContainsString('aplicarConsultaTaxaCartaoCanhoto', $js);
+        $this->assertStringNotContainsString('moveFinalizarCartaoConsultaTaxaSelection', $js);
         $this->assertStringContainsString('listarTaxasCadastradasParaPos', $canhoto);
         $this->assertStringContainsString('comboPossuiTaxasCadastradas', $service);
         $this->assertStringContainsString('aplicarConsultaTaxaCartaoCanhoto', $canhoto);
@@ -83,6 +95,46 @@ class CartaoTaxaPdvPosWiringTest extends TestCase
         $this->assertNull($service->calcularRepasseIntegral(0.0, 2.0));
     }
 
+    public function test_consulta_taxas_recalcula_sobre_o_original_sem_acumular(): void
+    {
+        $service = new CartaoTaxaCalculoService();
+        $rows = [
+            ['qtd' => 1, 'label' => '1x (à vista)', 'taxa_percentual' => 1.0, 'taxa_label' => '1,00%'],
+            ['qtd' => 2, 'label' => '2x', 'taxa_percentual' => 2.0, 'taxa_label' => '2,00%'],
+            ['qtd' => 3, 'label' => '3x', 'taxa_percentual' => 0.0, 'taxa_label' => '0,00%'],
+        ];
+
+        $sem = $service->recalcularConsultaTaxasSobreOriginal($rows, 37.80, false);
+        $this->assertSame(0.38, $sem[0]['valor_taxa']);
+        $this->assertSame(37.42, $sem[0]['valor_liquido']);
+        $this->assertSame(37.80, $sem[0]['valor_cobrado']);
+        $this->assertSame(0.76, $sem[1]['valor_taxa']);
+        $this->assertSame(37.04, $sem[1]['valor_liquido']);
+        $this->assertSame(37.80, $sem[1]['valor_cobrado']);
+        $this->assertSame(37.80, $sem[2]['valor_cobrado']);
+
+        $com = $service->recalcularConsultaTaxasSobreOriginal($rows, 37.80, true);
+        $this->assertSame(38.18, $com[0]['valor_cobrado']);
+        $this->assertSame(0.38, $com[0]['valor_taxa']);
+        $this->assertSame(37.80, $com[0]['valor_liquido']);
+        $this->assertSame(38.57, $com[1]['valor_cobrado']);
+        $this->assertSame(0.77, $com[1]['valor_taxa']);
+        $this->assertSame(37.80, $com[1]['valor_liquido']);
+        $this->assertSame(37.80, $com[2]['valor_cobrado']);
+        $this->assertSame(0.0, $com[2]['valor_taxa']);
+
+        $deNovo = $service->recalcularConsultaTaxasSobreOriginal($com, 37.80, true);
+        $this->assertSame($com, $deNovo);
+
+        $canhoto = (string) file_get_contents(app_path('Filament/Pages/Concerns/ManagesPdvFinalizarCartaoCanhoto.php'));
+        $blade = (string) file_get_contents(base_path('packages/unitec-pdv-ui/resources/views/modals/finalizar.blade.php'));
+        $this->assertStringContainsString('atualizarConsultaTaxasSeAberta', $canhoto);
+        $this->assertStringContainsString('recalcularConsultaTaxasSobreOriginal', $canhoto);
+        $this->assertStringContainsString('resolverBaseOriginalRepasseCartao()', $canhoto);
+        $this->assertStringContainsString('Total a cobrar', $blade);
+        $this->assertStringContainsString("valor_cobrado", $blade);
+    }
+
     public function test_view_e_trait_tem_repasse_opcional(): void
     {
         $blade = (string) file_get_contents(base_path('packages/unitec-pdv-ui/resources/views/modals/finalizar.blade.php'));
@@ -97,6 +149,18 @@ class CartaoTaxaPdvPosWiringTest extends TestCase
         $this->assertStringContainsString('desfazerRepasseCartaoCanhoto', $canhoto);
         $this->assertStringContainsString('resolverBaseOriginalRepasseCartao', $canhoto);
         $this->assertStringContainsString('regenerarParcelasAposRepasseCartao', $canhoto);
+        $this->assertStringContainsString('sincronizarDomRepasseCartao', $canhoto);
+        $this->assertStringContainsString('reconciliarRepasseCartaoSeFinalizadoraMudou', $canhoto);
+
+        $venda = (string) file_get_contents(app_path('Filament/Pages/Concerns/ManagesPdvVenda.php'));
+        $ajuste = (string) file_get_contents(base_path('public/js/erp-fin-ajuste.js'));
+        $this->assertStringContainsString('reconciliarRepasseCartaoSeFinalizadoraMudou', $venda);
+        $this->assertStringContainsString('montarParcelasCartaoCanhoto(false)', $venda);
+        $this->assertStringContainsString('finalizarCartaoModoSuperTef', $venda);
+        $this->assertStringContainsString('function (valorBr, pctBr, payIndex, payValorBr)', $ajuste);
+        $this->assertStringContainsString('Não rebalanceia as outras finalizadoras', $ajuste);
+        $this->assertStringContainsString("paintPagamentoValor(idx, parseMoney(payValorBr), { force: true })", $ajuste);
+        $this->assertStringContainsString('valor < total', $ajuste);
         $this->assertSame('Repassar automaticamente', \App\Models\FormaPagamento::repasseTaxaCartaoLabels()['automatico']);
     }
 

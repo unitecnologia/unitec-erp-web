@@ -116,6 +116,17 @@ final class ContadorCloudPortalHookService
         );
     }
 
+    public function onInutilizacaoRegistrada(object $row, Empresa $empresa, string $modelo): void
+    {
+        $documento = $this->payloadBuilder->fromInutilizacao($row, $empresa, $modelo);
+
+        if ($documento === null) {
+            return;
+        }
+
+        $this->safeDispatch($empresa, $documento);
+    }
+
     public function onCompraRegistrada(Compra $compra, Empresa $empresa): void
     {
         if (blank($compra->chave_nfe)) {

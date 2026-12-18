@@ -33,6 +33,7 @@ Gera **`dist\Unitec-ERP-Instalador.zip`** (extrair + `Instalar Tudo.bat`).
 Na primeira execução o script baixa automaticamente para `installer\assets\`:
 
 - **MariaDB 11.4** (~80 MB) — `mariadb-win.zip`
+- **ICU do MariaDB** — `mariadb-runtime\` com ICU 72.1 oficial (`icudt72.dll`, `icuuc72.dll`, `icuin72.dll`), shims `icuuc.dll`/`icuin.dll` e `LICENSE` (nao copiar DLLs do Windows)
 - **PHP 8.4** (~30 MB) — `php-8.4-win.zip`
 - **Visual C++ Redistributable** — `vc_redist.x64.exe`
 - **CA SSL** — `cacert.pem`

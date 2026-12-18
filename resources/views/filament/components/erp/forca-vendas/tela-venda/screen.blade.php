@@ -6,6 +6,7 @@
 <div
     class="erp-fv-tv-root"
     data-fv-dirty="{{ count($this->itens) > 0 ? '1' : '0' }}"
+    data-fv-pedido="{{ (int) ($this->pedidoId ?? 0) }}"
     data-fv-focus-boot="{{ $this->fvVendaGeracao }}:{{ $this->operacaoUuid }}"
     x-data
     x-init="$nextTick(() => {
@@ -814,12 +815,12 @@
             const valDesc = window.erpFvAjusteEl(root, 'desconto-valor');
             const pctAcr = window.erpFvAjusteEl(root, 'acrescimo-pct');
             const valAcr = window.erpFvAjusteEl(root, 'acrescimo-valor');
-            if (! pctDesc || ! valDesc || ! pctAcr || ! valAcr) {
+            if (! pctAcr || ! valAcr) {
                 return Math.max(0, window.erpFvParseMoneyBr(root.querySelector('[data-erp-fv-total-pagar]')?.textContent)
                     + window.erpFvSomaTrocaPagamento(root));
             }
-            const descValor = window.erpFvAjusteParse(valDesc.value);
-            const descPct = window.erpFvAjusteParse(pctDesc.value);
+            const descValor = valDesc ? window.erpFvAjusteParse(valDesc.value) : 0;
+            const descPct = pctDesc ? window.erpFvAjusteParse(pctDesc.value) : 0;
             const acrValor = window.erpFvAjusteParse(valAcr.value);
             const acrPct = window.erpFvAjusteParse(pctAcr.value);
             const descEfetivo = descValor > 0
@@ -933,7 +934,7 @@
                 const el = window.erpFvAjusteEl(root, kind);
                 return el ? String(el.value || '') : '';
             };
-            if (! root || ! window.erpFvAjusteEl(root, 'desconto-pct')) {
+            if (! root || ! window.erpFvAjusteEl(root, 'acrescimo-pct')) {
                 return null;
             }
             return {
@@ -953,12 +954,12 @@
             const valDesc = window.erpFvAjusteEl(root, 'desconto-valor');
             const pctAcr = window.erpFvAjusteEl(root, 'acrescimo-pct');
             const valAcr = window.erpFvAjusteEl(root, 'acrescimo-valor');
-            if (! pctDesc || ! valDesc || ! pctAcr || ! valAcr) return;
+            if (! pctAcr || ! valAcr) return;
 
             const format = window.erpFvFormatMoneyBr;
-            if (sourceKind === 'desconto-pct') {
+            if (sourceKind === 'desconto-pct' && pctDesc && valDesc) {
                 valDesc.value = format((base * window.erpFvAjusteParse(pctDesc.value)) / 100);
-            } else if (sourceKind === 'desconto-valor') {
+            } else if (sourceKind === 'desconto-valor' && pctDesc && valDesc) {
                 const desc = window.erpFvAjusteParse(valDesc.value);
                 pctDesc.value = base > 0 ? format((desc / base) * 100) : '0,00';
             } else if (sourceKind === 'acrescimo-pct') {
@@ -968,8 +969,8 @@
                 pctAcr.value = base > 0 ? format((acr / base) * 100) : '0,00';
             }
 
-            const descValor = window.erpFvAjusteParse(valDesc.value);
-            const descPct = window.erpFvAjusteParse(pctDesc.value);
+            const descValor = valDesc ? window.erpFvAjusteParse(valDesc.value) : 0;
+            const descPct = pctDesc ? window.erpFvAjusteParse(pctDesc.value) : 0;
             const acrValor = window.erpFvAjusteParse(valAcr.value);
             const acrPct = window.erpFvAjusteParse(pctAcr.value);
             const descEfetivo = descValor > 0

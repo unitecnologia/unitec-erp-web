@@ -389,6 +389,9 @@ if (-not (Test-Path $MariaDbAsset)) {
 }
 
 Assert-UnitecMariaDbZipAsset -ZipPath $MariaDbAsset
+$MariaDbRuntimeDir = Ensure-UnitecMariaDbRuntimeAssets -ProjectRoot $ProjectRoot
+$null = Assert-UnitecMariaDbRuntimeAssets -SourceRoot $ProjectRoot
+Write-Host ">> MariaDB ICU: $MariaDbRuntimeDir" -ForegroundColor Green
 
 if (-not (Test-Path $Php84Asset)) {
     if ($SkipRuntimeDownload) {

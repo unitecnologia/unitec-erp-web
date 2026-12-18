@@ -18,11 +18,17 @@ final class ContadorCloudDocumentPayloadBuilder
 
     public const EVENTO_CONTINGENCIA = 'contingencia';
 
+    public const EVENTO_INUTILIZADO = 'inutilizado';
+
     public const TIPO_NFE_SAIDA = 'nfe_saida';
 
     public const TIPO_NFE_ENTRADA = 'nfe_entrada';
 
     public const TIPO_NFCE_SAIDA = 'nfce_saida';
+
+    public const TIPO_NFE_INUTILIZACAO = 'nfe_inutilizacao';
+
+    public const TIPO_NFCE_INUTILIZACAO = 'nfce_inutilizacao';
 
     public const TIPO_NFSE = 'nfse';
 
@@ -35,6 +41,8 @@ final class ContadorCloudDocumentPayloadBuilder
     public const PORTAL_TIPO_NF_CANCELADA = 'NF_CANCELADA';
 
     public const PORTAL_TIPO_NF_CONTINGENCIA = 'NF_CONTINGENCIA';
+
+    public const PORTAL_TIPO_NF_INUTILIZADA = 'NF_INUTILIZADA';
 
     public const PORTAL_TIPO_NFSE_EMITIDA = 'NFSE_EMITIDA';
 
@@ -71,7 +79,7 @@ final class ContadorCloudDocumentPayloadBuilder
             'competencia' => $this->resolveCompetencia($documento, $dataEmissao),
             // Portal (Zod) aceita só "55"|"65" em modelo; NFS-e se identifica por tipo=NFSE_*.
             'modelo' => match ($tipoInterno) {
-                self::TIPO_NFCE_SAIDA => '65',
+                self::TIPO_NFCE_SAIDA, self::TIPO_NFCE_INUTILIZACAO => '65',
                 self::TIPO_NFSE => '55',
                 default => $modelo !== '' ? $modelo : '55',
             },
@@ -80,6 +88,7 @@ final class ContadorCloudDocumentPayloadBuilder
             'status' => (string) ($documento['status'] ?? match ($evento) {
                 self::EVENTO_CANCELADO => 'cancelada',
                 self::EVENTO_CONTINGENCIA => 'contingencia',
+                self::EVENTO_INUTILIZADO => 'inutilizada',
                 default => 'autorizada',
             }),
         ];
@@ -94,7 +103,9 @@ final class ContadorCloudDocumentPayloadBuilder
 
         // Card "Canceladas NF-e/NFC-e" no portal: enviar valor explícito (aliases)
         // porque o XML de evento de cancelamento não contém <vNF>.
-        if (array_key_exists('valor_total', $documento) && is_numeric($documento['valor_total'])) {
+        if ($evento !== self::EVENTO_INUTILIZADO
+            && array_key_exists('valor_total', $documento)
+            && is_numeric($documento['valor_total'])) {
             $valor = round((float) $documento['valor_total'], 2);
             $payload['valorTotal'] = $valor;
             $payload['valor'] = $valor;
@@ -103,7 +114,13 @@ final class ContadorCloudDocumentPayloadBuilder
 
         if ($xml !== '') {
             $payload['xmlContent'] = $xml;
-            $payload['nomeArquivo'] = $this->buildNomeArquivo($chave, $numero);
+            $payload['nomeArquivo'] = filled($documento['nome_arquivo'] ?? null)
+                ? (string) $documento['nome_arquivo']
+                : $this->buildNomeArquivo($chave, $numero);
+        }
+
+        if (filled($documento['protocolo'] ?? null) && $evento === self::EVENTO_INUTILIZADO) {
+            $payload['protocolo'] = trim((string) $documento['protocolo']);
         }
 
         // Se houver XML do evento de cancelamento separado do XML autorizado, envia também.
@@ -229,6 +246,71 @@ final class ContadorCloudDocumentPayloadBuilder
         if ($evento === self::EVENTO_CANCELADO && $xmlCancelamento !== '' && $xmlAutorizado !== '') {
             $doc['xml_cancelamento_base64'] = base64_encode($xmlCancelamento);
         }
+
+        return $doc;
+    }
+
+    /**
+     * XML procInutNFe já gravado. Não usa XML de NF-e/NFC-e autorizada e não inventa protocolo.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function fromInutilizacao(object $row, Empresa $empresa, string $modelo): ?array
+    {
+        $xml = trim((string) ($row->xml ?? ''));
+        $protocolo = trim((string) ($row->protocolo ?? ''));
+        $codigo = (string) ($row->status_codigo ?? '');
+
+        if (! \App\Support\Fiscal\InutilizacaoFiscalConfirmacao::confirmacaoValida($xml, $protocolo, $codigo)) {
+            return null;
+        }
+
+        $modelo = $modelo === '65' ? '65' : '55';
+        $serie = (int) ($row->serie ?? 0);
+        $inicial = (int) ($row->numero_inicial ?? 0);
+        $final = (int) ($row->numero_final ?? $inicial);
+        $idXml = \App\Support\Fiscal\InutilizacaoFiscalConfirmacao::idFromXml($xml);
+        $chave = $idXml !== ''
+            ? $idXml
+            : sprintf('INUT%s-%d-%d-%d-%s', $modelo, $serie, $inicial, $final, $protocolo);
+        $numero = $inicial === $final ? (string) $inicial : $inicial.'-'.$final;
+        $data = '';
+
+        if (! empty($row->created_at)) {
+            $data = \Illuminate\Support\Carbon::parse($row->created_at)->format('Y-m-d');
+        }
+
+        $tipo = $modelo === '65' ? self::TIPO_NFCE_INUTILIZACAO : self::TIPO_NFE_INUTILIZACAO;
+        $protocoloArquivo = preg_replace('/\D/', '', $protocolo) ?: 'sem-protocolo';
+
+        $doc = $this->documentoBase(
+            tipo: $tipo,
+            evento: self::EVENTO_INUTILIZADO,
+            chave: $chave,
+            numero: $numero,
+            serie: (string) $serie,
+            modelo: $modelo,
+            dataEmissao: $data !== '' ? $data : now()->format('Y-m-d'),
+            dataEntrada: null,
+            cnpjEmitente: $this->onlyDigits((string) $empresa->cnpj),
+            cnpjParceiro: '',
+            nomeParceiro: '',
+            valorTotal: 0,
+            status: 'inutilizada',
+            protocolo: $protocolo,
+            protocoloCancelamento: '',
+            xml: $xml,
+            referenciaType: $modelo === '65' ? 'nfce_inutilizacao' : 'nfe_inutilizacao',
+            referenciaId: (int) ($row->id ?? 0),
+        );
+
+        $doc['nome_arquivo'] = sprintf(
+            'INUT-S%03d-%09d-%09d-%s.xml',
+            $serie,
+            $inicial,
+            $final,
+            $protocoloArquivo,
+        );
 
         return $doc;
     }
@@ -373,6 +455,10 @@ final class ContadorCloudDocumentPayloadBuilder
 
         if ($evento === self::EVENTO_CONTINGENCIA) {
             return self::PORTAL_TIPO_NF_CONTINGENCIA;
+        }
+
+        if ($evento === self::EVENTO_INUTILIZADO) {
+            return self::PORTAL_TIPO_NF_INUTILIZADA;
         }
 
         return match ($tipoInterno) {
@@ -532,7 +618,9 @@ final class ContadorCloudDocumentPayloadBuilder
             return '';
         }
 
-        if ($tipoInterno === self::TIPO_NFSE) {
+        if ($tipoInterno === self::TIPO_NFSE
+            || $tipoInterno === self::TIPO_NFE_INUTILIZACAO
+            || $tipoInterno === self::TIPO_NFCE_INUTILIZACAO) {
             return preg_replace('/\s+/', '', $value) ?? $value;
         }
 

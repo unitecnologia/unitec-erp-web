@@ -184,6 +184,23 @@ class FormaPagamentoFormClarityTest extends TestCase
         $this->assertSame([], \App\Models\CartaoTaxa::parcelasDisponiveisParaTipo('dinheiro'));
     }
 
+    public function test_repasse_taxa_cartao_nao_e_convertido_para_maiusculas(): void
+    {
+        $page = $this->newFormPage();
+        $page->form['repasse_taxa_cartao'] = 'escolher';
+        $page->form['modo_prazo'] = 'tabela';
+
+        $page->updated('form.repasse_taxa_cartao', 'escolher');
+        $page->updated('form.modo_prazo', 'tabela');
+        $page->updated('form.descricao', 'pix loja');
+
+        $this->assertSame('escolher', $page->form['repasse_taxa_cartao']);
+        $this->assertSame('tabela', $page->form['modo_prazo']);
+        $this->assertSame('PIX LOJA', $page->form['descricao']);
+        $this->assertSame('escolher', FormaPagamento::normalizeRepasseTaxaCartao('ESCOLHER'));
+        $this->assertSame('automatico', FormaPagamento::normalizeRepasseTaxaCartao('AUTOMATICO'));
+    }
+
     public function test_normalize_modo_prazo(): void
     {
         $this->assertSame('financeiro', FormaPagamento::normalizeModoPrazo('Financeiro'));

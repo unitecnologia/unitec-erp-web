@@ -14,6 +14,21 @@ https://archive.mariadb.org/mariadb-11.4.5/winx64-packages/mariadb-11.4.5-winx64
 
 Renomeie/copie para: `installer\assets\mariadb-win.zip`
 
+O ZIP oficial **nao** inclui `icuin.dll` / `icuuc.dll`. O `server.dll` do MariaDB 11.4.5 importa essas DLLs com simbolos sem sufixo de versao. Sem elas, `mysqld.exe` nao inicia em instalacao nova.
+
+**Nao redistribuir** `icu.dll` / `icuin.dll` / `icuuc.dll` do Windows (`System32`): sao componentes do sistema operacional.
+
+O `build-setup.ps1` prepara o runtime redistribuivel em **`installer\assets\mariadb-runtime\`**:
+
+- `icudt72.dll`, `icuuc72.dll`, `icuin72.dll` — ICU 72.1 oficial (licenca Unicode/ICU, arquivo `LICENSE`)
+- `icuuc.dll`, `icuin.dll` — shims que exportam os simbolos exigidos pelo MariaDB 11.4.5 e encaminham para `*_72.dll`
+
+Download do ICU oficial:
+
+https://github.com/unicode-org/icu/releases/download/release-72-1/icu4c-72_1-Win64-MSVC2019.zip
+
+Na instalacao, esses arquivos vao para `tools\mysql\bin\`. Nao use as DLLs do PHP (`icuin75.dll`). O ICU oficial 72 depende do Visual C++ Redistributable, ja instalado pelo Setup.
+
 ## PHP 8.4 (obrigatorio para o Laravel)
 
 Arquivo: **`php-8.4-win.zip`**

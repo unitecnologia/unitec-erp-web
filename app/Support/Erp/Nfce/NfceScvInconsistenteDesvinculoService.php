@@ -7,6 +7,7 @@ use App\Models\PdvVendaNfce;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
 use App\Support\Erp\ErpSchema;
 use App\Support\Fiscal\NfceContingenciaConsistencia;
+use App\Support\Fiscal\NfceNumeracao;
 use App\Support\Fiscal\NfceXmlProtocolo;
 use App\Support\Fiscal\PdvNfceConsultaService;
 use Illuminate\Support\Facades\DB;
@@ -39,7 +40,7 @@ final class NfceScvInconsistenteDesvinculoService
      */
     public function analisar(int $empresaId, string $serie, array $numeros, bool $autorizacaoResponsavel = false): array
     {
-        $serie = ltrim($serie, '0') ?: '1';
+        $serie = (string) NfceNumeracao::serieInt($serie);
         $numeros = array_values(array_unique(array_map('intval', $numeros)));
         sort($numeros);
 

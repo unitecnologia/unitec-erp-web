@@ -395,9 +395,19 @@
     let flushAjusteInFlight = null;
 
     function scheduleFlushFinAjuste(immediate) {
+        // Tela de Vendas reutiliza o markup do F7, mas o flush é outro método.
+        // Chamar aplicarAjusteFinalizarDoDom aqui gera 500 (método inexistente).
+        if (finRoot()?.closest?.('.erp-fv-fin')) {
+            return;
+        }
+
         const run = () => {
             flushAjusteTimer = null;
-            const component = finLivewireComponent(finRoot());
+            const root = finRoot();
+            if (root?.closest?.('.erp-fv-fin')) {
+                return;
+            }
+            const component = finLivewireComponent(root);
             if (! component || typeof component.call !== 'function') {
                 return;
             }
@@ -681,8 +691,17 @@
         return flushAjusteInFlight;
     };
 
-    /** Atualiza inputs wire:ignore após repasse POS (evita DOM stale no confirm). */
-    global.erpPdvSyncFinAcrescimo = function (valorBr, pctBr) {
+    /**
+     * Repasse POS: pinta o acréscimo (wire:ignore) e, se informado, só a linha do cartão.
+     * Não rebalanceia as outras finalizadoras — misto, parcial, troco e digitação manual ficam.
+     * markPayAuto nessa linha impede o morph de recolocar o valor de antes da taxa.
+     *
+     * @param {string} valorBr
+     * @param {string} pctBr
+     * @param {number|null} [payIndex]
+     * @param {string|null} [payValorBr]
+     */
+    global.erpPdvSyncFinAcrescimo = function (valorBr, pctBr, payIndex, payValorBr) {
         const root = finRoot();
         if (! root) {
             return;
@@ -700,7 +719,14 @@
             pctAcr.value = String(pctBr ?? '0,00');
         }
 
-        global.erpPdvRecalcFinAjuste?.(null, { forceRebalance: true });
+        const idx = Number(payIndex);
+        if (Number.isInteger(idx) && idx >= 0 && payValorBr != null && payValorBr !== '') {
+            paintPagamentoValor(idx, parseMoney(payValorBr), { force: true });
+        }
+
+        const total = computeTotalLiquido(root);
+        lastRebalanceTotal = total;
+        updateTotaisUi(root, total);
     };
 
     /**

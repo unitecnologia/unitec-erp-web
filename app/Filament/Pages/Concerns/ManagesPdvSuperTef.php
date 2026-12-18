@@ -460,8 +460,9 @@ trait ManagesPdvSuperTef
         }
 
         $terminal = $this->pdvConfig()->terminal();
-        if ($terminal === null || ! SuperTefPdvGate::terminalPronto($terminal)) {
-            $this->notifyPdvError('SuperTEF', 'SuperTEF não configurado neste terminal.');
+        $motivo = SuperTefPdvGate::motivoBloqueio($terminal);
+        if ($motivo !== null) {
+            $this->notifyPdvError('SuperTEF', $motivo);
             $this->voltarConfirmacaoNovaCobrancaSuperTef();
 
             return;
@@ -946,10 +947,13 @@ trait ManagesPdvSuperTef
         $this->finalizarSuperTefModalidadeLabel = $params['label'];
 
         $terminal = $this->pdvConfig()->terminal();
-        if ($terminal === null || ! SuperTefPdvGate::terminalPronto($terminal)) {
+        $motivo = SuperTefPdvGate::motivoBloqueio($terminal);
+        if ($motivo !== null) {
             $this->finalizarSuperTefEnviando = false;
-            $this->finalizarSuperTefErro = 'SuperTEF não configurado neste terminal.';
+            $this->finalizarSuperTefEnvioLock = false;
+            $this->finalizarSuperTefErro = $motivo;
             $this->finalizarSuperTefStatus = 'Erro';
+            $this->notifyPdvError('SuperTEF', $motivo);
 
             return;
         }
@@ -1108,6 +1112,8 @@ trait ManagesPdvSuperTef
             }
 
             if ($envio['transport_error'] || $intencao->status === TefIntencao::STATUS_INDETERMINADA) {
+                $aviso = SuperTefPdvGate::mensagemOperador((string) ($envio['message'] ?? ''));
+                $http = (int) ($envio['http'] ?? 0);
                 $this->finalizarSuperTefStatus = self::SUPERTEF_MSG_RECUPERANDO;
                 $this->finalizarSuperTefErro = '';
                 // Recuperação sem novo POST.
@@ -1117,12 +1123,21 @@ trait ManagesPdvSuperTef
 
                     return;
                 }
-                if ($intencao->status === TefIntencao::STATUS_INDETERMINADA) {
-                    $this->finalizarSuperTefStatus = self::SUPERTEF_MSG_VERIFICACAO;
+
+                if ($envio['transport_error']) {
+                    $this->finalizarSuperTefErro = '';
+                    $this->finalizarSuperTefStatus = 'Falha de rede com a API SuperTEF. Nenhum novo envio foi feito.';
+                    $this->notifyPdvError('SuperTEF', $this->finalizarSuperTefStatus);
 
                     return;
                 }
-                $this->finalizarSuperTefStatus = self::SUPERTEF_MSG_AGUARDANDO;
+
+                $prefixo = $http > 0
+                    ? 'Resposta da API SuperTEF (HTTP '.$http.'): '
+                    : 'Resposta da API SuperTEF: ';
+                $this->finalizarSuperTefErro = $prefixo.$aviso;
+                $this->finalizarSuperTefStatus = 'A cobrança não foi enviada de novo.';
+                $this->notifyPdvError('SuperTEF', $this->finalizarSuperTefErro);
 
                 return;
             }
@@ -1141,7 +1156,18 @@ trait ManagesPdvSuperTef
 
     public function pollFinalizarSuperTef(): void
     {
-        if (! $this->finalizarSuperTefDevePollar()) {
+        if (! $this->finalizarSuperTefAberta
+            || ! $this->finalizarSuperTefIntencaoId
+            || $this->finalizarSuperTefEnviando
+            || $this->finalizarSuperTefCancelando
+            || $this->finalizarSuperTefConfirmado
+            || in_array($this->finalizarSuperTefStatus, [
+                self::SUPERTEF_MSG_CANCELADO,
+                self::SUPERTEF_MSG_APROVADO,
+                self::SUPERTEF_MSG_FINALIZANDO,
+                'Pedido concluído',
+            ], true)
+        ) {
             $this->skipRender();
 
             return;

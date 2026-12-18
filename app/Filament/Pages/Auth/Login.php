@@ -94,6 +94,14 @@ class Login extends BaseLogin
     #[Locked]
     public string $inicialCidadeCodigo = '';
 
+    private ?int $loginAtivosCountMemo = null;
+
+    private ?bool $loginTemEmpresaMemo = null;
+
+    private ?int $loginUserMemoId = null;
+
+    private ?User $loginUserMemo = null;
+
     public ?string $inicialCepAviso = null;
 
     public ?string $inicialCnpjAviso = null;
@@ -188,7 +196,7 @@ class Login extends BaseLogin
             $remember = $remembered !== null;
             $empresaId = 0;
 
-            $user = $userId > 0 ? User::query()->find($userId) : null;
+            $user = $userId > 0 ? $this->findLoginUser($userId) : null;
             if (! $user || ! $user->ativo) {
                 $userId = 0;
                 $user = null;
@@ -277,7 +285,7 @@ class Login extends BaseLogin
 
     protected function getLoginFormComponent(): Component
     {
-        $userCount = User::query()->where('ativo', true)->count();
+        $userCount = $this->loginAtivosCount();
 
         $onUserUpdated = function ($state): void {
             $this->aplicarEmpresaPadraoAoSelecionarUsuario((int) ($state ?? 0));
@@ -371,7 +379,28 @@ class Login extends BaseLogin
 
     protected function temEmpresaCadastrada(): bool
     {
-        return Empresa::query()->exists();
+        return $this->loginTemEmpresaMemo ??= Empresa::query()->exists();
+    }
+
+    private function loginAtivosCount(): int
+    {
+        return $this->loginAtivosCountMemo ??= User::query()->where('ativo', true)->count();
+    }
+
+    private function findLoginUser(int $userId): ?User
+    {
+        if ($userId <= 0) {
+            return null;
+        }
+
+        if ($this->loginUserMemoId === $userId) {
+            return $this->loginUserMemo;
+        }
+
+        $this->loginUserMemoId = $userId;
+        $this->loginUserMemo = User::query()->find($userId);
+
+        return $this->loginUserMemo;
     }
 
     /**
@@ -386,7 +415,7 @@ class Login extends BaseLogin
             return [];
         }
 
-        $user = User::query()->find($userId);
+        $user = $this->findLoginUser($userId);
         if (! $user || ! $user->ativo) {
             return [];
         }
@@ -433,7 +462,7 @@ class Login extends BaseLogin
             return;
         }
 
-        $user = User::query()->find($userId);
+        $user = $this->findLoginUser($userId);
         if (! $user || ! $user->ativo) {
             $this->data['empresa_id'] = null;
 
@@ -468,7 +497,7 @@ class Login extends BaseLogin
         $rememberUser = (bool) ($state['remember_user'] ?? false);
         $primeiroAcesso = ! $this->temEmpresaCadastrada();
 
-        $user = User::query()->find($userId);
+        $user = $this->findLoginUser($userId);
 
         if (! $user || ! $user->ativo) {
             GestorLoginDiag::log('recusado', [
@@ -548,6 +577,7 @@ class Login extends BaseLogin
             session()->forget('erp_empresa_id');
             $target = RequestOrigin::toBrowserUrl(\App\Filament\Resources\EmpresaResource::getUrl('create'));
             $this->js('window.UnitecLoginBoot && window.UnitecLoginBoot.succeed('.Js::from($target).')');
+            $this->skipRender();
 
             return null;
         }
@@ -564,6 +594,7 @@ class Login extends BaseLogin
                 $this->refreshSchemaCompatibilityAlert();
                 // Schema atrasado: avisa, mas libera o login.
                 $this->finishLoginAfterUpdateChoice($snapshot);
+                $this->skipRender();
 
                 return null;
             }
@@ -584,6 +615,7 @@ class Login extends BaseLogin
         $this->refreshSchemaCompatibilityAlert();
         // Schema atrasado: mantém alerta no login, mas não impede entrar no painel.
         $this->finishLoginAfterUpdateChoice();
+        $this->skipRender();
 
         return null;
     }
@@ -708,6 +740,7 @@ class Login extends BaseLogin
         $this->applyingUpdate = false;
         $this->updateApplyError = null;
         $this->finishLoginAfterUpdateChoice();
+        $this->skipRender();
     }
 
     public function falharAtualizacaoAplicada(string $message = ''): void
@@ -879,7 +912,7 @@ class Login extends BaseLogin
      */
     protected function getCredentialsFromFormData(#[SensitiveParameter] array $data): array
     {
-        $user = User::query()->find($data['user_id'] ?? null);
+        $user = $this->findLoginUser((int) ($data['user_id'] ?? 0));
 
         return [
             'name' => $user?->name,
@@ -1169,6 +1202,7 @@ class Login extends BaseLogin
             return;
         }
 
+        Empresa::forgetConfiguracaoInicialPendenteMemo();
         $this->configuracaoInicial = false;
         $this->redirect($this->urlLoginErp());
     }

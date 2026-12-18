@@ -396,7 +396,36 @@ public static class ErpStackManager
             + "post_max_size=64M\r\n"
             + "date.timezone=America/Sao_Paulo\r\n";
 
+        var caFile = ResolveCaBundle(appPath);
+        if (caFile != null)
+        {
+            var caPosix = caFile.Replace('\\', '/');
+            ini += "\r\ncurl.cainfo = \"" + caPosix + "\"\r\n"
+                + "openssl.cafile = \"" + caPosix + "\"\r\n";
+        }
+
         File.WriteAllText(targetIni, ini);
+    }
+
+    private static string? ResolveCaBundle(string appPath)
+    {
+        string[] relatives =
+        [
+            Path.Combine("packages", "unitec-fiscal-engine", "resources", "cacert.pem"),
+            Path.Combine("vendor", "unitec", "fiscal-engine", "resources", "cacert.pem"),
+            Path.Combine("tools", "php", "extras", "ssl", "cacert.pem"),
+        ];
+
+        foreach (var relative in relatives)
+        {
+            var full = Path.Combine(appPath, relative);
+            if (File.Exists(full) && new FileInfo(full).Length > 1024)
+            {
+                return full;
+            }
+        }
+
+        return null;
     }
 
     private static string PrepareFrankenPhpCaddyfile(string appPath)

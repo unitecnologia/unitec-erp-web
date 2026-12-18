@@ -6,7 +6,6 @@ use App\Filament\Pages\Concerns\ManagesPdvFinalizarCartaoCanhoto;
 use App\Models\CartaoBandeira;
 use App\Models\CartaoMaquininha;
 use App\Models\FormaPagamento;
-use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\Pdv\CartaoTaxaCalculoService;
 use App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper;
@@ -658,26 +657,7 @@ trait ManagesOrdemServicoCartaoCanhoto
             return 'Taxa inválida para repasse integral (deve ser maior que 0% e menor que 100%).';
         }
 
-        $delta = (float) $calc['valor_taxa'];
-        $atual = ErpMoney::parseBr($this->osAcrescimoValor);
-        $semTaxa = round($atual - $this->finalizarCartaoRepasseValorAplicado, 2);
-        $projetado = round($semTaxa + $delta, 2);
-
-        $maxPct = $this->osAcrescimoMaximoPct();
-        if ($maxPct > 0) {
-            $subtotal = (float) $this->moneyOs($this->totalGeral);
-            $maxValor = round($subtotal * $maxPct / 100, 2);
-            if ($projetado > $maxValor + 0.004) {
-                return 'Repasse ultrapassa o limite de acréscimo ('.ErpMoney::formatBr($maxPct).'%). A OS pode seguir sem repasse.';
-            }
-        }
-
         return null;
-    }
-
-    private function osAcrescimoMaximoPct(): float
-    {
-        return (float) (ErpContext::currentEmpresa()?->param_acrescimo_maximo ?? 0);
     }
 
     /**

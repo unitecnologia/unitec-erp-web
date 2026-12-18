@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Enfileira e envia ao Portal do Contador os documentos fiscais
- * (NF-e, NFC-e, NFS-e, contingência, compras).
+ * (NF-e, NFC-e, NFS-e, contingência, compras, inutilizações gravadas).
  */
 final class ContadorCloudMesAtualBackfillService
 {
@@ -123,6 +123,7 @@ final class ContadorCloudMesAtualBackfillService
         $enfileirados = 0;
         $enfileirados += $this->enfileirarNfes($empresa, $inicio, $fim, $force);
         $enfileirados += $this->enfileirarNfces($empresa, $inicio, $fim, $force);
+        $enfileirados += $this->enfileirarInutilizacoes($empresa, $inicio, $fim, $force);
         $enfileirados += $this->enfileirarNfses($empresa, $inicio, $fim, $force);
         $enfileirados += $this->enfileirarNotasFornecedor($empresa, $inicio, $fim, $force);
 
@@ -147,7 +148,7 @@ final class ContadorCloudMesAtualBackfillService
         ]);
 
         $message = sprintf(
-            'Período %s (NF-e, NFC-e, NFS-e, contingência e compras): %d documento(s) preparado(s), %d enviado(s), %d falha(s).',
+            'Período %s (NF-e, NFC-e, NFS-e, contingência, compras e inutilizações): %d documento(s) preparado(s), %d enviado(s), %d falha(s).',
             $competenciaLabel,
             $enfileirados,
             $resultado['enviados'],
@@ -261,6 +262,65 @@ final class ContadorCloudMesAtualBackfillService
                     $this->payloadBuilder->fromNfce($nfce, $empresa, $evento),
                     immediate: false,
                     force: $force || $evento === ContadorCloudDocumentPayloadBuilder::EVENTO_CANCELADO,
+                );
+
+                if ($log !== null && $log->status === ContadorCloudSyncLog::STATUS_PENDING) {
+                    $count++;
+                }
+            });
+
+        return $count;
+    }
+
+    private function enfileirarInutilizacoes(Empresa $empresa, ?Carbon $inicio, ?Carbon $fim, bool $force): int
+    {
+        $count = 0;
+        $count += $this->enfileirarInutilizacoesDaTabela($empresa, 'nfe_inutilizacoes', '55', $inicio, $fim, $force);
+        $count += $this->enfileirarInutilizacoesDaTabela($empresa, 'nfce_inutilizacoes', '65', $inicio, $fim, $force);
+
+        return $count;
+    }
+
+    private function enfileirarInutilizacoesDaTabela(
+        Empresa $empresa,
+        string $tabela,
+        string $modelo,
+        ?Carbon $inicio,
+        ?Carbon $fim,
+        bool $force,
+    ): int {
+        if (! \Illuminate\Support\Facades\Schema::hasTable($tabela)) {
+            return 0;
+        }
+
+        $count = 0;
+        $query = \Illuminate\Support\Facades\DB::table($tabela)
+            ->where('empresa_id', $empresa->id)
+            ->where('modelo', $modelo)
+            ->whereNotNull('protocolo')
+            ->where('protocolo', '!=', '')
+            ->whereNotNull('xml')
+            ->where('xml', '!=', '');
+
+        if ($inicio !== null && $fim !== null) {
+            $query->whereBetween('created_at', [$inicio, $fim]);
+        }
+
+        $query
+            ->orderBy('id')
+            ->cursor()
+            ->each(function ($row) use ($empresa, $modelo, $force, &$count): void {
+                $documento = $this->payloadBuilder->fromInutilizacao($row, $empresa, $modelo);
+
+                if ($documento === null) {
+                    return;
+                }
+
+                $log = $this->syncService->dispatch(
+                    $empresa,
+                    $documento,
+                    immediate: false,
+                    force: $force,
                 );
 
                 if ($log !== null && $log->status === ContadorCloudSyncLog::STATUS_PENDING) {

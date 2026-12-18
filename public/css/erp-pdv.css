@@ -767,6 +767,46 @@
     width: 6.25rem;
 }
 
+.erp-pdv__col-desconto-item {
+    width: 1.7rem;
+}
+
+.erp-pdv__th-desconto-item,
+.erp-pdv__td-desconto-item {
+    padding: 0 !important;
+    text-align: center;
+    vertical-align: middle;
+}
+
+.erp-pdv__grid--cupom button.erp-pdv__item-pct {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 1.2rem;
+    height: 1.2rem;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #163e73;
+    border-radius: 4px;
+    background: #1e5a9e;
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 800;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.erp-pdv__grid--cupom .erp-pdv__grid-row--selected button.erp-pdv__item-pct,
+.erp-pdv__grid--cupom .erp-pdv__grid-row--ultimo button.erp-pdv__item-pct,
+.erp-pdv__grid--cupom button.erp-pdv__item-pct:hover,
+.erp-pdv__grid--cupom button.erp-pdv__item-pct:focus-visible {
+    background: #174a82;
+    border-color: #0f335f;
+    color: #fff;
+    font-weight: 800;
+}
+
 .erp-pdv__preco-dif {
     margin-left: 0.3rem;
     font-size: 0.82rem;
@@ -1940,6 +1980,96 @@
 .erp-pdv-canhoto-consulta-taxas__grid td,
 .erp-pdv-canhoto-consulta-taxas__grid th {
     padding: 0.22rem 0.35rem;
+}
+
+/*
+ * Consultar taxas abre outra grade no mesmo painel. A altura fica limitada
+ * à janela; cabeçalho, dados e rodapé (F7) não rolam. Só as grades rolam.
+ * TV/OS/CR mantêm o painel no DOM com x-show: a regra vale só enquanto visível.
+ */
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) {
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
+}
+
+.erp-pdv-canhoto-overlay:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) {
+    overflow: hidden;
+    padding: 0.4rem;
+    container-type: size;
+    container-name: pdv-canhoto;
+}
+
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-parcelas__header,
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-parcelas__toolbar,
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-parcelas__footer {
+    flex-shrink: 0;
+}
+
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-parcelas__footer {
+    position: relative;
+    z-index: 2;
+}
+
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-canhoto-consulta-taxas {
+    flex: 1.4 1 0;
+    min-height: 0;
+    max-height: none;
+    overflow: hidden;
+}
+
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-parcelas__grid-wrap {
+    flex: 0.7 1 0;
+    min-height: 0;
+    max-height: 9.5rem;
+    overflow: hidden;
+}
+
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-canhoto-consulta-taxas {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 0;
+}
+
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-canhoto-consulta-taxas .erp-pdv-parcelas__tabelas-head,
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-canhoto-consulta-taxas .erp-pdv-canhoto-consulta-taxas__meta,
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-canhoto-consulta-taxas .erp-pdv-parcelas__tabelas-actions {
+    flex-shrink: 0;
+}
+
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-canhoto-consulta-taxas .erp-pdv-parcelas__tabelas-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
+}
+
+.erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-parcelas__grid-wrap {
+    overflow: auto;
+}
+
+@container pdv-canhoto (max-height: 640px) {
+    .erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) {
+        gap: 0.28rem;
+    }
+
+    .erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-parcelas__toolbar {
+        padding-top: 0.25rem;
+        padding-bottom: 0.1rem;
+    }
+
+    .erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) .erp-pdv-parcelas__avulso {
+        padding: 0.15rem 0.3rem;
+    }
+
+    .erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) .erp-pdv-parcelas__field input,
+    .erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) .erp-pdv-parcelas__field select {
+        height: 1.4rem;
+    }
+
+    .erp-pdv-canhoto:has(.erp-pdv-canhoto-consulta-taxas:not([x-cloak]):not([style*="display: none"]):not([style*="display:none"])) > .erp-pdv-parcelas__grid-wrap {
+        max-height: 5.25rem;
+    }
 }
 
 .erp-pdv-canhoto-repasse {

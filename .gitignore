@@ -50,6 +50,7 @@ Thumbs.db
 /installer/assets/7z-extra.7z
 /installer/assets/7zSD.sfx
 /installer/assets/cloudflare-install.env
+/installer/assets/mariadb-runtime/
 
 # Ambiente local de desenvolvimento
 /tools/mysql/data/

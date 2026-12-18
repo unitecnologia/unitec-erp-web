@@ -283,7 +283,7 @@ final class PdvNfceFiscalPayloadBuilder
             certificate: $certificate,
             emitente: $this->buildEmitente($empresa, $ufEmitente),
             ide: new IdeDto(
-                serie: $serieNfce ?? ((int) ltrim((string) ($parametros->serie ?: '1'), '0') ?: 1),
+                serie: $serieNfce ?? NfceNumeracao::serieInt(trim((string) ($parametros->serie ?? '')) === '' ? '1' : $parametros->serie),
                 numero: $numeroNfce,
                 cNf: $cNf,
                 tpAmb: $tpAmb,

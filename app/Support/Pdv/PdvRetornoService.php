@@ -335,7 +335,7 @@ class PdvRetornoService
             'empresa_id' => $empresa?->id,
             'operacao' => $this->str($nfce['operacao'] ?? 'VENDA', 32) ?: 'VENDA',
             'modelo' => $this->str($nfce['modelo'] ?? '65', 2) ?: '65',
-            'serie' => $this->str($nfce['serie'] ?? '1', 3) ?: '1',
+            'serie' => $this->serieNfceRetorno($nfce['serie'] ?? null),
             'numero' => isset($nfce['numero']) ? (int) $nfce['numero'] : null,
             'cnf' => $this->str($nfce['cnf'] ?? null, 8),
             'chave' => $this->str($nfce['chave'] ?? null, 44),
@@ -773,6 +773,14 @@ class PdvRetornoService
         }
 
         return mb_substr($value, 0, $max);
+    }
+
+    /** Série 0 é válida; só série ausente/vazia cai para 1. */
+    private function serieNfceRetorno(mixed $value): string
+    {
+        $serie = $this->str($value, 3);
+
+        return $serie ?? '1';
     }
 
     private function data(mixed $value): ?Carbon

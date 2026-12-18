@@ -260,6 +260,12 @@ final class ContadorCloudSyncService
             return $config->enviarVendas;
         }
 
+        if ($evento === ContadorCloudDocumentPayloadBuilder::EVENTO_INUTILIZADO
+            || $tipo === ContadorCloudDocumentPayloadBuilder::TIPO_NFE_INUTILIZACAO
+            || $tipo === ContadorCloudDocumentPayloadBuilder::TIPO_NFCE_INUTILIZACAO) {
+            return $config->enviarVendas;
+        }
+
         return match ($tipo) {
             ContadorCloudDocumentPayloadBuilder::TIPO_NFE_SAIDA,
             ContadorCloudDocumentPayloadBuilder::TIPO_NFCE_SAIDA => $config->enviarVendas,
@@ -304,16 +310,28 @@ final class ContadorCloudSyncService
 
         $resultado = $this->client->syncDocumento($config, $payload);
 
+        $evento = (string) ($documento['evento'] ?? '');
+        $http = $resultado['http_status'];
+        $portalRecusouInutilizacao = ! $resultado['ok']
+            && $evento === ContadorCloudDocumentPayloadBuilder::EVENTO_INUTILIZADO
+            && in_array($http, [400, 422], true);
+
         $log->update([
             'attempts' => ((int) $log->attempts) + 1,
-            'http_status' => $resultado['http_status'],
+            'http_status' => $http,
             'response_body' => $resultado['response'] !== null
                 ? json_encode($resultado['response'], JSON_UNESCAPED_UNICODE)
                 : null,
-            'error_message' => $resultado['ok'] ? null : $resultado['message'],
+            'error_message' => $resultado['ok']
+                ? null
+                : ($portalRecusouInutilizacao
+                    ? 'Portal recusou o XML de inutilização. O contrato publicado aceita NF_EMITIDA, NF_CANCELADA, NF_CONTINGENCIA, NFS-e e XML de compra. '.$resultado['message']
+                    : $resultado['message']),
             'status' => $resultado['ok']
                 ? ContadorCloudSyncLog::STATUS_SENT
-                : ContadorCloudSyncLog::STATUS_FAILED,
+                : ($portalRecusouInutilizacao
+                    ? ContadorCloudSyncLog::STATUS_SKIPPED
+                    : ContadorCloudSyncLog::STATUS_FAILED),
             'sent_at' => $resultado['ok'] ? now() : null,
         ]);
 
@@ -333,7 +351,7 @@ final class ContadorCloudSyncService
                 'message' => $resultado['message'],
             ]);
 
-            if ($agendarRetrySeFalhar) {
+            if ($agendarRetrySeFalhar && ! $portalRecusouInutilizacao) {
                 self::agendarRetryAutomatico((int) $empresa->id);
             }
         }

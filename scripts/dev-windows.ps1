@@ -87,8 +87,9 @@ if (Test-UnitecNeedsInitialSeed -AppPath $AppPath -LaragonPath $laragonPath) {
 Sync-UnitecEnvPerformanceSettings -AppPath $AppPath | Out-Null
 Ensure-UnitecPhpIniForWindowsDev -AppPath $AppPath | Out-Null
 Invoke-UnitecArtisan -AppPath $AppPath -Arguments @('config:cache') -AllowFailure | Out-Null
+Invoke-UnitecArtisan -AppPath $AppPath -Arguments @('unitec:filament-cache') -AllowFailure | Out-Null
 
-Write-Host 'Dev: OPcache + config:cache ativos (reinicie o servidor apos mudar .env).' -ForegroundColor DarkGray
+Write-Host 'Dev: OPcache + config:cache + cache Filament ativos (reinicie o servidor apos mudar .env).' -ForegroundColor DarkGray
 
 $appUrl = "http://127.0.0.1:$Port"
 

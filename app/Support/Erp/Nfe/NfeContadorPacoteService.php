@@ -4,12 +4,19 @@ namespace App\Support\Erp\Nfe;
 
 use App\Models\Empresa;
 use App\Models\Nfe;
+use App\Models\VendasParametro;
 use App\Support\ContadorCloud\ContadorCloudConfig;
 use App\Support\Erp\Reports\NfceRelatorioReportService;
 use App\Support\Erp\Reports\NfeListagemReport;
+use App\Support\Fiscal\InutilizacaoFiscalConfirmacao;
+use App\Support\Fiscal\NfceFiscalCertificateResolver;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use ZipArchive;
@@ -23,6 +30,7 @@ class NfeContadorPacoteService
      *     competencia: string,
      *     totalNotas: int,
      *     totalXml: int,
+     *     totalInutilizacoes: int,
      *     periodo: array{de: string, ate: string, label: string, labelShort: string}
      * }
      */
@@ -31,6 +39,7 @@ class NfeContadorPacoteService
         $periodo = NfceRelatorioReportService::competenciaPeriod($competencia);
         $config = ContadorCloudConfig::fromEmpresa($empresa);
         $nfes = $this->nfesForCompetencia($empresa, $competencia, $config->enviarCanceladas);
+        $inutilizacoes = $this->inutilizacoesForCompetencia($empresa, $competencia);
 
         $workDir = storage_path('app/temp/nfe-contador/'.uniqid('pacote-', true));
 
@@ -45,9 +54,10 @@ class NfeContadorPacoteService
         }
 
         $xmlCount = $this->exportXmlFiles($nfes, $xmlDir, $config->enviarCanceladas);
+        $xmlCount += $this->exportInutilizacaoXmlFiles($inutilizacoes, $xmlDir);
 
         $reportFileName = 'relatorio-nfe-'.$competencia.'.pdf';
-        $report = $this->storeRelatorioPdf($empresa, $nfes, $periodo, $reportFileName);
+        $report = $this->storeRelatorioPdf($empresa, $nfes, $periodo, $reportFileName, $inutilizacoes);
         File::copy($report['path'], $workDir.DIRECTORY_SEPARATOR.$reportFileName);
 
         $zipName = $this->zipFileName($empresa, $competencia);
@@ -79,6 +89,7 @@ class NfeContadorPacoteService
             'competencia' => $competencia,
             'totalNotas' => $nfes->count(),
             'totalXml' => $xmlCount,
+            'totalInutilizacoes' => $inutilizacoes->count(),
             'periodo' => $periodo,
         ];
     }
@@ -142,8 +153,53 @@ class NfeContadorPacoteService
     }
 
     /**
+     * Inutilizações de NF-e com XML e protocolo gravados, no ambiente fiscal atual,
+     * pela data em que o retorno da SEFAZ foi armazenado.
+     *
+     * @return Collection<int, object>
+     */
+    public function inutilizacoesForCompetencia(Empresa $empresa, string $competencia): Collection
+    {
+        if (! Schema::hasTable('nfe_inutilizacoes')) {
+            return collect();
+        }
+
+        $periodo = NfceRelatorioReportService::competenciaPeriod($competencia);
+        $ambiente = NfceFiscalCertificateResolver::tpAmb(VendasParametro::forEmpresa((int) $empresa->id));
+
+        return DB::table('nfe_inutilizacoes')
+            ->where('empresa_id', (int) $empresa->id)
+            ->where('modelo', '55')
+            ->where('ambiente', $ambiente)
+            ->whereNotNull('protocolo')
+            ->where('protocolo', '<>', '')
+            ->whereNotNull('xml')
+            ->where('xml', '<>', '')
+            ->where(fn ($q) => $q->whereIn('status_codigo', InutilizacaoFiscalConfirmacao::CODIGOS)
+                ->orWhereNull('status_codigo')
+                ->orWhere('status_codigo', ''))
+            ->whereBetween('created_at', [
+                Carbon::parse($periodo['de'])->startOfDay(),
+                Carbon::parse($periodo['ate'])->endOfDay(),
+            ])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->get(['id', 'serie', 'numero_inicial', 'numero_final', 'protocolo', 'status_codigo', 'justificativa', 'xml', 'created_at'])
+            ->filter(fn ($row): bool => InutilizacaoFiscalConfirmacao::confirmacaoValida(
+                (string) ($row->xml ?? ''),
+                (string) ($row->protocolo ?? ''),
+                (string) ($row->status_codigo ?? ''),
+            ))
+            ->unique(fn ($row): string => (int) $row->serie.'|'.(int) $row->numero_inicial.'|'.(int) $row->numero_final)
+            ->unique(fn ($row): string => trim((string) $row->protocolo))
+            ->sortBy(fn ($row): string => sprintf('%05d-%09d', (int) $row->serie, (int) $row->numero_inicial))
+            ->values();
+    }
+
+    /**
      * @param  EloquentCollection<int, Nfe>  $nfes
      * @param  array{de: string, ate: string, label: string, labelShort: string}  $periodo
+     * @param  Collection<int, object>|null  $inutilizacoes
      * @return array{path: string, name: string}
      */
     protected function storeRelatorioPdf(
@@ -151,6 +207,7 @@ class NfeContadorPacoteService
         EloquentCollection $nfes,
         array $periodo,
         string $fileName,
+        ?Collection $inutilizacoes = null,
     ): array {
         $directory = storage_path('app/temp/nfe-relatorio');
 
@@ -179,6 +236,7 @@ class NfeContadorPacoteService
             'empresaEndereco' => $this->formatEmpresaEndereco($empresa),
             'logoDataUri' => $this->logoDataUri($empresa),
             'logoUrl' => $empresa->logoUrl(),
+            'inutilizacoesRows' => $this->inutilizacoesReportRows($inutilizacoes ?? collect()),
         ];
 
         Pdf::loadView('reports.nfe-listagem-pdf', $data)
@@ -223,6 +281,50 @@ class NfeContadorPacoteService
         }
 
         return $count;
+    }
+
+    /**
+     * @param  Collection<int, object>  $inutilizacoes
+     */
+    protected function exportInutilizacaoXmlFiles(Collection $inutilizacoes, string $xmlDir): int
+    {
+        $count = 0;
+
+        foreach ($inutilizacoes as $row) {
+            $xml = trim((string) ($row->xml ?? ''));
+
+            if (! InutilizacaoFiscalConfirmacao::xmlDeInutilizacao($xml)) {
+                continue;
+            }
+
+            $protocolo = preg_replace('/\D/', '', (string) $row->protocolo) ?: 'sem-protocolo';
+            $nome = sprintf('INUT-S%03d-%09d-%09d-%s.xml', (int) $row->serie, (int) $row->numero_inicial, (int) $row->numero_final, $protocolo);
+
+            file_put_contents($xmlDir.DIRECTORY_SEPARATOR.$nome, $xml);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * @param  Collection<int, object>  $inutilizacoes
+     * @return list<array{serie: string, faixa: string, data: string, protocolo: string, justificativa: string}>
+     */
+    protected function inutilizacoesReportRows(Collection $inutilizacoes): array
+    {
+        return $inutilizacoes->map(function ($row): array {
+            $ini = (int) $row->numero_inicial;
+            $fim = (int) $row->numero_final;
+
+            return [
+                'serie' => (string) (int) $row->serie,
+                'faixa' => $ini === $fim ? (string) $ini : $ini.' a '.$fim,
+                'data' => $row->created_at ? Carbon::parse($row->created_at)->format('d/m/Y H:i') : '',
+                'protocolo' => trim((string) $row->protocolo),
+                'justificativa' => mb_strtoupper(trim((string) $row->justificativa), 'UTF-8'),
+            ];
+        })->all();
     }
 
     protected function zipFileName(Empresa $empresa, string $competencia): string

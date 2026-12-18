@@ -416,6 +416,7 @@
                                 </label>
                             </div>
                         </div>
+                        @if ($this->fvDescontoVendaHabilitado())
                         <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Desconto rateado nos itens">
                             <span class="erp-pdv-finalizar__label">Desconto:</span>
                             <div class="erp-fv-fin__ajuste-inputs">
@@ -452,6 +453,7 @@
                                 </label>
                             </div>
                         </div>
+                        @endif
                         <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total">
                             <span class="erp-pdv-finalizar__label">Valor Restante:</span>
                             <span class="erp-pdv-finalizar__money" aria-live="polite">

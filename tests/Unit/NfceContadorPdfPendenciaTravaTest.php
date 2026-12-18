@@ -11,18 +11,56 @@ use App\Models\PdvCaixaSessao;
 use App\Models\PdvVenda;
 use App\Models\PdvVendaNfce;
 use App\Models\User;
+use App\Support\Erp\Nfce\NfceEmpresaEscopo;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use ReflectionClass;
 use Tests\TestCase;
 
 /**
  * Trava F11 / envio do pacote NFC-e: contingência e duplicidade na competência.
+ *
+ * MariaDB de DEV (unitec_erp), com transação e rollback. Não cria nem apaga tabelas.
  */
 final class NfceContadorPdfPendenciaTravaTest extends TestCase
 {
     use DatabaseTransactions;
 
     private string $competencia = '2026-08';
+
+    protected function setUp(): void
+    {
+        if (! $this->app) {
+            $this->refreshApplication();
+        }
+
+        config([
+            'database.default' => 'mysql',
+            'database.connections.mysql.database' => 'unitec_erp',
+            'database.connections.mysql.url' => null,
+        ]);
+        DB::purge('mysql');
+
+        parent::setUp();
+
+        $conexao = DB::connection();
+
+        if (! in_array($conexao->getDriverName(), ['mysql', 'mariadb'], true)
+            || $conexao->getDatabaseName() !== 'unitec_erp'
+            || $conexao->transactionLevel() < 1) {
+            $this->fail('Este teste usa o MariaDB unitec_erp dentro de uma transação.');
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        try {
+            parent::tearDown();
+        } finally {
+            $propriedade = (new ReflectionClass(NfceEmpresaEscopo::class))->getProperty('temLegadoSemEmpresa');
+            $propriedade->setValue(null, null);
+        }
+    }
 
     public function test_mes_sem_pendencias_permite(): void
     {
@@ -44,6 +82,22 @@ final class NfceContadorPdfPendenciaTravaTest extends TestCase
     {
         $empresa = $this->novaEmpresa();
         $this->criarNfce($empresa, 'duplicidade', '2026-08-15 10:00:00', autorizadaEm: null);
+
+        $this->assertFalse($this->harness()->assertPublic($empresa, $this->competencia));
+    }
+
+    public function test_contingencia_so_no_autorizada_em_nao_bloqueia(): void
+    {
+        $empresa = $this->novaEmpresa();
+        $this->criarNfce($empresa, PdvVendaNfce::STATUS_CONTINGENCIA, '2026-07-20 10:00:00', autorizadaEm: '2026-08-15 10:00:00');
+
+        $this->assertTrue($this->harness()->assertPublic($empresa, $this->competencia));
+    }
+
+    public function test_contingencia_fechada_no_mes_bloqueia_com_autorizada_em_fora(): void
+    {
+        $empresa = $this->novaEmpresa();
+        $this->criarNfce($empresa, PdvVendaNfce::STATUS_CONTINGENCIA, '2026-08-15 10:00:00', autorizadaEm: '2026-09-02 10:00:00');
 
         $this->assertFalse($this->harness()->assertPublic($empresa, $this->competencia));
     }
@@ -107,9 +161,8 @@ final class NfceContadorPdfPendenciaTravaTest extends TestCase
                 || in_array('contingencia', $bindings, true)
                 || in_array('duplicidade', $bindings, true);
 
-            $pareceTravaCompetencia = str_contains($sql, 'autorizada_em')
-                && str_contains($sql, 'exists')
-                && str_contains($sql, 'fechado_em');
+            $pareceTravaCompetencia = str_contains($sql, 'fechado_em')
+                && str_contains($sql, 'pdv_vendas');
 
             if ($mencionaPendencia && $pareceTravaCompetencia) {
                 $travaQueries++;
@@ -172,7 +225,9 @@ final class NfceContadorPdfPendenciaTravaTest extends TestCase
         string $fechadoEm,
         ?string $autorizadaEm = 'use-fechado',
     ): PdvVendaNfce {
-        $user = User::factory()->create(['empresa_id' => $empresa->id]);
+        $user = User::factory()->create([
+            'empresa_id' => $empresa->id,
+        ]);
 
         $sessao = PdvCaixaSessao::query()->create([
             'user_id' => $user->id,

@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Support\Erp\FilamentComponentCache;
+use App\Support\Erp\LivewireStaticAssets;
 use Illuminate\Console\Command;
 
 class FilamentCacheCommand extends Command
@@ -16,6 +17,15 @@ class FilamentCacheCommand extends Command
     {
         $force = (bool) $this->option('force');
         $result = FilamentComponentCache::ensure(force: $force);
+        $livewire = LivewireStaticAssets::ensure(force: $force);
+
+        if ($livewire['ok']) {
+            if (! $livewire['skipped']) {
+                $this->info($livewire['message']);
+            }
+        } else {
+            $this->warn($livewire['message']);
+        }
 
         if ($result['ok']) {
             if ($result['skipped']) {

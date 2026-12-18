@@ -66,13 +66,6 @@ final class EmpresaParametros
                 'type' => 'decimal',
                 'decimals' => 2,
             ],
-            'param_acrescimo_maximo' => [
-                'label' => 'Acréscimo Máximo',
-                'hint' => 'Percentual máximo de acréscimo permitido nas vendas.',
-                'default' => '0.00',
-                'type' => 'decimal',
-                'decimals' => 2,
-            ],
             'param_carencia_juros' => [
                 'label' => 'Carência Juros (dias)',
                 'hint' => 'Quantidade de dias após o vencimento antes de iniciar a cobrança de juros/multa.',
@@ -135,11 +128,6 @@ final class EmpresaParametros
             'param_pdv_pedido_duas_vias' => ['label' => 'Pedido em Duas Vias (PDV)', 'default' => false],
             'param_pdv_permitir_desconto_item' => ['label' => 'Permitir Desconto Item (PDV)', 'default' => true],
             'param_pdv_habilitar_desconto' => ['label' => 'Habilitar Desconto no PDV', 'default' => false],
-            'param_pdv_habilitar_acrescimo' => [
-                'label' => 'Habilitar Acréscimo no PDV',
-                'hint' => 'Libera o campo Acréscimo na finalização do PDV. O limite percentual continua em Parâmetros → Comercial → Acréscimo Máximo.',
-                'default' => false,
-            ],
             'param_pdv_ativar_som' => ['label' => 'Ativar Som no PDV (bip ao incluir item)', 'default' => false],
             'param_pdv_nfce_descricao_completa' => ['label' => 'NFC-e: Descrição Completa dos Itens (sem abreviar)', 'default' => false],
             self::COLUMN_SOLICITAR_VENDEDOR_CADA_VENDA => [
@@ -2622,7 +2610,6 @@ final class EmpresaParametros
                 'title' => 'Comercial',
                 'numeric' => [
                     'param_desconto_maximo',
-                    'param_acrescimo_maximo',
                     'param_lucro_padrao',
                     'param_meta_vendas_mensal',
                 ],
@@ -2662,7 +2649,6 @@ final class EmpresaParametros
         return [
             'col1' => [
                 'param_desconto_maximo',
-                'param_acrescimo_maximo',
             ],
             'col2' => [
                 'param_carencia_juros',

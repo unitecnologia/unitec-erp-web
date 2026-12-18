@@ -92,7 +92,23 @@ final class NfceNumeracao
 
     public static function serieInt(int|string|null $serie): int
     {
-        return ((int) ltrim(trim((string) $serie), '0')) ?: 1;
+        if (is_int($serie)) {
+            return $serie >= 0 ? $serie : 1;
+        }
+
+        $raw = trim((string) $serie);
+        if ($raw === '') {
+            return 1;
+        }
+
+        $digits = preg_replace('/\D+/', '', $raw) ?? '';
+        if ($digits === '') {
+            return 1;
+        }
+
+        $canon = ltrim($digits, '0');
+
+        return $canon === '' ? 0 : (int) $canon;
     }
 
     public static function consumir(int $empresaId, int $serie, VendasParametro $parametros, ?int $terminalId = null): int
@@ -458,7 +474,7 @@ final class NfceNumeracao
             throw new FiscalEngineException('Faixa muito grande para inutilização (máximo '.self::LIMITE_FAIXA_INUTILIZACAO.' números por vez).');
         }
 
-        $bloqueios = self::bloqueiosInutilizacao($empresaId, max(1, $serie), self::ambiente($parametros), $inicial, $final);
+        $bloqueios = self::bloqueiosInutilizacao($empresaId, max(0, $serie), self::ambiente($parametros), $inicial, $final);
 
         if ($bloqueios !== []) {
             throw new FiscalEngineException('Inutilização bloqueada: '.implode('; ', array_slice($bloqueios, 0, 5)).(count($bloqueios) > 5 ? '; …' : '').'.');

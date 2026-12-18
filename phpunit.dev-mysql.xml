@@ -41,6 +41,9 @@
         <testsuite name="NfceRejeicao537Desconto">
             <file>tests/Feature/NfceRejeicao537DescontoDevTest.php</file>
         </testsuite>
+        <testsuite name="NfceFalhaPreTransmissaoGravados">
+            <file>tests/Feature/NfceFalhaPreTransmissaoGravadosDevTest.php</file>
+        </testsuite>
     </testsuites>
     <php>
         <env name="APP_ENV" value="testing" force="true"/>

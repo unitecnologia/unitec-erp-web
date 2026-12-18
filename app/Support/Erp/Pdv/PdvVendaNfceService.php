@@ -6,6 +6,7 @@ use App\Models\Empresa;
 use App\Models\PdvVenda;
 use App\Models\PdvVendaNfce;
 use App\Models\VendasParametro;
+use App\Support\Fiscal\NfceTerminalSequencia;
 use App\Support\Fiscal\PdvNfceEmissionService;
 use App\Support\Fiscal\PdvNfceFiscalPayloadBuilder;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
@@ -31,13 +32,23 @@ final class PdvVendaNfceService
         if (! $this->emissionService->operacaoSuportaEmissaoReal($operacao)
             || ! $this->payloadBuilder->podeEmitirReal($parametros, $empresa, $operacao)) {
             $motivos = $this->payloadBuilder->motivosBloqueioEmissaoReal($parametros, $empresa, $operacao);
+            $mensagem = 'NFC-e real não configurada. '.($motivos !== []
+                ? implode(' ', $motivos)
+                : 'Verifique certificado, CSC, responsável técnico e UF (SC ou PR).')
+                .' Cupom simulado foi desativado.';
 
-            throw new FiscalEngineException(
-                'NFC-e real não configurada. '.($motivos !== []
-                    ? implode(' ', $motivos)
-                    : 'Verifique certificado, CSC, responsável técnico e UF (SC ou PR).')
-                .' Cupom simulado foi desativado.'
+            $terminal = TerminalResolver::make()->current();
+            $this->emissionService->gravarPendenciaPreTransmissao(
+                $venda,
+                $empresa,
+                $parametros,
+                $operacao,
+                NfceTerminalSequencia::serieEfetivaInt($terminal, $parametros),
+                null,
+                new FiscalEngineException($mensagem),
             );
+
+            throw new FiscalEngineException($mensagem);
         }
 
         if ($operacao === PdvFinalizarOperacao::NFCE_CONTINGENCIA) {

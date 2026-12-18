@@ -7,6 +7,7 @@ use App\Models\Terminal;
 use App\Models\TefIntencao;
 use App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper;
 use App\Support\Erp\Tef\SuperTefApiClient;
+use App\Support\Erp\Tef\SuperTefLog;
 use App\Support\Erp\Tef\SuperTefPaymentService;
 use App\Support\Erp\Tef\SuperTefPdvGate;
 use App\Support\Erp\Tef\SuperTefSofthouseToken;
@@ -26,9 +27,13 @@ class SuperTefPaymentServiceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Config::set('unitec.supertef_pdv.enabled', true);
-        Config::set('unitec.supertef_pdv.allow_local', true);
         $this->criarSchemaMinimo();
+    }
+
+    protected function tearDown(): void
+    {
+        SuperTefLog::usarArquivoDeTeste(null);
+        parent::tearDown();
     }
 
     public function test_cria_intencao_antes_do_post_e_nao_reenvia(): void
@@ -164,7 +169,7 @@ class SuperTefPaymentServiceTest extends TestCase
 
         Http::fake([
             'api.supertef.com.br/api/pagamentos' => Http::response([
-                'message' => 'POS offline',
+                'message' => 'POS offline cliente_chave=segredo-super-123 eyJhbGciOiJIUzI1NiJ9.payload.sig',
             ], 422),
         ]);
 
@@ -172,7 +177,12 @@ class SuperTefPaymentServiceTest extends TestCase
         $this->assertTrue($envio['intencao']->post_enviado);
         $this->assertSame(TefIntencao::STATUS_INDETERMINADA, $envio['intencao']->status);
         $this->assertTrue($service->posOcupada($terminal, 5665));
+        $this->assertSame(422, $envio['http']);
+        $this->assertStringContainsString('POS offline', $envio['message']);
         $this->assertStringContainsString('Não reenvie', $envio['message']);
+        $this->assertStringNotContainsString('segredo-super-123', $envio['message']);
+        $this->assertStringNotContainsString('eyJ', $envio['message']);
+        Http::assertSentCount(1);
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('pendente nesta POS');
@@ -230,47 +240,55 @@ class SuperTefPaymentServiceTest extends TestCase
         $service->consultar($intencao, $terminalB);
     }
 
-    public function test_gate_ligado_por_padrao_quando_flag_ausente(): void
+    public function test_env_nao_bloqueia_terminal_configurado(): void
     {
-        Config::set('unitec.supertef_pdv.enabled', null);
+        Config::set('unitec.supertef_pdv.enabled', false);
         Config::set('unitec.supertef_pdv.allow_local', false);
         $this->app['env'] = 'production';
 
         $this->assertTrue(SuperTefPdvGate::featureEnabled());
-    }
-
-    public function test_false_bloqueia_mesmo_em_local_com_allow_local(): void
-    {
-        Config::set('unitec.supertef_pdv.enabled', false);
-        Config::set('unitec.supertef_pdv.allow_local', true);
-        $this->app['env'] = 'local';
-
-        $this->assertFalse(SuperTefPdvGate::featureEnabled());
 
         $terminal = $this->terminalComSuperTef(5665, 'chave-dev');
         $this->gravarTokenSh($terminal);
-        $this->assertFalse(SuperTefPdvGate::terminalPronto($terminal));
+        $this->assertTrue(SuperTefPdvGate::terminalPronto($terminal));
+        $this->assertNull(SuperTefPdvGate::motivoBloqueio($terminal));
+    }
 
-        Http::fake();
-        $service = new SuperTefPaymentService(new SuperTefApiClient('token-sh-teste'));
+    public function test_motivo_antes_do_post_nao_expoe_chave(): void
+    {
+        $terminal = $this->terminalComSuperTef(5665, 'chave-dev');
+        $extra = $terminal->tef_extra;
+        $extra['cliente_chave_cipher'] = 'cifra-que-nao-abre-segredo-xyz';
+        $terminal->tef_extra = $extra;
+        $terminal->save();
+        $this->gravarTokenSh($terminal);
 
-        try {
-            $service->criarIntencao([
-                'empresa_id' => (int) $terminal->empresa_id,
-                'terminal' => $terminal,
-                'amount' => 1.0,
-            ]);
-            $this->fail('Bloqueio global deveria impedir a intenção.');
-        } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('não está habilitado', $e->getMessage());
-        }
+        $motivo = SuperTefPdvGate::motivoBloqueio($terminal->fresh());
 
-        Http::assertNothingSent();
+        $this->assertIsString($motivo);
+        $this->assertStringContainsString('Antes do envio', (string) $motivo);
+        $this->assertStringContainsString('não pode ser lida', (string) $motivo);
+        $this->assertStringNotContainsString('cifra-que-nao-abre', (string) $motivo);
+        $this->assertStringNotContainsString('chave-dev', (string) $motivo);
+    }
+
+    public function test_motivo_token_ausente_antes_do_post(): void
+    {
+        $terminal = $this->terminalComSuperTef(5665, 'chave-dev');
+
+        $motivo = SuperTefPdvGate::motivoBloqueio($terminal->fresh());
+
+        $this->assertIsString($motivo);
+        $this->assertStringContainsString('token da software house', (string) $motivo);
+        $this->assertStringNotContainsString('chave-dev', (string) $motivo);
+        $this->assertNull(TefIntencao::query()->first());
     }
 
     public function test_terminal_incompleto_nao_aciona_e_cartao_manual_permanece(): void
     {
-        Config::set('unitec.supertef_pdv.enabled', true);
+        Config::set('unitec.supertef_pdv.enabled', false);
+        Config::set('unitec.supertef_pdv.allow_local', true);
+        $this->app['env'] = 'local';
         $this->assertTrue(SuperTefPdvGate::featureEnabled());
 
         $empresa = Empresa::query()->create([
@@ -290,6 +308,21 @@ class SuperTefPaymentServiceTest extends TestCase
 
         $this->assertFalse(SuperTefPdvGate::terminalPronto($terminal->fresh()));
 
+        Http::fake();
+        $service = new SuperTefPaymentService(new SuperTefApiClient('token-sh-teste'));
+        try {
+            $service->criarIntencao([
+                'empresa_id' => (int) $empresa->id,
+                'terminal' => $terminal->fresh(),
+                'amount' => 1.0,
+            ]);
+            $this->fail('Terminal incompleto não pode criar intenção.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Antes do envio', $e->getMessage());
+            $this->assertStringContainsString('desativado', $e->getMessage());
+        }
+        Http::assertNothingSent();
+
         $manual = [
             'forma' => 'CARTAO CREDITO',
             'tipo' => 'cartao_credito',
@@ -307,18 +340,6 @@ class SuperTefPaymentServiceTest extends TestCase
         ];
         $this->assertTrue(PdvFinalizarPagamentosHelper::isFormaSuperTef($supertef));
         $this->assertFalse(PdvFinalizarPagamentosHelper::precisaCanhotoPosManual($supertef));
-    }
-
-    public function test_gate_habilita_por_flag_sem_depender_de_app_env(): void
-    {
-        Config::set('unitec.supertef_pdv.enabled', true);
-        Config::set('unitec.supertef_pdv.allow_local', false);
-        $this->app['env'] = 'production';
-        $this->assertTrue(SuperTefPdvGate::featureEnabled());
-
-        $terminal = $this->terminalComSuperTef(5665, 'chave-dev');
-        $this->gravarTokenSh($terminal);
-        $this->assertTrue(SuperTefPdvGate::terminalPronto($terminal));
     }
 
     public function test_operacao_pedido_nao_e_fiscal(): void
@@ -874,6 +895,126 @@ class SuperTefPaymentServiceTest extends TestCase
         $this->assertTrue($rec->isPaga());
         $this->assertSame(701, (int) $rec->payment_uniqueid);
         Http::assertNotSent(fn ($request) => $request->method() === 'POST');
+    }
+
+    public function test_log_de_rede_guarda_curl_e_omite_segredo(): void
+    {
+        $arquivo = $this->logTemporario();
+        $terminal = $this->terminalComSuperTef(5665, 'chave-dev');
+        $this->gravarTokenSh($terminal);
+        $service = new SuperTefPaymentService(new SuperTefApiClient('token-sh-teste'));
+        $intencao = $service->criarIntencao([
+            'empresa_id' => (int) $terminal->empresa_id,
+            'terminal' => $terminal,
+            'amount' => 1.0,
+            'order_id' => 'UNI-TEF-LOG-1',
+        ]);
+
+        $interno = new class('cURL error 60: SSL cliente_chave=segredo-super-123') extends \Exception
+        {
+            public function getHandlerContext(): array
+            {
+                return [
+                    'errno' => 60,
+                    'error' => 'SSL certificate problem cliente_chave=segredo-super-123 token=abc eyJhbGciOiJIUzI1NiJ9.payload.sig 4111111111111111 https://api.supertef.com.br/api/pagamentos?cliente_chave=segredo-super-123',
+                    'url' => 'https://api.supertef.com.br/api/pagamentos?cliente_chave=segredo-super-123',
+                ];
+            }
+        };
+
+        $tentativas = 0;
+        Http::fake(function () use (&$tentativas, $interno): void {
+            $tentativas++;
+            throw new \Illuminate\Http\Client\ConnectionException($interno->getMessage(), 0, $interno);
+        });
+
+        $envio = $service->enviarCobranca($intencao, $terminal);
+        $log = (string) file_get_contents($arquivo);
+
+        $this->assertTrue($envio['transport_error']);
+        $this->assertTrue($envio['intencao']->post_enviado);
+        $this->assertSame(TefIntencao::STATUS_INDETERMINADA, $envio['intencao']->status);
+        $this->assertStringContainsString('curl=60', $log);
+        $this->assertStringContainsString('tratada_como=rede', $log);
+        $this->assertStringContainsString('POST /pagamentos', $log);
+        $this->assertStringContainsString('intencao='.$intencao->id, $log);
+        $this->assertStringContainsString('[cartao]', $log);
+        $this->assertStringContainsString('[url]', $log);
+        $this->assertStringNotContainsString('segredo-super-123', $log);
+        $this->assertStringNotContainsString('4111111111111111', $log);
+        $this->assertStringNotContainsString('eyJ', $log);
+        $this->assertStringNotContainsString('token-sh-teste', $log);
+        $this->assertStringNotContainsString('chave-dev', $log);
+        $this->assertSame(1, $tentativas);
+    }
+
+    public function test_excecao_interna_continua_como_rede_e_nao_reenvia(): void
+    {
+        $arquivo = $this->logTemporario();
+        $terminal = $this->terminalComSuperTef(5665, 'chave-dev');
+        $this->gravarTokenSh($terminal);
+        $service = new SuperTefPaymentService(new SuperTefApiClient('token-sh-teste'));
+        $intencao = $service->criarIntencao([
+            'empresa_id' => (int) $terminal->empresa_id,
+            'terminal' => $terminal,
+            'amount' => 1.0,
+        ]);
+
+        $tentativas = 0;
+        Http::fake(function () use (&$tentativas): void {
+            $tentativas++;
+            throw new \RuntimeException('falha interna token=segredo-interno');
+        });
+
+        $envio = $service->enviarCobranca($intencao, $terminal);
+        $log = (string) file_get_contents($arquivo);
+
+        $this->assertTrue($envio['transport_error']);
+        $this->assertTrue($envio['intencao']->post_enviado);
+        $this->assertStringContainsString('classe=RuntimeException', $log);
+        $this->assertStringContainsString('tratada_como=rede', $log);
+        $this->assertStringNotContainsString('segredo-interno', $log);
+        $this->assertSame(1, $tentativas);
+    }
+
+    public function test_log_de_configuracao_nao_chama_a_api(): void
+    {
+        $arquivo = $this->logTemporario();
+        $terminal = $this->terminalComSuperTef(5665, 'chave-dev');
+        $extra = $terminal->tef_extra;
+        $extra['ativo'] = false;
+        $terminal->tef_extra = $extra;
+        $terminal->save();
+        $this->gravarTokenSh($terminal);
+        Http::fake();
+
+        try {
+            (new SuperTefPaymentService(new SuperTefApiClient('token-sh-teste')))->criarIntencao([
+                'empresa_id' => (int) $terminal->empresa_id,
+                'terminal' => $terminal->fresh(),
+                'amount' => 1.0,
+            ]);
+            $this->fail('A intenção não deveria ser criada.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Antes do envio', $e->getMessage());
+        }
+
+        $log = (string) file_get_contents($arquivo);
+        $this->assertStringContainsString('config', $log);
+        $this->assertStringContainsString('desativado', $log);
+        $this->assertStringNotContainsString('chave-dev', $log);
+        $this->assertStringNotContainsString('token-sh-teste', $log);
+        Http::assertNothingSent();
+    }
+
+    private function logTemporario(): string
+    {
+        $dir = sys_get_temp_dir().DIRECTORY_SEPARATOR.'supertef-log-'.bin2hex(random_bytes(4));
+        mkdir($dir);
+        $arquivo = $dir.DIRECTORY_SEPARATOR.'supertef.log';
+        SuperTefLog::usarArquivoDeTeste($arquivo);
+
+        return $arquivo;
     }
 
     private function criarSchemaMinimo(): void

@@ -230,6 +230,7 @@ class ListPeople extends ListRecords
     {
         return [
             'searchInput' => '.erp-pessoas__search-text',
+            'focusSearchOnOpen' => true,
             'create' => 'createPerson',
             'edit' => 'editPerson',
             'delete' => 'deletePerson',

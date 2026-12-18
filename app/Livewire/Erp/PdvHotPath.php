@@ -190,6 +190,15 @@ class PdvHotPath extends Component
         $this->dispatch('erp-pdv-hot-excluir-cupom', index: $index);
     }
 
+    public function abrirDescontoItem(int $index): void
+    {
+        if (! isset($this->cupomItens[$index])) {
+            return;
+        }
+
+        $this->dispatch('erp-pdv-hot-desconto-item', index: $index);
+    }
+
     public function getCupomTotalProperty(): string
     {
         $total = collect($this->cupomItens)->sum(fn (array $item): float => (float) ($item['total'] ?? 0));

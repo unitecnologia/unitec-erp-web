@@ -193,13 +193,7 @@
                                                 <span>Maquininha</span>
                                                 <select id="erp-pdv-canhoto-maquininha" wire:model.live="finalizarCartaoMaquininha">
                                                     <option value="">— Selecione —</option>
-                                                    @php
-                                                        $maqs = $this->cartaoMaquininhaOptions
-                                                            ?? (class_exists(\App\Models\CartaoMaquininha::class)
-                                                                ? \App\Models\CartaoMaquininha::optionsAtivas()
-                                                                : []);
-                                                    @endphp
-                                                    @foreach ($maqs as $nome)
+                                                    @foreach ($this->cartaoMaquininhaOptions as $nome)
                                                         <option value="{{ $nome }}">{{ $nome }}</option>
                                                     @endforeach
                                                 </select>
@@ -208,13 +202,7 @@
                                                 <span>Bandeira</span>
                                                 <select id="erp-pdv-canhoto-bandeira" wire:model.live="finalizarCartaoBandeira">
                                                     <option value="">— Selecione —</option>
-                                                    @php
-                                                        $bands = $this->cartaoBandeiraOptions
-                                                            ?? (class_exists(\App\Models\CartaoBandeira::class)
-                                                                ? \App\Models\CartaoBandeira::optionsAtivas()
-                                                                : []);
-                                                    @endphp
-                                                    @foreach ($bands as $nome)
+                                                    @foreach ($this->cartaoBandeiraOptions as $nome)
                                                         <option value="{{ $nome }}">{{ $nome }}</option>
                                                     @endforeach
                                                 </select>
@@ -285,13 +273,13 @@
                                                     <th class="erp-pdv__grid-col-num">Taxa %</th>
                                                     <th class="erp-pdv__grid-col-num">Taxa R$</th>
                                                     <th class="erp-pdv__grid-col-num">Líquido</th>
+                                                    <th class="erp-pdv__grid-col-num">Total a cobrar</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
                                                 @foreach ($this->finalizarCartaoConsultaTaxasRows as $index => $taxaRow)
                                                     <tr
-                                                        wire:click="selectFinalizarCartaoConsultaTaxaRow({{ $index }})"
-                                                        wire:dblclick="aplicarConsultaTaxaCartaoCanhoto"
+                                                        data-erp-pdv-consulta-taxa-index="{{ $index }}"
                                                         wire:key="pdv-cartao-consulta-taxa-{{ $index }}-{{ $taxaRow['qtd'] }}"
                                                         @class([
                                                             'erp-pdv__grid-row',
@@ -302,13 +290,14 @@
                                                         <td class="erp-pdv__grid-col-num">{{ $taxaRow['taxa_label'] ?? '—' }}</td>
                                                         <td class="erp-pdv__grid-col-num erp-pdv-canhoto-taxa__valor">R$ {{ \Unitec\PdvUi\Support\PdvMoney::formatBr((float) ($taxaRow['valor_taxa'] ?? 0)) }}</td>
                                                         <td class="erp-pdv__grid-col-num erp-pdv-canhoto-taxa__liquido">R$ {{ \Unitec\PdvUi\Support\PdvMoney::formatBr((float) ($taxaRow['valor_liquido'] ?? 0)) }}</td>
+                                                        <td class="erp-pdv__grid-col-num">R$ {{ \Unitec\PdvUi\Support\PdvMoney::formatBr((float) ($taxaRow['valor_cobrado'] ?? 0)) }}</td>
                                                     </tr>
                                                 @endforeach
                                             </tbody>
                                         </table>
                                     </div>
                                     <div class="erp-pdv-parcelas__tabelas-actions">
-                                        <button type="button" class="erp-pdv-modal__btn erp-pdv-modal__btn--primary" wire:click="aplicarConsultaTaxaCartaoCanhoto">
+                                        <button type="button" id="erp-pdv-consulta-taxa-usar" class="erp-pdv-modal__btn erp-pdv-modal__btn--primary">
                                             Enter | Usar parcela
                                         </button>
                                         <button type="button" class="erp-pdv-modal__btn" wire:click="fecharConsultaTaxasCartaoCanhoto">
@@ -887,8 +876,7 @@
                                 </span>
                             </label>
                             {{-- Sem wire:model.live: % ↔ R$ no DOM (igual Tela de Vendas). --}}
-                            @if ($this->pdvHabilitarAcrescimoVenda)
-                                <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Acréscimo da venda">
+                            <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Acréscimo da venda">
                                     <span class="erp-pdv-finalizar__label">Acréscimo:</span>
                                     <div class="erp-fv-fin__ajuste-inputs">
                                         <label class="erp-fv-fin__ajuste-field" wire:ignore>
@@ -922,7 +910,6 @@
                                         </label>
                                     </div>
                                 </div>
-                            @endif
                             @if ($this->pdvHabilitarDescontoVenda)
                                 <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Desconto da venda">
                                     <span class="erp-pdv-finalizar__label">Ctrl+D - DESCONTO:</span>

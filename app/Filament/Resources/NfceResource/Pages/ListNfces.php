@@ -48,6 +48,14 @@ class ListNfces extends ListRecords
 
     protected static ?string $title = '';
 
+    /**
+     * Abas e totalizadores calculados uma vez nesta requisição.
+     * Propriedade protegida: não entra no snapshot e recomeça vazia no próximo request.
+     *
+     * @var array{abas: array<string, string>, bruto: float, canceladas: float}|null
+     */
+    protected ?array $resumoFiltrosNfceCache = null;
+
     #[Url(as: 'q')]
     public string $localSearch = '';
 
@@ -99,6 +107,7 @@ class ListNfces extends ListRecords
 
         $this->statusFilter = PdvVendaNfce::normalizeTabFilter($this->statusFilter);
         $this->garantirDestaqueAvisoRodapeDenegado();
+        $this->garantirDestaqueAvisoRodapeGravados();
     }
 
     /**
@@ -280,14 +289,28 @@ class ListNfces extends ListRecords
     }
 
     /**
-     * Contadores das abas: 1× GROUP BY status (agrega multi-status como Denegado).
+     * Contadores das abas e totalizadores do rodapé, numa consulta, nesta requisição.
+     *
+     * @return array{abas: array<string, string>, bruto: float, canceladas: float}
+     */
+    protected function resumoFiltrosNfce(): array
+    {
+        if ($this->resumoFiltrosNfceCache === null) {
+            $this->resumoFiltrosNfceCache = NfceListStatusCounts::resumo($this->buildCountsBaseQuery());
+        }
+
+        return $this->resumoFiltrosNfceCache;
+    }
+
+    /**
+     * Contadores das abas (agrega multi-status como Denegado).
      *
      * @return array<string, string>
      */
     #[Computed]
     public function statusTabCounts(): array
     {
-        return NfceListStatusCounts::paraAbas($this->buildCountsBaseQuery());
+        return $this->resumoFiltrosNfce()['abas'];
     }
 
     /**
@@ -311,7 +334,7 @@ class ListNfces extends ListRecords
     /** Sync DOM: contadores das abas + rodapé (fonte única = ListNfces). */
     protected function syncStatusTabCountsDom(): void
     {
-        unset($this->statusTabCounts, $this->filteredTotal, $this->filteredTotalCanceladas);
+        $this->invalidateNfceListFilters();
 
         $this->js(sprintf(
             'window.ErpNfeTabCounts && window.ErpNfeTabCounts.applyNfce(%s); window.ErpNfceFooterTotals && window.ErpNfceFooterTotals.apply(%s);',
@@ -435,6 +458,7 @@ class ListNfces extends ListRecords
             PdvVendaNfce::TAB_CONTINGENCIA,
             PdvVendaNfce::TAB_DUPLICIDADE,
             PdvVendaNfce::TAB_DENEGADO,
+            PdvVendaNfce::TAB_GRAVADOS,
         ], true)) {
             unset($this->highlightedNfceAvisoRodape);
             $this->js(sprintf(
@@ -457,6 +481,7 @@ class ListNfces extends ListRecords
         $this->statusFilter = $normalized;
         $this->clearListSelection();
         $this->garantirDestaqueAvisoRodapeDenegado();
+        $this->garantirDestaqueAvisoRodapeGravados();
         unset($this->highlightedNfceAvisoRodape, $this->nfceInutilizacoesFaixas);
 
         $this->pushNfceListRefresh(skipParentRender: true);
@@ -470,7 +495,7 @@ class ListNfces extends ListRecords
     }
 
     /**
-     * Motivo e orientação da NFC-e selecionada (rodapé amarelo) — Contingência, Duplicidade ou Denegado.
+     * Motivo e orientação da NFC-e selecionada (rodapé amarelo) — Contingência, Duplicidade, Denegado ou Gravados.
      *
      * @return array{titulo: string, motivo: string, ajuda: string}|null
      */
@@ -483,8 +508,8 @@ class ListNfces extends ListRecords
             $id = (int) $this->nfceSelecionadosTransmitir[array_key_last($this->nfceSelecionadosTransmitir)];
         }
 
-        // Denegado: sem seleção manual, usa a primeira NFC-e da listagem filtrada.
-        if (! $id && $this->statusFilter === PdvVendaNfce::TAB_DENEGADO) {
+        // Denegado / Gravados: sem seleção manual, usa a primeira NFC-e da listagem filtrada.
+        if (! $id && in_array($this->statusFilter, [PdvVendaNfce::TAB_DENEGADO, PdvVendaNfce::TAB_GRAVADOS], true)) {
             $id = $this->primeiroIdListaAtual();
         }
 
@@ -508,6 +533,21 @@ class ListNfces extends ListRecords
             return;
         }
 
+        $this->destacarPrimeiraNfceSeSemSelecao();
+    }
+
+    /** Destaca a primeira NFC-e da aba Gravados para o motivo da falha aparecer no rodapé. */
+    protected function garantirDestaqueAvisoRodapeGravados(): void
+    {
+        if ($this->statusFilter !== PdvVendaNfce::TAB_GRAVADOS) {
+            return;
+        }
+
+        $this->destacarPrimeiraNfceSeSemSelecao();
+    }
+
+    protected function destacarPrimeiraNfceSeSemSelecao(): void
+    {
         if ($this->highlightedRecordId) {
             return;
         }
@@ -565,67 +605,19 @@ class ListNfces extends ListRecords
     {
         // Bruto do período (empresa + busca + chave): autorizada + cancelada + contingência.
         // Independente da aba — a NFC-e não tem “todas”; o rodapé espelha o resumo fiscal do período.
-        $table = (new PdvVendaNfce)->getTable();
-
-        return NfceListPeriodo::sumTotais(
-            $this->buildTotaisBaseQuery()->whereIn("{$table}.status", [
-                PdvVendaNfce::STATUS_AUTORIZADA,
-                PdvVendaNfce::STATUS_CANCELADA,
-                PdvVendaNfce::STATUS_CONTINGENCIA,
-            ]),
-            $table,
-        );
+        // Simuladas ficam de fora do valor; o líquido é round(bruto - canceladas, 2) no rodapé.
+        return (float) $this->resumoFiltrosNfce()['bruto'];
     }
 
     #[Computed]
     public function filteredTotalCanceladas(): float
     {
-        $table = (new PdvVendaNfce)->getTable();
-
-        return NfceListPeriodo::sumTotais(
-            $this->buildTotaisBaseQuery()->where("{$table}.status", PdvVendaNfce::STATUS_CANCELADA),
-            $table,
-        );
-    }
-
-    /**
-     * Base dos totalizadores: período/empresa/chave/busca, sem filtro de aba.
-     * Exclui simuladas (sem valor fiscal SEFAZ).
-     *
-     * @return Builder<PdvVendaNfce>
-     */
-    protected function buildTotaisBaseQuery(): Builder
-    {
-        $table = (new PdvVendaNfce)->getTable();
-        $query = PdvVendaNfce::query();
-
-        NfceListPeriodo::aplicar(
-            $query,
-            $table,
-            $this->periodoDeApplied,
-            $this->periodoAteApplied,
-        );
-        NfceEmpresaEscopo::aplicarNaListagem($query, $this->empresaIdAtiva());
-
-        $query->where(function (Builder $q) use ($table): void {
-            $q->where("{$table}.simulada", false)
-                ->orWhereNull("{$table}.simulada");
-        });
-
-        if (filled($this->chaveFilterApplied)) {
-            $digits = preg_replace('/\D/', '', $this->chaveFilterApplied) ?? '';
-            $query->where("{$table}.chave", 'like', '%'.$digits.'%');
-        }
-
-        if (filled($this->localSearch)) {
-            $this->applyLocalSearch($query, $this->localSearch);
-        }
-
-        return $query;
+        return (float) $this->resumoFiltrosNfce()['canceladas'];
     }
 
     protected function invalidateNfceTotais(): void
     {
+        $this->resumoFiltrosNfceCache = null;
         unset($this->filteredTotal, $this->filteredTotalCanceladas);
     }
 
@@ -639,6 +631,7 @@ class ListNfces extends ListRecords
     protected function refreshNfceListAfterFilter(bool $resetSort = false): void
     {
         $this->garantirDestaqueAvisoRodapeDenegado();
+        $this->garantirDestaqueAvisoRodapeGravados();
         unset($this->highlightedNfceAvisoRodape);
         $this->invalidateNfceListFilters();
         $this->pushNfceListRefresh(resetSort: $resetSort, skipParentRender: false);

@@ -5,6 +5,7 @@ namespace App\Support\Fiscal;
 use App\Models\Empresa;
 use App\Models\PdvVendaNfce;
 use App\Models\VendasParametro;
+use App\Support\ContadorCloud\ContadorCloudPortalHookService;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
 use App\Support\Erp\Pdv\PdvEstornoMotivo;
 use Illuminate\Support\Facades\Auth;
@@ -47,7 +48,7 @@ final class PdvNfceInutilizacaoService
             throw new FiscalEngineException('Faixa de numeração inválida para inutilização.');
         }
 
-        $serie = max(1, $serie);
+        $serie = max(0, $serie);
         $parametros = VendasParametro::forEmpresa((int) $empresa->id);
 
         if (! $this->payloadBuilder->podeOperarReal($parametros, $empresa)) {
@@ -180,7 +181,8 @@ final class PdvNfceInutilizacaoService
 
         try {
             if (Schema::hasTable('nfce_inutilizacoes')) {
-                DB::table('nfce_inutilizacoes')->insert($dados);
+                $id = (int) DB::table('nfce_inutilizacoes')->insertGetId($dados);
+                $this->enviarInutilizacaoAoPortal($empresaId, $id, $dados);
 
                 return;
             }
@@ -196,6 +198,25 @@ final class PdvNfceInutilizacaoService
                 json_encode($dados, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 LOCK_EX,
             );
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $dados
+     */
+    private function enviarInutilizacaoAoPortal(int $empresaId, int $id, array $dados): void
+    {
+        try {
+            $empresa = Empresa::query()->find($empresaId);
+
+            if (! $empresa) {
+                return;
+            }
+
+            $row = (object) array_merge($dados, ['id' => $id]);
+            app(ContadorCloudPortalHookService::class)->onInutilizacaoRegistrada($row, $empresa, '65');
         } catch (Throwable $e) {
             report($e);
         }

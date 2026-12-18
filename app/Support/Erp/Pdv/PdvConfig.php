@@ -116,11 +116,6 @@ final class PdvConfig
         return (bool) ($this->empresa?->param_pdv_habilitar_desconto ?? false);
     }
 
-    public function habilitarAcrescimoVenda(): bool
-    {
-        return (bool) ($this->empresa?->param_pdv_habilitar_acrescimo ?? false);
-    }
-
     public function habilitarTabelaPreco(): bool
     {
         return (bool) ($this->empresa?->param_pdv_habilitar_tabela_preco ?? false);
@@ -134,11 +129,6 @@ final class PdvConfig
     public function checarLimiteCliente(): bool
     {
         return (bool) ($this->empresa?->param_pdv_checar_limite_cliente ?? false);
-    }
-
-    public function acrescimoMaximo(): float
-    {
-        return (float) ($this->empresa?->param_acrescimo_maximo ?? 0);
     }
 
     public function somAtivo(): bool
@@ -222,7 +212,7 @@ final class PdvConfig
     }
 
     /**
-     * SuperTEF no PDV: gate global ligado e este terminal configurado.
+     * SuperTEF no PDV: somente o cadastro deste terminal (ativo, provedor, POS, chave e token).
      */
     public function usaSuperTefDebito(): bool
     {

@@ -30,6 +30,7 @@
 
     function markAllowLeave() {
         allowLeave = true;
+        pararPulsoTrava();
     }
 
     function resetAllowLeave() {
@@ -159,10 +160,51 @@
         // Sem morph.updated: inclusão de item não deve varrer overlay/fit.
     }
 
+    function pedidoEmEdicaoId() {
+        const root = document.querySelector('.erp-fv-tv-root');
+        if (! root) {
+            return 0;
+        }
+
+        return parseInt(root.getAttribute('data-fv-pedido') || '0', 10) || 0;
+    }
+
+    function pararPulsoTrava() {
+        if (window.__erpFvTvTravaTimer) {
+            clearInterval(window.__erpFvTvTravaTimer);
+            window.__erpFvTvTravaTimer = null;
+        }
+    }
+
+    function iniciarPulsoTrava() {
+        pararPulsoTrava();
+
+        if (! telaVendaAtiva() || pedidoEmEdicaoId() <= 0) {
+            return;
+        }
+
+        window.__erpFvTvTravaTimer = setInterval(() => {
+            if (! telaVendaAtiva() || pedidoEmEdicaoId() <= 0 || allowLeave) {
+                pararPulsoTrava();
+                return;
+            }
+
+            const root = document.querySelector('.erp-fv-tv-root');
+            const host = root ? root.closest('[wire\\:id]') : null;
+            const id = host ? host.getAttribute('wire:id') : null;
+            const component = id && window.Livewire ? Livewire.find(id) : null;
+
+            if (component) {
+                component.call('renovarTravaPedidoEmEdicao');
+            }
+        }, 300000);
+    }
+
     function boot() {
         removeHintIfAny();
 
         if (! telaVendaAtiva()) {
+            pararPulsoTrava();
             return;
         }
 
@@ -171,6 +213,7 @@
         }
 
         bindListeners();
+        iniciarPulsoTrava();
     }
 
     document.addEventListener('fv-tela-venda-allow-leave', markAllowLeave);

@@ -9,6 +9,7 @@ use App\Models\PdvVendaNfce;
 use App\Support\Erp\Queries\NfceListQueryBuilder;
 use App\Support\Erp\Reports\NfceRelatorioReport;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -21,8 +22,7 @@ class NfceRelatorioReportController extends Controller
     {
         $empresa = $this->currentEmpresa();
         $builder = NfceListQueryBuilder::fromRequest($request);
-
-        $nfces = $builder->build()->get();
+        $nfces = $this->nfcesDoRelatorio($builder);
         [$empresaEnderecoLinha1, $empresaEnderecoLinha2] = $this->formatEmpresaEnderecoLinhas($empresa);
 
         $data = [
@@ -32,7 +32,7 @@ class NfceRelatorioReportController extends Controller
             'periodLabel' => NfceRelatorioReport::periodSummary($builder->periodoDe, $builder->periodoAte),
             'resumidoRows' => NfceRelatorioReport::buildResumido($nfces),
             'detalhadoSections' => NfceRelatorioReport::buildDetalhado($nfces),
-            'tributacaoRows' => NfceRelatorioReport::buildTributacao($nfces),
+            'tributacaoRows' => $this->tributacaoEmLotes($nfces),
             'grandTotal' => NfceRelatorioReport::formatMoney(NfceRelatorioReport::grandTotal($nfces)),
             'printedAt' => now(),
             'empresaEnderecoLinha1' => $empresaEnderecoLinha1,
@@ -48,6 +48,8 @@ class NfceRelatorioReportController extends Controller
             'autoPrint' => $request->boolean('auto'),
         ];
 
+        unset($nfces);
+
         if ($request->boolean('pdf')) {
             return Pdf::loadView('reports.nfce-relatorio-pdf', $data)
                 ->setPaper('a4', 'landscape')
@@ -55,6 +57,84 @@ class NfceRelatorioReportController extends Controller
         }
 
         return view('reports.nfce-relatorio', $data);
+    }
+
+    /**
+     * Colunas dos três layouts. O XML entra depois, em lotes, só na tributação.
+     *
+     * @return EloquentCollection<int, PdvVendaNfce>
+     */
+    protected function nfcesDoRelatorio(NfceListQueryBuilder $builder): EloquentCollection
+    {
+        $table = (new PdvVendaNfce)->getTable();
+
+        return $builder->build()
+            ->setEagerLoads([])
+            ->select([
+                $table.'.id',
+                $table.'.numero',
+                $table.'.chave',
+                $table.'.protocolo',
+                $table.'.autorizada_em',
+                $table.'.pdv_venda_id',
+            ])
+            ->with([
+                'pdvVenda' => static fn ($query) => $query->select(['id', 'total', 'fechado_em']),
+            ])
+            ->get();
+    }
+
+    /**
+     * Mesma soma de {@see NfceRelatorioReport::buildTributacao}, nota a nota e na ordem do relatório.
+     * Cada lote traz 100 XMLs; a nota libera o XML ao terminar.
+     *
+     * @param  EloquentCollection<int, PdvVendaNfce>  $nfces
+     * @return list<array{cst: string, csosn: string, total: string, total_raw: float}>
+     */
+    protected function tributacaoEmLotes(EloquentCollection $nfces): array
+    {
+        $grupos = [];
+
+        foreach ($nfces->chunk(100) as $lote) {
+            $ids = [];
+
+            foreach ($lote as $nota) {
+                $ids[] = (int) $nota->id;
+            }
+
+            $xmls = PdvVendaNfce::query()->whereIn('id', $ids)->pluck('xml', 'id');
+
+            foreach ($lote as $nota) {
+                $id = (int) $nota->id;
+                $nota->setAttribute('xml', $xmls[$id] ?? $xmls[(string) $id] ?? null);
+
+                foreach (NfceRelatorioReport::extractTributacaoLinhas($nota) as $linha) {
+                    $chave = $linha['cst'].'|'.$linha['csosn'];
+                    $grupos[$chave] = ($grupos[$chave] ?? 0.0) + $linha['total_raw'];
+                }
+
+                $nota->offsetUnset('xml');
+                $nota->pdvVenda?->unsetRelation('itens');
+            }
+
+            unset($xmls);
+        }
+
+        ksort($grupos);
+
+        $rows = [];
+
+        foreach ($grupos as $chave => $total) {
+            [$cst, $csosn] = array_pad(explode('|', (string) $chave, 2), 2, '');
+            $rows[] = [
+                'cst' => $cst,
+                'csosn' => $csosn,
+                'total' => NfceRelatorioReport::formatMoney((float) $total),
+                'total_raw' => (float) $total,
+            ];
+        }
+
+        return $rows;
     }
 
     /**

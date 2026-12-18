@@ -59,7 +59,7 @@
     </button>
     <button type="button" wire:click="openNfeContadorEmailModal" class="erp-nfe-actions__btn" data-erp-key="F12">
         <span class="erp-nfe-actions__icon">📄</span>
-        <span class="erp-nfe-actions__label"><kbd>F12</kbd> | Gerar PDF</span>
+        <span class="erp-nfe-actions__label"><kbd>F12</kbd> | Enviar Contador</span>
     </button>
     <button type="button" wire:click="refreshTable" class="erp-nfe-actions__btn">
         <span class="erp-nfe-actions__icon">↻</span>

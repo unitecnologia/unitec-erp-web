@@ -43,6 +43,7 @@
                     class="erp-pessoas__input erp-pessoas__search-text"
                     placeholder="Digite para pesquisar"
                     autocomplete="off"
+                    autofocus
                     @if ($uppercaseSearch) data-erp-uppercase @endif
                     @if ($numericSearch) inputmode="numeric" @endif
                 >

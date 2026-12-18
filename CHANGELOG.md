@@ -1,5 +1,53 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.297 (oficial — canal `update`)
+
+Base anterior: **6.4.1.296**. Substitui o hotfix `6.4.1.296-hf2` no canal oficial. A liberação automática aos clientes permanece no portal.
+
+### SuperTEF
+
+- Log dedicado em `storage/logs/supertef.log`, sem chave, token nem cartão.
+- A requisição HTTPS usa o `cacert.pem` do ERP, com validação SSL ligada.
+
+### PDV
+
+- Acréscimo no fechamento fica sempre disponível. A migration remove `param_pdv_habilitar_acrescimo` e `param_acrescimo_maximo`. O repasse de taxa continua pela forma de pagamento.
+- Cartão manual: coluna **Total a cobrar**, parcelas recalculadas ao mudar a quantidade, consulta de taxas com setas locais e repasse reconciliado ao trocar finalizadora ou totais.
+
+### NFC-e
+
+- Falha ao montar, assinar ou gravar antes do envio à SEFAZ fica na aba **Gravados**, com o motivo no rodapé.
+- Série **0** vale nos caixas (0–889). A numeração só avança com terminal apto a emitir.
+- Índices em `pdv_vendas.fechado_em` e em `pdv_venda_nfce (empresa_id, status, autorizada_em)` para listagem e pacote do contador.
+
+### NF-e, inutilização e contador
+
+- Inutilização de NF-e grava protocolo e XML `procInutNFe` em `nfe_inutilizacoes` a partir desta versão.
+- Pacote mensal e relatório de NF-e passam a incluir as faixas inutilizadas. NFC-e exporta o pacote em lotes e registra divergência de `dhEmi`.
+- O ERP envia inutilização confirmada (cStat 102/563) ao Portal do Contador. Se o portal ainda recusar o tipo `NF_INUTILIZADA`, o envio fica marcado como ignorado e o ZIP/e-mail do contador segue com o XML.
+
+### Força de Vendas, OS e relatórios
+
+- Tela de Venda: a trava de edição permanece com pulso periódico; perder a trava ou pedido já faturado interrompe a edição. Repasse de cartão e desconto importado seguem o fechamento.
+- Faturamento da OS sincroniza desconto e acréscimo com a tela, valida o teto de desconto e mantém o acréscimo disponível.
+- Histórico / Vendas Geral: filtro fiscal por NF-e, NFC-e e Pedido, em combinação livre.
+
+### Instalação e desempenho
+
+- Instalação nova do MariaDB 11.4 leva o runtime ICU 72 (`icuin`/`icuuc`) para o `mysqld` subir em PC sem essas DLLs.
+- Login e checagem de schema memorizam o resultado no mesmo request. Listagem NFC-e usa uma consulta para abas e rodapé. Livewire estático em `public/livewire` após `unitec:filament-cache`.
+
+## 6.4.1.296 (oficial — canal `update`)
+
+Base anterior: **6.4.1.295**. Substitui o hotfix `6.4.1.295-hf1` no canal oficial.
+
+### SuperTEF
+
+- A cobrança não consulta `UNITEC_SUPERTEF_PDV` nem `UNITEC_SUPERTEF_PDV_ALLOW_LOCAL`. Ligar ou desligar fica só no cadastro do terminal: ativo, provedor SuperTEF, POS, chave do cliente e token da software house.
+- Se a cobrança nem sai, o PDV mostra `Antes do envio:` com o motivo (cadastro incompleto ou segredo gravado que esta instalação não lê).
+- Se a API recusar, o PDV mostra `Resposta da API SuperTEF (HTTP n):` com o texto da API. Falha de rede avisa que não houve novo envio.
+- A mensagem não inclui chave, token nem texto cifrado. Continua um único POST. Cartão manual permanece fora do SuperTEF.
+
 ## 6.4.1.295 (oficial — canal `update`)
 
 Base anterior: **6.4.1.294**. Hotfixes anteriores permanecem no canal próprio (não misturados neste ZIP).

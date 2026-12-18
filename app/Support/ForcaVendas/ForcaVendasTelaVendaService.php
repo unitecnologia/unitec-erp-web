@@ -82,6 +82,119 @@ class ForcaVendasTelaVendaService
     }
 
     /**
+     * Mesmas regras de assertEditavel(), sem renovar a trava.
+     * Uso exclusivo da Tela de Vendas durante a edição aberta.
+     *
+     * @throws \RuntimeException
+     */
+    public function assertEditavelSemRenovar(ForcaVendasOrder $order): void
+    {
+        if ($order->tipo !== ForcaVendasOrder::TIPO_PEDIDO) {
+            throw new \RuntimeException('Somente pedidos podem ser editados nesta tela.');
+        }
+
+        // Pedidos originados no Vendas Internas: bloqueio persistente EM EDIÇÃO NO VI.
+        $viLocks = app(\App\Support\VendasInternas\VendasInternasEdicaoLockService::class);
+        $viLocks->assertForcaVendasOrderLivre($order);
+
+        // Pedidos do App Força de Vendas em reabertura: bloqueio EM EDIÇÃO NO FV.
+        $fvLocks = app(ForcaVendasEdicaoLockService::class);
+        $fvLocks->assertNaoEmEdicaoFv($order);
+
+        if (! in_array((string) $order->situacao, self::situacoesEditaveis(), true)) {
+            throw new \RuntimeException('Este pedido não pode mais ser editado (situação: '.$order->situacaoLabel().').');
+        }
+
+        // Reabertura no Monitor mantém venda_id com status aberto — ainda editável.
+        // Fechada/cancelada (ou inexistente) bloqueia como faturado/encerrado.
+        if ($order->venda_id) {
+            $venda = Venda::query()->find((int) $order->venda_id);
+
+            if ($venda instanceof Venda && $venda->status === Venda::STATUS_ABERTO) {
+                return;
+            }
+
+            if ($venda instanceof Venda && $venda->status === Venda::STATUS_CANCELADO) {
+                throw new \RuntimeException('Pedido com venda cancelada. Não é possível editar.');
+            }
+
+            throw new \RuntimeException('Pedido já faturado. Não é possível editar.');
+        }
+    }
+
+    /**
+     * Tela de Vendas: o operador ainda é dono das travas FV e VI, dentro do prazo.
+     * Não renova e não retoma trava vencida.
+     *
+     * @throws \RuntimeException
+     */
+    public function assertTravasPropriasTelaVenda(ForcaVendasOrder $order, User $user): void
+    {
+        $fvLocks = app(ForcaVendasEdicaoLockService::class);
+
+        if ($fvLocks->colunasErpDisponiveis()) {
+            $donoFv = (int) ($order->em_edicao_erp_user_id ?? 0);
+
+            if (! $fvLocks->estaEmEdicaoErp($order, respeitarTtl: true) || $donoFv !== (int) $user->id) {
+                throw new \RuntimeException($this->mensagemTravaPerdidaTelaVenda(
+                    $fvLocks->estaEmEdicaoErp($order, respeitarTtl: false) && $donoFv > 0 && $donoFv !== (int) $user->id,
+                    false,
+                ));
+            }
+        }
+
+        $viLocks = app(\App\Support\VendasInternas\VendasInternasEdicaoLockService::class);
+        $vi = $viLocks->porForcaVendasOrderId((int) $order->id);
+
+        if ($vi !== null && $viLocks->colunasErpDisponiveis()) {
+            $donoVi = (int) ($vi->em_edicao_erp_user_id ?? 0);
+
+            if (! $viLocks->estaEmEdicaoErp($vi, respeitarTtl: true) || $donoVi !== (int) $user->id) {
+                throw new \RuntimeException($this->mensagemTravaPerdidaTelaVenda(
+                    $viLocks->estaEmEdicaoErp($vi, respeitarTtl: false) && $donoVi > 0 && $donoVi !== (int) $user->id,
+                    true,
+                ));
+            }
+        }
+    }
+
+    /**
+     * Renova as travas FV e VI deste operador sem alterar updated_at.
+     * Trava vencida ou de outro operador não é renovada nem retomada.
+     *
+     * @throws \RuntimeException
+     */
+    public function renovarTravasTelaVenda(ForcaVendasOrder $order, User $user): void
+    {
+        $this->assertTravasPropriasTelaVenda($order, $user);
+
+        $fvLocks = app(ForcaVendasEdicaoLockService::class);
+        if ($fvLocks->colunasErpDisponiveis()) {
+            $order->timestamps = false;
+            $order->forceFill(['em_edicao_erp_at' => now()])->save();
+        }
+
+        $viLocks = app(\App\Support\VendasInternas\VendasInternasEdicaoLockService::class);
+        $vi = $viLocks->porForcaVendasOrderId((int) $order->id);
+
+        if ($vi !== null && $viLocks->colunasErpDisponiveis()) {
+            $vi->timestamps = false;
+            $vi->forceFill(['em_edicao_erp_at' => now()])->save();
+        }
+    }
+
+    private function mensagemTravaPerdidaTelaVenda(bool $outroOperador, bool $vendasInternas): string
+    {
+        if ($outroOperador) {
+            return 'Documento já está em edição no ERP por outro usuário (EM EDIÇÃO NO ERP).';
+        }
+
+        return $vendasInternas
+            ? 'A edição deste pedido no Vendas Internas expirou ou foi liberada. Reabra o pedido para continuar.'
+            : 'A edição deste pedido expirou ou foi liberada. Reabra o pedido para continuar.';
+    }
+
+    /**
      * Isolamento multiempresa: o DAV deve pertencer à empresa informada.
      *
      * @throws \RuntimeException
@@ -306,6 +419,7 @@ class ForcaVendasTelaVendaService
             $empresaId,
         ): ForcaVendasOrder {
             $order = ForcaVendasOrder::query()->lockForUpdate()->findOrFail($order->id);
+            $this->assertTravasPropriasTelaVenda($order, $user);
             $this->assertEditavel($order);
             $this->assertOrderDaEmpresa($order, $empresaId);
             $this->assertSessaoCompativelComEmpresa($empresaId);

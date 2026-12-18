@@ -154,6 +154,10 @@ try {
     'x' | Set-Content (Join-Path $fakeRoot 'installer\assets\laragon-wamp.exe') -Encoding ASCII
     'x' | Set-Content (Join-Path $fakeRoot 'installer\assets\php-8.4-win.zip') -Encoding ASCII
     'x' | Set-Content (Join-Path $fakeRoot 'installer\assets\vc_redist.x64.exe') -Encoding ASCII
+    New-Item -ItemType Directory -Path (Join-Path $fakeRoot 'installer\assets\mariadb-runtime') -Force | Out-Null
+    foreach ($dllName in @('icudt72.dll', 'icuuc72.dll', 'icuin72.dll', 'icuuc.dll', 'icuin.dll', 'LICENSE')) {
+        'x' | Set-Content (Join-Path $fakeRoot "installer\assets\mariadb-runtime\$dllName") -Encoding ASCII
+    }
 
     for ($i = 0; $i -lt 1001; $i++) {
         'x' | Set-Content (Join-Path $fakeRoot "pad-$i.txt") -Encoding ASCII
@@ -231,6 +235,33 @@ if ($installWindowsText -notmatch 'Retomada de instalacao incompleta') {
     Add-Failure 'install-windows.ps1 sem logica de retomada com base padrao'
 } else {
     Add-Pass 'install-windows.ps1 restaura base padrao em retomada sem usuarios'
+}
+
+$libText = Get-Content (Join-Path $ScriptsDir 'unitec-install-lib.ps1') -Raw
+if ($libText -notmatch 'Assert-UnitecMysqldVersion') {
+    Add-Failure 'unitec-install-lib.ps1 nao valida mysqld.exe --no-defaults --version antes de iniciar o banco'
+} else {
+    Add-Pass 'unitec-install-lib.ps1 valida mysqld.exe --version antes de inicializar o banco'
+}
+if ($libText -notmatch 'Copy-UnitecMariaDbRuntimeDlls') {
+    Add-Failure 'unitec-install-lib.ps1 nao copia as DLLs ICU do MariaDB'
+} else {
+    Add-Pass 'unitec-install-lib.ps1 copia o runtime ICU redistribuivel para o MariaDB'
+}
+if ($libText -match 'System32' -and $libText -match 'Copy-Item -LiteralPath \(Join-Path \$system32') {
+    Add-Failure 'unitec-install-lib.ps1 ainda copia ICU do Windows (System32)'
+} else {
+    Add-Pass 'unitec-install-lib.ps1 nao copia ICU do Windows (System32)'
+}
+if ($libText -notmatch 'icu4c-72_1-Win64-MSVC2019\.zip' -or $libText -notmatch 'icudt72\.dll') {
+    Add-Failure 'unitec-install-lib.ps1 nao empacota ICU 72.1 oficial redistribuivel'
+} else {
+    Add-Pass 'unitec-install-lib.ps1 empacota ICU 72.1 oficial redistribuivel'
+}
+if ($libText -notmatch 'Test-UnitecMysqlDataMustKeep') {
+    Add-Failure 'unitec-install-lib.ps1 nao preserva banco existente na reinstalacao do MariaDB'
+} else {
+    Add-Pass 'unitec-install-lib.ps1 preserva banco existente se o MariaDB estiver incompleto'
 }
 
 $issText = Get-Content (Join-Path $ProjectRoot 'installer\unitec-erp.iss') -Raw

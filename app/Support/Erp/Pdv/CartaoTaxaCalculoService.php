@@ -212,7 +212,8 @@ final class CartaoTaxaCalculoService
      *     taxa_percentual: float,
      *     taxa_label: string,
      *     valor_taxa: float,
-     *     valor_liquido: float
+     *     valor_liquido: float,
+     *     valor_cobrado: float
      * }>
      */
     public function listarTaxasCadastradasParaPos(
@@ -260,28 +261,94 @@ final class CartaoTaxaCalculoService
             ->orderBy('qtd_parcelas')
             ->get(['qtd_parcelas', 'taxa_percentual']);
 
-        $out = [];
+        $tipo = (string) ($forma->tipo ?? '');
+        $baseRows = [];
         foreach ($rows as $row) {
             $qtd = (int) $row->qtd_parcelas;
             $pct = round((float) $row->taxa_percentual, 4);
-            $valorTaxa = round($bruto * ($pct / 100), 2);
-            $liquido = round($bruto - $valorTaxa, 2);
-            $tipo = (string) ($forma->tipo ?? '');
             $label = ($tipo === 'cartao_debito' && $qtd === 1)
                 ? 'Débito'
                 : ($qtd === 1 ? '1x (à vista)' : $qtd.'x');
 
-            $out[] = [
+            $baseRows[] = [
                 'qtd' => $qtd,
                 'label' => $label,
                 'taxa_percentual' => $pct,
                 'taxa_label' => $this->formatarPercentualBr($pct),
-                'valor_taxa' => $valorTaxa,
-                'valor_liquido' => $liquido,
+            ];
+        }
+
+        return $this->recalcularConsultaTaxasSobreOriginal($baseRows, $bruto, false);
+    }
+
+    /**
+     * Taxa R$, líquido e total a cobrar de cada parcela, sempre sobre o valor original.
+     * Com repasse, usa calcularRepasseIntegral. Sem repasse, a taxa é só informativa.
+     * Não parte de um total que já inclui taxa.
+     *
+     * @param  list<array{
+     *     qtd?: int,
+     *     label?: string,
+     *     taxa_percentual?: float|int|string,
+     *     taxa_label?: string
+     * }>  $rows
+     * @return list<array{
+     *     qtd: int,
+     *     label: string,
+     *     taxa_percentual: float,
+     *     taxa_label: string,
+     *     valor_taxa: float,
+     *     valor_liquido: float,
+     *     valor_cobrado: float
+     * }>
+     */
+    public function recalcularConsultaTaxasSobreOriginal(array $rows, float $valorOriginal, bool $repassar): array
+    {
+        $base = round(max(0, $valorOriginal), 2);
+        $out = [];
+
+        foreach ($rows as $row) {
+            $pct = round((float) ($row['taxa_percentual'] ?? 0), 4);
+            $qtd = (int) ($row['qtd'] ?? 0);
+            $valores = $this->valoresConsultaTaxa($base, $pct, $repassar);
+
+            $out[] = [
+                'qtd' => $qtd,
+                'label' => (string) ($row['label'] ?? ($qtd === 1 ? '1x (à vista)' : $qtd.'x')),
+                'taxa_percentual' => $pct,
+                'taxa_label' => (string) ($row['taxa_label'] ?? $this->formatarPercentualBr($pct)),
+                'valor_taxa' => $valores['valor_taxa'],
+                'valor_liquido' => $valores['valor_liquido'],
+                'valor_cobrado' => $valores['valor_cobrado'],
             ];
         }
 
         return $out;
+    }
+
+    /**
+     * @return array{valor_taxa: float, valor_liquido: float, valor_cobrado: float}
+     */
+    private function valoresConsultaTaxa(float $base, float $pct, bool $repassar): array
+    {
+        if ($repassar) {
+            $repasse = $this->calcularRepasseIntegral($base, $pct);
+            if ($repasse !== null) {
+                return [
+                    'valor_taxa' => $repasse['valor_taxa'],
+                    'valor_liquido' => $repasse['valor_liquido'],
+                    'valor_cobrado' => $repasse['valor_cobrado'],
+                ];
+            }
+        }
+
+        $taxa = round($base * ($pct / 100), 2);
+
+        return [
+            'valor_taxa' => $taxa,
+            'valor_liquido' => round($base - $taxa, 2),
+            'valor_cobrado' => $base,
+        ];
     }
 
     public function formatarPercentualBr(float $pct): string

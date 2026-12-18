@@ -37,6 +37,8 @@ class VendasGeralFiltrosController extends Controller
             ? trim((string) ($empresa->fantasia ?: $empresa->nome ?: $empresa->razao_social ?: ('#'.$empresa->id)))
             : '—';
 
+        $docFlags = HistoricoVendasReport::docFiscalFlagsFromRequest($request);
+
         $values = [
             'de' => (string) $request->query('de', $hoje->copy()->startOfMonth()->toDateString()),
             'ate' => (string) $request->query('ate', $hoje->toDateString()),
@@ -50,7 +52,9 @@ class VendasGeralFiltrosController extends Controller
             'numero_q' => (string) $request->query('numero_q', ''),
             'origem' => (string) $request->query('origem', 'todos'),
             'status' => (string) $request->query('status', Venda::STATUS_FECHADO),
-            'doc_tipo' => (string) $request->query('doc_tipo', 'todos'),
+            'doc_nfe' => $docFlags['nfe'],
+            'doc_nfce' => $docFlags['nfce'],
+            'doc_sem' => $docFlags['sem'],
             'agrupar' => (string) $request->query('agrupar', 'nenhum'),
             'exibir_produtos' => $request->boolean('exibir_produtos'),
             'mostrar_resumo' => $request->boolean('mostrar_resumo'),

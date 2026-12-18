@@ -98,6 +98,126 @@
         if (trocoEl) trocoEl.textContent = window.erpOsFormatMoneyBr(troco);
     };
 
+    window.erpOsAjusteEl = function (root, kind) {
+        return root?.querySelector?.('[data-erp-os-ajuste="' + kind + '"]') ?? null;
+    };
+
+    window.erpOsAjusteParse = function (raw) {
+        return window.erpOsParseMoneyBr(String(raw ?? '').replace(/[^\d.,]/g, ''));
+    };
+
+    window.erpOsCollectAjustePayload = function () {
+        const root = finRoot();
+        if (! root || ! window.erpOsAjusteEl(root, 'acrescimo-pct')) {
+            return null;
+        }
+
+        const read = (kind) => {
+            const el = window.erpOsAjusteEl(root, kind);
+
+            return el ? String(el.value || '') : '0,00';
+        };
+
+        return {
+            desconto_pct: read('desconto-pct'),
+            desconto_valor: read('desconto-valor'),
+            acrescimo_pct: read('acrescimo-pct'),
+            acrescimo_valor: read('acrescimo-valor'),
+        };
+    };
+
+    /**
+     * % ↔ R$, total, restante e troco no DOM. Sem Livewire por tecla.
+     */
+    window.erpOsRecalcAjusteLocal = function (sourceKind) {
+        const root = finRoot();
+        if (! root) return;
+
+        const baseAttr = root.querySelector('[data-erp-os-ajuste-base]')?.getAttribute('data-erp-os-ajuste-base');
+        const base = Number.isFinite(Number(baseAttr)) ? Number(baseAttr) : 0;
+        const pctDesc = window.erpOsAjusteEl(root, 'desconto-pct');
+        const valDesc = window.erpOsAjusteEl(root, 'desconto-valor');
+        const pctAcr = window.erpOsAjusteEl(root, 'acrescimo-pct');
+        const valAcr = window.erpOsAjusteEl(root, 'acrescimo-valor');
+        if (! pctAcr || ! valAcr) return;
+
+        const format = window.erpOsFormatMoneyBr;
+        if (sourceKind === 'desconto-pct' && pctDesc && valDesc) {
+            valDesc.value = format((base * window.erpOsAjusteParse(pctDesc.value)) / 100);
+            delete valDesc.dataset.erpMaskSynced;
+        } else if (sourceKind === 'desconto-valor' && pctDesc && valDesc) {
+            const desc = window.erpOsAjusteParse(valDesc.value);
+            pctDesc.value = base > 0 ? format((desc / base) * 100) : '0,00';
+        } else if (sourceKind === 'acrescimo-pct') {
+            valAcr.value = format((base * window.erpOsAjusteParse(pctAcr.value)) / 100);
+            delete valAcr.dataset.erpMaskSynced;
+        } else if (sourceKind === 'acrescimo-valor') {
+            const acr = window.erpOsAjusteParse(valAcr.value);
+            pctAcr.value = base > 0 ? format((acr / base) * 100) : '0,00';
+        }
+
+        const descValor = valDesc ? window.erpOsAjusteParse(valDesc.value) : 0;
+        const descPct = pctDesc ? window.erpOsAjusteParse(pctDesc.value) : 0;
+        const acrValor = window.erpOsAjusteParse(valAcr.value);
+        const acrPct = window.erpOsAjusteParse(pctAcr.value);
+        const descEfetivo = descValor > 0
+            ? Math.min(descValor, Math.max(0, base))
+            : (descPct > 0 ? (base * descPct) / 100 : 0);
+        const acrEfetivo = acrValor > 0
+            ? acrValor
+            : (acrPct > 0 ? (base * acrPct) / 100 : 0);
+        const total = Math.max(0, Math.round((base + acrEfetivo - descEfetivo) * 100) / 100);
+
+        root.querySelectorAll('[data-erp-os-total-pagar]').forEach((el) => {
+            el.textContent = format(total);
+        });
+        const split = root.querySelector('[data-erp-dividir-conta]');
+        if (split) {
+            split.setAttribute('data-erp-dividir-total', total.toFixed(2));
+        }
+        window.erpOsUpdateFinTotaisUi(root);
+    };
+
+    /**
+     * Após remorph: os inputs wire:ignore continuam com o que foi digitado
+     * (e com o acréscimo do repasse). Total, restante e troco voltam do HTML
+     * do servidor — recalcula no DOM, sem request e sem mexer nas finalizadoras.
+     */
+    (() => {
+        let pending = false;
+        const schedule = () => {
+            if (pending) return;
+            pending = true;
+            queueMicrotask(() => {
+                pending = false;
+                const root = finRoot();
+                if (! root || root.getAttribute('data-erp-os-fin-closing') === '1') return;
+                if (! root.querySelector('[data-erp-os-ajuste]')) return;
+                window.erpOsRecalcAjusteLocal?.(null);
+            });
+        };
+        const touchesFin = (el) => {
+            if (! el || el.nodeType !== 1) return false;
+            if (el.matches?.('.erp-os-fin, [data-erp-os-total-pagar], [data-erp-os-restante], [data-erp-os-troco]')) {
+                return true;
+            }
+            if (el.closest?.('.erp-os-fin')) return true;
+
+            return !! el.querySelector?.('.erp-os-fin, [data-erp-os-total-pagar]');
+        };
+        const bind = () => {
+            if (! window.Livewire || typeof window.Livewire.hook !== 'function') return;
+            if (window.__erpOsAjusteMorphHook) return;
+            window.__erpOsAjusteMorphHook = true;
+            window.Livewire.hook('morph.updated', ({ el }) => {
+                if (! touchesFin(el)) return;
+                schedule();
+            });
+        };
+        bind();
+        document.addEventListener('livewire:init', bind);
+    })();
+
     window.erpOsApplyPagamentoSelection = function (index, opts) {
         const options = opts || {};
         const focus = options.focus !== false;
@@ -292,9 +412,9 @@
             try {
                 const comp = window.erpOsResolveFinComponent?.(wire);
                 if (comp) {
-                    Promise.resolve(comp.call('aplicarOsPagamentoLocalEParcelas', payload, index)).catch(() => null);
+                    Promise.resolve(comp.call('aplicarOsPagamentoLocalEParcelas', payload, index, window.erpOsCollectAjustePayload?.() || {})).catch(() => null);
                 } else if (typeof wire.aplicarOsPagamentoLocalEParcelas === 'function') {
-                    Promise.resolve(wire.aplicarOsPagamentoLocalEParcelas(payload, index)).catch(() => null);
+                    Promise.resolve(wire.aplicarOsPagamentoLocalEParcelas(payload, index, window.erpOsCollectAjustePayload?.() || {})).catch(() => null);
                 }
             } catch (e) {
                 /* ignore */
@@ -337,9 +457,9 @@
             try {
                 const comp = window.erpOsResolveFinComponent?.(wire);
                 if (comp) {
-                    Promise.resolve(comp.call('aplicarOsPagamentoLocalEParcelas', payload, idx)).catch(() => null);
+                    Promise.resolve(comp.call('aplicarOsPagamentoLocalEParcelas', payload, idx, window.erpOsCollectAjustePayload?.() || {})).catch(() => null);
                 } else if (wire && typeof wire.aplicarOsPagamentoLocalEParcelas === 'function') {
-                    Promise.resolve(wire.aplicarOsPagamentoLocalEParcelas(payload, idx)).catch(() => null);
+                    Promise.resolve(wire.aplicarOsPagamentoLocalEParcelas(payload, idx, window.erpOsCollectAjustePayload?.() || {})).catch(() => null);
                 }
             } catch (e) {
                 /* ignore */
@@ -454,7 +574,7 @@
         } catch (e) { /* ignore */ }
 
         return Promise.resolve(
-            call('faturarOsComFlush', payload, selectedIndex, clienteBusca, cpfNota, observacoes)
+            call('faturarOsComFlush', payload, selectedIndex, clienteBusca, cpfNota, observacoes, window.erpOsCollectAjustePayload?.() || {})
         )
             .then(() => {
                 requestDoneAt = performance.now();
@@ -653,7 +773,7 @@
         itemEl?.focus?.({ preventScroll: true });
 
         return Promise.resolve(
-            call('voltarDoFaturamentoOsComFlush', payload, selectedIndex, cpfNota, observacoes)
+            call('voltarDoFaturamentoOsComFlush', payload, selectedIndex, cpfNota, observacoes, window.erpOsCollectAjustePayload?.() || {})
         )
             .catch(() => {
                 window.erpOsFinPerfMark?.('esc-fallback');
@@ -900,9 +1020,36 @@
         component.call('selecionarClienteFaturamentoOs', Number(id));
     }
 
+    document.addEventListener('keydown', (event) => {
+        const el = event.target;
+        if (! (el instanceof HTMLInputElement) || ! el.dataset?.erpOsAjuste || ! el.closest('.erp-os-fin')) {
+            return;
+        }
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+            return;
+        }
+        if ((event.key || '').length === 1 && /[A-Za-z]/.test(event.key)) {
+            event.preventDefault();
+        }
+    }, true);
+
+    document.addEventListener('blur', (event) => {
+        const el = event.target;
+        if (! (el instanceof HTMLInputElement) || ! el.dataset?.erpOsAjuste || ! el.closest('.erp-os-fin')) {
+            return;
+        }
+        window.erpOsRecalcAjusteLocal?.(el.dataset.erpOsAjuste);
+    }, true);
+
     document.addEventListener('input', (event) => {
         const el = event.target;
         if (! (el instanceof HTMLInputElement)) return;
+
+        if (el.dataset?.erpOsAjuste && el.closest('.erp-os-fin')) {
+            window.erpOsRecalcAjusteLocal?.(el.dataset.erpOsAjuste);
+
+            return;
+        }
 
         if (el.id && el.id.startsWith('erp-os-finalizar-valor-')) {
             const root = el.closest('.erp-os-fin');
@@ -1107,6 +1254,44 @@
         event.preventDefault();
         event.stopPropagation();
         window.erpOsMovePagamentoSelection?.(tecla === 'ArrowDown' ? 1 : -1);
+    }, true);
+
+    /**
+     * ESC da barra de ações não enxerga o DOM. Com o fechamento aberto,
+     * usa o mesmo flush do Esc do modal (1 request) em vez de voltar sem o ajuste.
+     * Outros diálogos (impressão, desconto do item, etc.) continuam no PHP.
+     */
+    document.addEventListener('click', (event) => {
+        const btn = event.target?.closest?.('.erp-os-actions [data-erp-key="Escape"]');
+        if (! btn) return;
+
+        const root = finRoot();
+        if (
+            ! root
+            || root.getAttribute('data-erp-os-fin-closing') === '1'
+            || root.getAttribute('aria-hidden') === 'true'
+            || root.style.display === 'none'
+        ) {
+            return;
+        }
+
+        if (
+            document.getElementById('erp-os-tab-preco-panel')
+            || document.querySelector('.erp-os-import-orc-modal')
+            || document.querySelector('.erp-orc-print-modal')
+            || document.querySelector('.erp-fv-tv-desconto')
+            || document.querySelector('.erp-os-servico-prestado-modal')
+            || document.querySelector('#erp-os-cadastro-overlays .erp-form-overlay')
+            || document.querySelector('.erp-os-preview-overlay')
+            || document.querySelector('.erp-orc-item-delete-modal')
+            || document.querySelector('.erp-orc-post-save-modal')
+        ) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        window.erpOsFecharFaturamentoInstantaneo?.(livewireNearFin());
     }, true);
 
     document.addEventListener('livewire:init', () => {

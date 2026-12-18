@@ -8,6 +8,8 @@ use App\Support\Erp\Atualizacao\AtualizacaoAutorizacao;
 use App\Support\Erp\Node\NodeRole;
 use App\Support\Erp\ErpUpdateProcessLauncher;
 use App\Support\Erp\ErpUpdateService;
+use App\Support\Erp\FilamentComponentCache;
+use App\Support\Erp\LivewireStaticAssets;
 use App\Support\Erp\License\LicencaHttpClient;
 use App\Support\Erp\License\LicencaRemotaService;
 use App\Support\Erp\License\LicencaSnapshot;
@@ -112,9 +114,14 @@ final class HotfixService
         }
 
         try {
+            $estadoAntes = HotfixEstado::ler();
+            $arquivosAntes = is_array($estadoAntes['arquivos_alterados'] ?? null)
+                ? $estadoAntes['arquivos_alterados']
+                : [];
             $resultado = $this->reverterSemLock();
 
             if ($resultado['resultado'] === 'revertido') {
+                $this->regenerarCachesAposHotfix(array_column($arquivosAntes, 'caminho'));
                 $this->publicarNoServidor();
             }
 
@@ -435,9 +442,55 @@ final class HotfixService
             'arquivos_alterados' => array_column($alterados, 'caminho'),
         ]);
         HotfixLog::line('Aplicado', $manifesto['id'].' arquivos='.count($alterados));
+        $this->regenerarCachesAposHotfix(array_column($alterados, 'caminho'));
         $this->limparBackupsAntigos();
 
         return $this->resultado('aplicado', 'Hotfix '.$manifesto['id'].' aplicado ('.count($alterados).' arquivo(s)).');
+    }
+
+    /**
+     * Recacheia componentes Filament quando o hotfix mexe em páginas/resources
+     * ou quando o cache sumiu. Também republica o JS estático do Livewire se faltar.
+     *
+     * @param  list<mixed>  $caminhos
+     */
+    private function regenerarCachesAposHotfix(array $caminhos): void
+    {
+        try {
+            LivewireStaticAssets::ensure();
+        } catch (\Throwable $e) {
+            HotfixLog::line('Cache', 'livewire estático: '.$e->getMessage());
+        }
+
+        $precisaFilament = ! FilamentComponentCache::isPresent();
+        foreach ($caminhos as $caminho) {
+            $caminho = str_replace('\\', '/', (string) $caminho);
+            if (str_starts_with($caminho, 'app/Filament/')
+                || str_starts_with($caminho, 'app/Providers/Filament/')
+                || str_starts_with($caminho, 'resources/views/filament/')) {
+                $precisaFilament = true;
+                break;
+            }
+        }
+
+        if (! $precisaFilament) {
+            return;
+        }
+
+        try {
+            $php = ErpUpdateProcessLauncher::resolvePhpBinary(base_path());
+            $processo = Process::path(base_path())
+                ->timeout(180)
+                ->run([$php, '-d', 'opcache.enable_cli=0', base_path('artisan'), 'unitec:filament-cache', '--force']);
+
+            if (! $processo->successful() || ! FilamentComponentCache::isPresent()) {
+                HotfixLog::line('Cache', 'filament: '.trim($processo->output().' '.$processo->errorOutput()));
+            } else {
+                HotfixLog::line('Cache', 'filament regenerado');
+            }
+        } catch (\Throwable $e) {
+            HotfixLog::line('Cache', 'filament: '.$e->getMessage());
+        }
     }
 
     /**

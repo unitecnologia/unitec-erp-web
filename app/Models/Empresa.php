@@ -282,21 +282,47 @@ class Empresa extends Model
     }
 
     /**
-     * Uma leitura de empresas.id = 1. Sem cache: o login consulta de novo a cada acesso.
+     * Uma leitura de empresas.id = 1. Sem cache entre requests: o login consulta de novo a cada acesso.
+     * No mesmo request, reusa o resultado para não repetir a consulta.
      */
     public static function configuracaoInicialPendente(): bool
     {
+        if (app()->bound('request')) {
+            $memo = request()->attributes->get('erp.empresa.config_inicial_pendente');
+            if (is_bool($memo)) {
+                return $memo;
+            }
+        }
+
         try {
             $empresa = static::query()->whereKey(1)->first(['id', 'configuracao_inicial_concluida']);
         } catch (QueryException $exception) {
             $message = $exception->getMessage();
             if (($exception->errorInfo[0] ?? '') === '42S22' || str_contains($message, 'configuracao_inicial_concluida')) {
-                return false;
+                return self::rememberConfiguracaoInicialPendente(false);
             }
 
             throw $exception;
         }
 
-        return $empresa !== null && ! $empresa->configuracao_inicial_concluida;
+        return self::rememberConfiguracaoInicialPendente(
+            $empresa !== null && ! $empresa->configuracao_inicial_concluida
+        );
+    }
+
+    public static function forgetConfiguracaoInicialPendenteMemo(): void
+    {
+        if (app()->bound('request')) {
+            request()->attributes->remove('erp.empresa.config_inicial_pendente');
+        }
+    }
+
+    private static function rememberConfiguracaoInicialPendente(bool $pendente): bool
+    {
+        if (app()->bound('request')) {
+            request()->attributes->set('erp.empresa.config_inicial_pendente', $pendente);
+        }
+
+        return $pendente;
     }
 }

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Relatório de Vendas Geral — Filtros</title>
-    <link rel="stylesheet" href="{{ asset('css/erp-relatorio-vendas-geral.css') }}?v=9">
+    <link rel="stylesheet" href="{{ asset('css/erp-relatorio-vendas-geral.css') }}?v=10">
 </head>
 <body class="erp-rvg-body-page">
 <div class="erp-rvg-page">
@@ -15,9 +15,7 @@
         </header>
 
         <div class="erp-rvg-shell">
-            @if ($erro !== '')
-                <div class="erp-rvg-alert" role="alert">{{ $erro }}</div>
-            @endif
+            <div class="erp-rvg-alert" id="erp-rvg-erro" role="alert" @if ($erro === '') hidden @endif>{{ $erro }}</div>
 
             <div class="erp-rvg-empresa" title="Empresa logada">
                 <span class="erp-rvg-empresa__label">Empresa</span>
@@ -142,14 +140,15 @@
                                     @endforeach
                                 </select>
                             </label>
-                            <label class="erp-rvg-field">
+                            <div class="erp-rvg-field erp-rvg-field--span2 erp-rvg-field--docs">
                                 <span>Tipo de documento fiscal</span>
-                                <select name="doc_tipo">
-                                    @foreach (($options['doc_tipo'] ?? ['todos' => 'Todos']) as $value => $label)
-                                        <option value="{{ $value }}" @selected($values['doc_tipo'] === (string) $value)>{{ $label }}</option>
-                                    @endforeach
-                                </select>
-                            </label>
+                                <input type="hidden" name="doc_sel" value="1">
+                                <div class="erp-rvg-doc-checks">
+                                    <label class="erp-rvg-check"><input type="checkbox" name="doc_nfe" value="1" @checked($values['doc_nfe'])> NF-e</label>
+                                    <label class="erp-rvg-check"><input type="checkbox" name="doc_nfce" value="1" @checked($values['doc_nfce'])> NFC-e</label>
+                                    <label class="erp-rvg-check"><input type="checkbox" name="doc_sem" value="1" @checked($values['doc_sem'])> Pedido</label>
+                                </div>
+                            </div>
                         </div>
                     </section>
 
@@ -195,5 +194,32 @@
     </div>
 </div>
 <script src="{{ asset('js/erp-rvg-cliente-lookup.js') }}?v=2" defer></script>
+<script>
+(function () {
+    var form = document.getElementById('erp-rvg-form');
+    var erro = document.getElementById('erp-rvg-erro');
+    if (!form) {
+        return;
+    }
+    form.addEventListener('submit', function (event) {
+        var boxes = form.querySelectorAll('input[name="doc_nfe"], input[name="doc_nfce"], input[name="doc_sem"]');
+        var marcado = false;
+        for (var i = 0; i < boxes.length; i++) {
+            if (boxes[i].checked) {
+                marcado = true;
+                break;
+            }
+        }
+        if (marcado) {
+            return;
+        }
+        event.preventDefault();
+        if (erro) {
+            erro.hidden = false;
+            erro.textContent = 'Selecione pelo menos um tipo de documento fiscal.';
+        }
+    });
+})();
+</script>
 </body>
 </html>

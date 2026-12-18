@@ -5,11 +5,13 @@ namespace App\Filament\Resources\EmpresaResource\Pages\Concerns;
 use App\Models\FiscalClassificacaoTributaria;
 use App\Models\Product;
 use App\Support\Erp\BrDecimal;
+use App\Support\Erp\ImpostoPadraoProductApply;
 use Filament\Notifications\Notification;
+use Illuminate\Support\Js;
 
 trait ManagesEmpresaImpostoPadraoApply
 {
-    public const IMPOSTO_PADRAO_APPLY_BATCH = 300;
+    public const IMPOSTO_PADRAO_APPLY_BATCH = ImpostoPadraoProductApply::BATCH;
 
     public bool $impostoPadraoApplyConfirmOpen = false;
 
@@ -184,19 +186,20 @@ trait ManagesEmpresaImpostoPadraoApply
             return false;
         }
 
-        $payload = [
-            $this->impostoPadraoApplyProductColumn => $this->impostoPadraoApplyValue,
-        ];
-
-        if ($this->impostoPadraoApplyProductColumn === 'cclass_trib') {
-            $payload['cclass_trib_descricao'] = $this->resolveCclassTribDescricao(
+        $syncCclass = $this->impostoPadraoApplyProductColumn === 'cclass_trib';
+        $cclassDescricao = $syncCclass
+            ? $this->resolveCclassTribDescricao(
                 is_string($this->impostoPadraoApplyValue) ? $this->impostoPadraoApplyValue : null,
-            );
-        }
+            )
+            : null;
 
-        Product::query()
-            ->whereIn('id', $ids->all())
-            ->update($payload);
+        ImpostoPadraoProductApply::applyToIds(
+            $this->impostoPadraoApplyProductColumn,
+            $this->impostoPadraoApplyValue,
+            $ids->all(),
+            $syncCclass,
+            $cclassDescricao,
+        );
 
         $this->impostoPadraoApplyCursor = (int) $ids->last();
         $this->impostoPadraoApplyCurrent = min(
@@ -222,6 +225,19 @@ trait ManagesEmpresaImpostoPadraoApply
 
             return false;
         }
+
+        $this->skipRender();
+        $this->js(
+            'window.erpImpostoPadraoApplyProgress && window.erpImpostoPadraoApplyProgress('
+            .Js::from([
+                'label' => $this->impostoPadraoApplyProgressLabel,
+                'detail' => $this->impostoPadraoApplyProgressDetail,
+                'current' => $this->impostoPadraoApplyCurrent,
+                'total' => $this->impostoPadraoApplyTotal,
+                'percent' => $this->impostoPadraoApplyPercent,
+            ])
+            .')'
+        );
 
         return true;
     }

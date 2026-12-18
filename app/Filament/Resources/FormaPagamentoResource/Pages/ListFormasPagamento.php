@@ -69,7 +69,7 @@ class ListFormasPagamento extends ListRecords
 
     protected function erpUppercaseIgnoredProperties(): array
     {
-        return ['form.tipo', 'form.tipo_movimento', 'form.modo_prazo'];
+        return ['form.tipo', 'form.tipo_movimento', 'form.modo_prazo', 'form.repasse_taxa_cartao'];
     }
 
     protected function erpListEntityName(): string

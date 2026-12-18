@@ -2875,6 +2875,109 @@ trait ErpOrdemServicoFormPage
             ->send();
     }
 
+    public function osHabilitarDescontoFechamento(): bool
+    {
+        return (bool) (ErpContext::currentEmpresa()?->param_pdv_habilitar_desconto ?? false);
+    }
+
+    public function osAjusteBaseFechamento(): float
+    {
+        return round((float) $this->moneyOs($this->totalGeral), 2);
+    }
+
+    /**
+     * %/R$ digitados no fechamento (sem request por tecla). Acréscimo sempre entra.
+     * Desconto só com o parâmetro ligado. Repasse ativo não deixa o DOM apagar a taxa.
+     *
+     * @param  array<string, mixed>  $ajuste
+     */
+    protected function aplicarAjusteOsDoDom(array $ajuste): void
+    {
+        foreach (['acrescimo_pct', 'acrescimo_valor'] as $key) {
+            if (! array_key_exists($key, $ajuste)) {
+                return;
+            }
+        }
+
+        if (
+            $this->osHabilitarDescontoFechamento()
+            && array_key_exists('desconto_pct', $ajuste)
+            && array_key_exists('desconto_valor', $ajuste)
+        ) {
+            $this->osDescontoPct = $this->formatOsMoney($this->moneyOs((string) $ajuste['desconto_pct']));
+            $this->osDescontoValor = $this->formatOsMoney($this->moneyOs((string) $ajuste['desconto_valor']));
+        }
+
+        $acrAntesValor = $this->osAcrescimoValor;
+        $acrAntesPct = $this->osAcrescimoPct;
+        $this->osAcrescimoPct = $this->formatOsMoney($this->moneyOs((string) $ajuste['acrescimo_pct']));
+        $this->osAcrescimoValor = $this->formatOsMoney($this->moneyOs((string) $ajuste['acrescimo_valor']));
+
+        $repasseDelta = (float) ($this->finalizarCartaoRepasseValorAplicado ?? 0);
+        $repasseAtivo = (bool) ($this->finalizarCartaoRepasseMarcado ?? false) && $repasseDelta > 0.004;
+        if ($repasseAtivo && (float) $this->moneyOs($this->osAcrescimoValor) + 0.004 < $repasseDelta) {
+            $this->osAcrescimoValor = $acrAntesValor;
+            $this->osAcrescimoPct = $acrAntesPct;
+        }
+
+        $this->syncOsFinalizarFormAcrescimoFromPedido();
+    }
+
+    /**
+     * Teto do F7: param_desconto_maximo > 0 barra o desconto do fechamento.
+     * 0 = sem teto. Parâmetro desligado zera o desconto deste fechamento (itens já lançados ficam).
+     */
+    private function validarDescontoFechamentoOs(): bool
+    {
+        if (! $this->osHabilitarDescontoFechamento()) {
+            $this->osDescontoPct = '0,00';
+            $this->osDescontoValor = '0,00';
+
+            return true;
+        }
+
+        $base = $this->osAjusteBaseFechamento();
+        $bruto = $this->osDescontoFechamentoBruto();
+
+        if ($bruto > $base + 0.004) {
+            Notification::make()->title('Desconto maior que o subtotal da venda.')->warning()->send();
+
+            return false;
+        }
+
+        $maxPct = (float) (ErpContext::currentEmpresa()?->param_desconto_maximo ?? 0);
+
+        if ($maxPct > 0 && $bruto > 0.004) {
+            $maxDesconto = round($base * $maxPct / 100, 2);
+
+            if ($bruto > $maxDesconto + 0.004) {
+                Notification::make()
+                    ->title('Desconto maior que o máximo permitido ('.ErpMoney::formatBr($maxPct).'%).')
+                    ->warning()
+                    ->send();
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function osDescontoFechamentoBruto(): float
+    {
+        $valor = round((float) $this->moneyOs($this->osDescontoValor), 2);
+        if ($valor > 0) {
+            return $valor;
+        }
+
+        $pct = round((float) $this->moneyOs($this->osDescontoPct), 2);
+        if ($pct > 0) {
+            return round($this->osAjusteBaseFechamento() * $pct / 100, 2);
+        }
+
+        return 0.0;
+    }
+
     public function updatedOsAcrescimoPct(): void
     {
         $this->osAcrescimoPct = $this->formatOsMoney($this->moneyOs($this->osAcrescimoPct));
@@ -2960,6 +3063,7 @@ trait ErpOrdemServicoFormPage
         ?int $selectedIndex,
         string $cpfNota,
         string $observacoes,
+        array $ajuste = [],
     ): void {
         if ($this->osPersistindo) {
             return;
@@ -2975,6 +3079,7 @@ trait ErpOrdemServicoFormPage
             return;
         }
 
+        $this->aplicarAjusteOsDoDom($ajuste);
         $this->flushOsValoresPagamento($valores, $selectedIndex, skipRender: false);
         $this->flushOsCpfNotaEObservacoes($cpfNota, $observacoes, validarCpf: false, skipRender: false);
         $this->osFaturamentoOpen = false;
@@ -3198,11 +3303,13 @@ trait ErpOrdemServicoFormPage
      *
      * @param  array<int|string, string>  $valores
      */
-    public function aplicarOsPagamentoLocalEParcelas(array $valores, int $index): void
+    public function aplicarOsPagamentoLocalEParcelas(array $valores, int $index, array $ajuste = []): void
     {
         if (! $this->osFaturamentoOpen) {
             return;
         }
+
+        $this->aplicarAjusteOsDoDom($ajuste);
 
         $meioPreview = $this->osMeiosPagamento[$index] ?? null;
         $abreCanhotoPos = is_array($meioPreview)
@@ -3253,6 +3360,7 @@ trait ErpOrdemServicoFormPage
         string $clienteBusca,
         string $cpfNota,
         string $observacoes,
+        array $ajuste = [],
     ): void {
         if (! $this->osFaturamentoOpen || $this->osPersistindo) {
             return;
@@ -3263,6 +3371,9 @@ trait ErpOrdemServicoFormPage
             \App\Support\Erp\Os\OsFinPerf::listenQueries();
             \App\Support\Erp\Os\OsFinPerf::mark('php.com_flush.start');
         }
+
+        // Ajuste do DOM antes dos pagamentos: total e repasse usam estes campos.
+        $this->aplicarAjusteOsDoDom($ajuste);
 
         // Valores primeiro: se CPF/cliente falhar, remorph não apaga o que o operador digitou.
         $this->flushOsValoresPagamento($valores, $selectedIndex, skipRender: false);
@@ -3329,6 +3440,10 @@ trait ErpOrdemServicoFormPage
         }
 
         if ($this->osRecusarOperacaoForaDaEmpresaAtiva($ordem)) {
+            return;
+        }
+
+        if (! $this->validarDescontoFechamentoOs()) {
             return;
         }
 

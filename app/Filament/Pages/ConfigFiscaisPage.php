@@ -205,7 +205,7 @@ class ConfigFiscaisPage extends Page
 
         $this->terminais = $this->terminaisEmissores($empresaId)
             ->map(function (Terminal $t) use ($params, $empresaId): array {
-                $serie = trim((string) ($t->serie ?: ''));
+                $serie = trim((string) ($t->serie ?? ''));
                 $proximo = $this->proximoNumeroConfigurado($t, $params, $empresaId);
 
                 return [
@@ -422,10 +422,10 @@ class ConfigFiscaisPage extends Page
 
             $serie = preg_replace('/\D/', '', (string) ($linha['serie'] ?? '')) ?? '';
 
-            if ($serie !== '' && ((int) $serie < 1 || (int) $serie > 889)) {
+            if ($serie !== '' && ((int) $serie < 0 || (int) $serie > 889)) {
                 Notification::make()
                     ->title('Série NFC-e inválida')
-                    ->body('O caixa '.$terminal->nome.' está com a série '.$serie.'. Use de 1 a 889 (890–999 são reservadas pela SEFAZ).')
+                    ->body('O caixa '.$terminal->nome.' está com a série '.$serie.'. Use de 0 a 889 (890–999 são reservadas pela SEFAZ).')
                     ->danger()
                     ->send();
 
@@ -437,7 +437,7 @@ class ConfigFiscaisPage extends Page
                 'nome' => (string) ($terminal->nome ?: 'Caixa'),
                 'tipo' => $terminal->ehPdvOffline() ? 'offline' : 'web',
                 'serie' => $serie,
-                'serie_banco' => trim((string) ($terminal->serie ?: '')),
+                'serie_banco' => trim((string) ($terminal->serie ?? '')),
                 'proximo' => max(1, (int) ($linha['proximo_numero'] ?? 1)),
                 'modelo' => $terminal,
             ];

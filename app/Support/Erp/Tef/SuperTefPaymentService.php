@@ -234,7 +234,12 @@ final class SuperTefPaymentService
         }
 
         if (! SuperTefPdvGate::terminalPronto($terminal)) {
-            throw new RuntimeException('SuperTEF não está habilitado ou configurado neste PDV.');
+            $motivo = SuperTefPdvGate::motivoBloqueio($terminal)
+                ?? 'Antes do envio: o SuperTEF não está pronto neste terminal.';
+            $pos = (int) (SuperTefTerminalConfig::read($terminal, withSecret: false)['pos_id'] ?? 0);
+            SuperTefLog::configuracao($terminal, null, $motivo, $pos);
+
+            throw new RuntimeException($motivo);
         }
 
         $cfg = SuperTefTerminalConfig::read($terminal, withSecret: true);
@@ -302,7 +307,7 @@ final class SuperTefPaymentService
     /**
      * Envia um único POST. Se já enviou, não reenvia — use consultar/recuperar.
      *
-     * @return array{intencao: TefIntencao, message: string, transport_error: bool}
+     * @return array{intencao: TefIntencao, message: string, transport_error: bool, http: int}
      */
     public function enviarCobranca(TefIntencao $intencao, Terminal $terminal): array
     {
@@ -313,6 +318,7 @@ final class SuperTefPaymentService
                 'intencao' => $intencao,
                 'message' => 'POST já enviado ou intenção não está em criada. Use consulta/recuperação.',
                 'transport_error' => false,
+                'http' => 0,
             ];
         }
 
@@ -325,6 +331,8 @@ final class SuperTefPaymentService
         $posCfg = (int) ($cfg['pos_id'] ?? 0);
 
         if ($chave === '' || $posCfg !== (int) $intencao->pos_id) {
+            SuperTefLog::configuracao($terminal, $intencao, 'Configuração SuperTEF do terminal divergente da intenção.');
+
             throw new RuntimeException('Configuração SuperTEF do terminal divergente da intenção.');
         }
 
@@ -332,7 +340,10 @@ final class SuperTefPaymentService
             throw new RuntimeException('POS ocupada por outra intenção pendente.');
         }
 
-        $client = $this->client();
+        $client = SuperTefLog::com(
+            $this->contexto($terminal, $intencao, 'envio'),
+            fn () => $this->client(),
+        );
         $payload = [
             'cliente_chave' => $chave,
             'pos_id' => (int) $intencao->pos_id,
@@ -351,17 +362,24 @@ final class SuperTefPaymentService
         $intencao->status = TefIntencao::STATUS_POST_ENVIADO;
         $intencao->save();
 
-        $res = $client->createPayment($payload);
+        $res = SuperTefLog::com(
+            $this->contexto($terminal, $intencao, 'envio'),
+            fn () => $client->createPayment($payload),
+        );
+
+        $publica = SuperTefPdvGate::mensagemOperador((string) $res['message']);
+        $http = (int) ($res['http'] ?? 0);
 
         if ($res['transport_error']) {
             $intencao->status = TefIntencao::STATUS_INDETERMINADA;
-            $intencao->payment_message = $res['message'];
+            $intencao->payment_message = mb_substr($publica, 0, 191);
             $intencao->save();
 
             return [
                 'intencao' => $intencao->fresh(),
-                'message' => $res['message'].' Não houve reenvio. Recupere por order_id.',
+                'message' => $publica.' Não houve reenvio. Recupere por order_id.',
                 'transport_error' => true,
+                'http' => $http,
             ];
         }
 
@@ -369,14 +387,17 @@ final class SuperTefPaymentService
             // Após post_enviado, erro HTTP/negócio não prova que a Smart POS não recebeu.
             // Indeterminada + POS ocupada: só recupera/cancela — nunca 2º POST automático.
             $intencao->status = TefIntencao::STATUS_INDETERMINADA;
-            $intencao->payment_message = $res['message'];
-            $intencao->raw_last = is_array($res['body'] ?? null) ? $res['body'] : ['message' => $res['message']];
+            $intencao->payment_message = mb_substr($publica, 0, 191);
+            $corpo = is_array($res['body'] ?? null) ? $res['body'] : [];
+            unset($corpo['cliente_chave'], $corpo['token'], $corpo['authorization']);
+            $intencao->raw_last = $corpo !== [] ? $corpo : ['message' => $publica];
             $intencao->save();
 
             return [
                 'intencao' => $intencao->fresh(),
-                'message' => $res['message'].' Não reenvie. Recupere por order_id ou cancele a cobrança.',
+                'message' => $publica.' Não reenvie. Recupere por order_id ou cancele a cobrança.',
                 'transport_error' => false,
+                'http' => $http,
             ];
         }
 
@@ -386,6 +407,7 @@ final class SuperTefPaymentService
             'intencao' => $intencao->fresh(),
             'message' => $res['message'],
             'transport_error' => false,
+            'http' => (int) ($res['http'] ?? 0),
         ];
     }
 
@@ -401,7 +423,10 @@ final class SuperTefPaymentService
             return $this->recuperarPorOrderId($intencao, $terminal);
         }
 
-        $res = $this->client()->getPaymentByUniqueId($unique);
+        $res = SuperTefLog::com(
+            $this->contexto($terminal, $intencao, 'consulta'),
+            fn () => $this->client()->getPaymentByUniqueId($unique),
+        );
         $intencao->last_poll_at = now();
 
         if ($res['transport_error'] || ! $res['ok']) {
@@ -425,7 +450,10 @@ final class SuperTefPaymentService
         $cfg = SuperTefTerminalConfig::read($terminal, withSecret: true);
         $chave = (string) ($cfg['cliente_chave'] ?? '');
 
-        $res = $this->client()->findPaymentsByOrderId($chave, (string) $intencao->order_id);
+        $res = SuperTefLog::com(
+            $this->contexto($terminal, $intencao, 'recuperacao'),
+            fn () => $this->client()->findPaymentsByOrderId($chave, (string) $intencao->order_id),
+        );
         $intencao->last_poll_at = now();
 
         if ($res['transport_error'] || ! $res['ok']) {
@@ -510,7 +538,10 @@ final class SuperTefPaymentService
         $expectedOrder = (string) $intencao->order_id;
         $expectedPos = (int) $intencao->pos_id;
 
-        $res = $this->client()->cancelPayment($unique);
+        $res = SuperTefLog::com(
+            $this->contexto($terminal, $intencao, 'cancelamento'),
+            fn () => $this->client()->cancelPayment($unique),
+        );
 
         if ($res['transport_error']) {
             $intencao->status = TefIntencao::STATUS_INDETERMINADA;
@@ -722,6 +753,21 @@ final class SuperTefPaymentService
         return $t !== '' ? $t : null;
     }
 
+    /**
+     * @return array{operacao: string, empresa: int, terminal: int, pos: int, intencao: int, order: string}
+     */
+    private function contexto(Terminal $terminal, TefIntencao $intencao, string $operacao): array
+    {
+        return [
+            'operacao' => $operacao,
+            'empresa' => (int) $intencao->empresa_id,
+            'terminal' => (int) $terminal->id,
+            'pos' => (int) $intencao->pos_id,
+            'intencao' => (int) $intencao->id,
+            'order' => (string) $intencao->order_id,
+        ];
+    }
+
     private function client(): SuperTefApiClient
     {
         if ($this->client instanceof SuperTefApiClient) {
@@ -730,6 +776,8 @@ final class SuperTefPaymentService
 
         $token = SuperTefSofthouseToken::get();
         if ($token === '') {
+            SuperTefLog::falhaConfig('Token da software house não configurado.');
+
             throw new RuntimeException('Token SuperTEF da software house não configurado.');
         }
 

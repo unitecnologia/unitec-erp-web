@@ -130,4 +130,21 @@ class NfceSituacaoSefazResumoTest extends TestCase
         $this->assertSame('NFC-e 000010 em contingência', $aviso['titulo']);
         $this->assertSame('SEFAZ indisponivel no momento da emissao', $aviso['motivo']);
     }
+
+    public function test_aviso_rodape_gravados_mostra_erro_real_e_f5(): void
+    {
+        $nfce = new PdvVendaNfce([
+            'status' => PdvVendaNfce::STATUS_PENDENTE,
+            'numero' => 16060,
+            'motivo_rejeicao' => 'Produto "MALHA": informe CST de PIS e CST de COFINS no produto/operação. Não é permitido inventar CST 01 nem CST 07 automaticamente.',
+        ]);
+
+        $aviso = NfceListAvisoRodape::fromRecord($nfce, PdvVendaNfce::TAB_GRAVADOS);
+
+        $this->assertNotNull($aviso);
+        $this->assertSame('NFC-e 016060 gravada — não transmitida', $aviso['titulo']);
+        $this->assertStringContainsString('informe CST de PIS e CST de COFINS', $aviso['motivo']);
+        $this->assertStringContainsString('F5', $aviso['ajuda']);
+        $this->assertStringContainsString('mesmo número', $aviso['ajuda']);
+    }
 }

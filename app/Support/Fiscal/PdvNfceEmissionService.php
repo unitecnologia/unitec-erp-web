@@ -5,6 +5,7 @@ namespace App\Support\Fiscal;
 use App\Models\Empresa;
 use App\Models\PdvVenda;
 use App\Models\PdvVendaNfce;
+use App\Models\Terminal;
 use App\Models\VendasParametro;
 use App\Support\ContadorCloud\ContadorCloudPortalHookService;
 use App\Support\Erp\ErpTimezone;
@@ -12,6 +13,7 @@ use App\Support\Erp\Nfce\NfceTentativaHistorico;
 use App\Support\Erp\Pdv\PdvFinalizarOperacao;
 use App\Support\Erp\Pdv\TerminalResolver;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 use Unitec\FiscalEngine\Certificate\Certificate;
 use Unitec\FiscalEngine\Dto\ConsultarNfceResponse;
@@ -55,27 +57,45 @@ final class PdvNfceEmissionService
 
         $registro = $this->registroReaproveitavel($venda);
         $terminal = TerminalResolver::make()->current();
+        $this->garantirTerminalEmiteNfce($terminal);
         $serieNfce = NfceTerminalSequencia::serieEfetivaInt($terminal, $parametros);
-        $numeroNfce = NfceTerminalSequencia::consume($terminal, $parametros);
+        $numeroNfce = null;
 
-        FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_XML, 'nfce');
+        try {
+            $numeroNfce = NfceTerminalSequencia::consume($terminal, $parametros);
 
-        $request = $this->payloadBuilder->build(
-            $venda,
-            $empresa,
-            $parametros,
-            $operacao,
-            $numeroNfce,
-            serieNfce: $serieNfce,
-            dataEmissao: $dataEmissao,
-        );
+            FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_XML, 'nfce');
 
-        FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_ASSINAR, 'nfce');
+            $request = $this->payloadBuilder->build(
+                $venda,
+                $empresa,
+                $parametros,
+                $operacao,
+                $numeroNfce,
+                serieNfce: $serieNfce,
+                dataEmissao: $dataEmissao,
+            );
 
-        $prepared = $this->prepararAssinada->preparar($request);
-        $nfce = $this->gravarAntesDoEnvio($registro, $venda, $empresa, $operacao, $request, $prepared, $parametros, $dataEmissao);
+            FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_ASSINAR, 'nfce');
 
-        return $this->enviarRegistro($nfce, $empresa, $parametros, $onProgress, $permitirContingencia, $request->certificate);
+            $prepared = $this->prepararAssinada->preparar($request);
+            $nfce = $this->gravarAntesDoEnvio($registro, $venda, $empresa, $operacao, $request, $prepared, $parametros, $dataEmissao);
+
+            return $this->enviarRegistro($nfce, $empresa, $parametros, $onProgress, $permitirContingencia, $request->certificate);
+        } catch (Throwable $exception) {
+            $this->gravarPendenciaPreTransmissao(
+                $venda,
+                $empresa,
+                $parametros,
+                $operacao,
+                $serieNfce,
+                $numeroNfce,
+                $exception,
+                $registro,
+            );
+
+            throw $exception;
+        }
     }
 
     /**
@@ -154,6 +174,7 @@ final class PdvNfceEmissionService
 
         if ($novoNumero) {
             $terminal = TerminalResolver::make()->current();
+            $this->garantirTerminalEmiteNfce($terminal);
             $serie = NfceTerminalSequencia::serieEfetivaInt($terminal, $parametros);
             $numero = NfceTerminalSequencia::consume($terminal, $parametros);
             $cNf = null;
@@ -168,23 +189,32 @@ final class PdvNfceEmissionService
             ? $this->dataEmissaoOriginalDaVenda($nfce, $venda)
             : ErpTimezone::nowLocal();
 
-        $request = $this->payloadBuilder->build(
-            $venda,
-            $empresa,
-            $parametros,
-            $operacao,
-            $numero,
-            $cNf,
-            serieNfce: $serie,
-            dataEmissao: $dataEmissao,
-            preservarDataEmissao: $preservarDataEmissao,
-        );
+        try {
+            $request = $this->payloadBuilder->build(
+                $venda,
+                $empresa,
+                $parametros,
+                $operacao,
+                $numero,
+                $cNf,
+                serieNfce: $serie,
+                dataEmissao: $dataEmissao,
+                preservarDataEmissao: $preservarDataEmissao,
+            );
 
-        FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_ASSINAR, 'nfce');
+            FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_ASSINAR, 'nfce');
 
-        // Sanitiza ICMSSN500 antes de assinar — não reaproveita XML rejeitado por schema.
-        $prepared = $this->prepararAssinada->preparar($request);
-        $nfce = $this->gravarAntesDoEnvio($nfce, $venda, $empresa, $operacao, $request, $prepared, $parametros, $dataEmissao);
+            // Sanitiza ICMSSN500 antes de assinar — não reaproveita XML rejeitado por schema.
+            $prepared = $this->prepararAssinada->preparar($request);
+            $nfce = $this->gravarAntesDoEnvio($nfce, $venda, $empresa, $operacao, $request, $prepared, $parametros, $dataEmissao);
+        } catch (Throwable $exception) {
+            $atual = $nfce->fresh() ?? $nfce;
+            if (blank($atual->chave) && blank($atual->xml)) {
+                $this->marcar($atual, PdvVendaNfce::STATUS_PENDENTE, $this->mensagemFalhaPreTransmissao($exception));
+            }
+
+            throw $exception;
+        }
 
         return $this->enviarRegistro($nfce, $empresa, $parametros, $onProgress, false, $request->certificate);
     }
@@ -213,46 +243,154 @@ final class PdvNfceEmissionService
         CaBundleResolver::setProjectRoot(base_path());
 
         $registro ??= $this->registroReaproveitavel($venda);
-        $numeroNfce ??= NfceTerminalSequencia::consume(TerminalResolver::make()->current(), $parametros);
-        $justificativa = NfceContingenciaJustificativa::normalize($motivoContingencia);
-        $serieNfce ??= NfceTerminalSequencia::serieEfetivaInt(TerminalResolver::make()->current(), $parametros);
-        $request = $this->payloadBuilder->build(
-            $venda,
-            $empresa,
-            $parametros,
-            PdvFinalizarOperacao::NFCE_CONTINGENCIA,
-            $numeroNfce,
-            justificativaContingencia: $justificativa,
-            serieNfce: $serieNfce,
-        );
-        $response = $this->engine->prepararNfceContingencia($request);
-        $ambiente = NfceFiscalCertificateResolver::ambienteNfce($parametros);
+        $terminalAtual = TerminalResolver::make()->current();
+        $this->garantirTerminalEmiteNfce($terminalAtual);
+        $serieNfce ??= NfceTerminalSequencia::serieEfetivaInt($terminalAtual, $parametros);
 
-        $attrs = [
-            'empresa_id' => $empresa->id,
-            'operacao' => $operacao,
-            'modelo' => '65',
-            'serie' => (string) $response->serie,
-            'numero' => $response->numero,
-            'cnf' => str_pad((string) $response->cNf, 8, '0', STR_PAD_LEFT),
-            'chave' => $response->chave,
-            'protocolo' => null,
-            'status' => PdvVendaNfce::STATUS_CONTINGENCIA,
-            'ambiente' => $ambiente,
-            'tipo_emissao' => '9',
-            'simulada' => false,
-            'qr_code_conteudo' => $response->qrCodeUrl,
-            'xml' => $response->xml,
-            'motivo_rejeicao' => null,
-            'motivo_contingencia' => $motivoContingencia ?? $justificativa,
-            'autorizada_em' => $venda->fechado_em ?? now(),
-        ];
+        try {
+            $numeroNfce ??= NfceTerminalSequencia::consume($terminalAtual, $parametros);
+            $justificativa = NfceContingenciaJustificativa::normalize($motivoContingencia);
+            $request = $this->payloadBuilder->build(
+                $venda,
+                $empresa,
+                $parametros,
+                PdvFinalizarOperacao::NFCE_CONTINGENCIA,
+                $numeroNfce,
+                justificativaContingencia: $justificativa,
+                serieNfce: $serieNfce,
+            );
+            $response = $this->engine->prepararNfceContingencia($request);
+            $ambiente = NfceFiscalCertificateResolver::ambienteNfce($parametros);
 
-        $nfce = $this->gravarRegistroFiscal($registro, $venda, $attrs, 'Convertida em contingência offline');
+            $attrs = [
+                'empresa_id' => $empresa->id,
+                'operacao' => $operacao,
+                'modelo' => '65',
+                'serie' => (string) $response->serie,
+                'numero' => $response->numero,
+                'cnf' => str_pad((string) $response->cNf, 8, '0', STR_PAD_LEFT),
+                'chave' => $response->chave,
+                'protocolo' => null,
+                'status' => PdvVendaNfce::STATUS_CONTINGENCIA,
+                'ambiente' => $ambiente,
+                'tipo_emissao' => '9',
+                'simulada' => false,
+                'qr_code_conteudo' => $response->qrCodeUrl,
+                'xml' => $response->xml,
+                'motivo_rejeicao' => null,
+                'motivo_contingencia' => $motivoContingencia ?? $justificativa,
+                'autorizada_em' => $venda->fechado_em ?? now(),
+            ];
 
-        (new ContadorCloudPortalHookService())->onNfceContingencia($nfce, $empresa);
+            $nfce = $this->gravarRegistroFiscal($registro, $venda, $attrs, 'Convertida em contingência offline');
 
-        return $nfce;
+            (new ContadorCloudPortalHookService())->onNfceContingencia($nfce, $empresa);
+
+            return $nfce;
+        } catch (Throwable $exception) {
+            $this->gravarPendenciaPreTransmissao(
+                $venda,
+                $empresa,
+                $parametros,
+                $operacao,
+                $serieNfce,
+                $numeroNfce,
+                $exception,
+                $registro,
+            );
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * Venda já concluída e emissão falhou antes de gravar chave/XML: deixa a NFC-e em Gravados
+     * com o número já consumido e o erro real, para consulta e F5 sem nova venda nem novo número.
+     */
+    public function gravarPendenciaPreTransmissao(
+        PdvVenda $venda,
+        Empresa $empresa,
+        VendasParametro $parametros,
+        string $operacao,
+        ?int $serieNfce,
+        ?int $numeroNfce,
+        Throwable $exception,
+        ?PdvVendaNfce $registro = null,
+    ): void {
+        try {
+            $existente = PdvVendaNfce::query()->where('pdv_venda_id', $venda->id)->first();
+            $simulada = $existente !== null
+                && ($existente->simulada || (string) $existente->status === PdvVendaNfce::STATUS_SIMULADA);
+
+            if ($existente !== null && ! $simulada && (filled($existente->chave) || filled($existente->xml))) {
+                return;
+            }
+
+            if ($existente !== null && ! $simulada && (string) $existente->status !== PdvVendaNfce::STATUS_PENDENTE) {
+                return;
+            }
+
+            $alvo = $existente ?? $registro;
+            $serie = $serieNfce ?? NfceNumeracao::serieInt($parametros->serie);
+            $ambiente = NfceFiscalCertificateResolver::ambienteNfce($parametros);
+            $motivo = $this->mensagemFalhaPreTransmissao($exception);
+            $contingencia = $operacao === PdvFinalizarOperacao::NFCE_CONTINGENCIA;
+
+            $attrs = [
+                'empresa_id' => $empresa->id,
+                'operacao' => $operacao,
+                'modelo' => '65',
+                'serie' => (string) $serie,
+                'numero' => $numeroNfce,
+                'cnf' => $alvo?->cnf,
+                'chave' => null,
+                'protocolo' => null,
+                'status' => PdvVendaNfce::STATUS_PENDENTE,
+                'ambiente' => $ambiente,
+                'tipo_emissao' => $contingencia ? '9' : '1',
+                'simulada' => false,
+                'qr_code_conteudo' => null,
+                'xml' => null,
+                'motivo_rejeicao' => $motivo,
+                'motivo_contingencia' => $contingencia ? NfceContingenciaJustificativa::normalize(null) : null,
+                'autorizada_em' => $venda->fechado_em ?? now(),
+            ];
+
+            if ($numeroNfce !== null && $numeroNfce > 0) {
+                NfceNumeracao::assegurarLivre(
+                    (int) $empresa->id,
+                    $serie,
+                    $ambiente,
+                    $numeroNfce,
+                    $alvo?->id !== null ? (int) $alvo->id : null,
+                );
+            }
+
+            if ($alvo !== null) {
+                $alvo->update($attrs);
+                $nfce = $alvo->fresh() ?? $alvo;
+            } else {
+                $nfce = PdvVendaNfce::query()->create($attrs + ['pdv_venda_id' => $venda->id]);
+            }
+
+            if ($numeroNfce !== null && $numeroNfce > 0) {
+                NfceNumeracao::vincular($nfce);
+            }
+        } catch (Throwable $persistError) {
+            Log::warning('NFC-e: falha ao gravar pendência pré-transmissão', [
+                'pdv_venda_id' => $venda->id,
+                'numero' => $numeroNfce,
+                'erro_emissao' => $exception->getMessage(),
+                'erro_gravacao' => $persistError->getMessage(),
+            ]);
+        }
+    }
+
+    private function mensagemFalhaPreTransmissao(Throwable $exception): string
+    {
+        $mensagem = trim($exception->getMessage());
+
+        return mb_substr($mensagem !== '' ? $mensagem : $exception::class, 0, 2000, 'UTF-8');
     }
 
     public function emitirComNumero(
@@ -385,7 +523,20 @@ final class PdvNfceEmissionService
 
     public static function serieInt(PdvVendaNfce $nfce): int
     {
-        return ((int) ltrim((string) ($nfce->serie ?: '1'), '0')) ?: 1;
+        $serie = trim((string) ($nfce->serie ?? ''));
+
+        return NfceNumeracao::serieInt($serie === '' ? '1' : $serie);
+    }
+
+    private function garantirTerminalEmiteNfce(?Terminal $terminal): void
+    {
+        if ($terminal === null || $terminal->emiteNfce()) {
+            return;
+        }
+
+        throw new FiscalEngineException(
+            'O terminal '.$terminal->nome.' não emite NFC-e. Use um caixa emissor (PDV ou Controle de Caixa).'
+        );
     }
 
     /**

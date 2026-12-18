@@ -80,8 +80,8 @@ class NfceListTable extends Component
         $this->listEpoch++;
         $this->resetPage();
 
-        // Denegado: destaca a 1ª nota na própria grade (aviso amarelo via JS, sem remount do pai).
-        if ($normalized === PdvVendaNfce::TAB_DENEGADO) {
+        // Denegado / Gravados: destaca a 1ª nota na própria grade (aviso amarelo via JS, sem remount do pai).
+        if (in_array($normalized, [PdvVendaNfce::TAB_DENEGADO, PdvVendaNfce::TAB_GRAVADOS], true)) {
             $this->highlightedRecordId = $this->primeiroIdListaAtual();
         }
 
@@ -137,6 +137,7 @@ class NfceListTable extends Component
             PdvVendaNfce::TAB_CONTINGENCIA,
             PdvVendaNfce::TAB_DUPLICIDADE,
             PdvVendaNfce::TAB_DENEGADO,
+            PdvVendaNfce::TAB_GRAVADOS,
         ], true)) {
             return null;
         }

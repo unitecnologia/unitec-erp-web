@@ -530,7 +530,7 @@ trait ManagesNfceFiscalActions
             return;
         }
 
-        $serie = (int) ltrim($this->nfceInutilizarSerie, '0') ?: 1;
+        $serie = NfceNumeracao::serieInt($this->nfceInutilizarSerie);
         $numeroIni = (int) $this->nfceInutilizarNumeroIni;
         $numeroFim = (int) ($this->nfceInutilizarNumeroFim !== '' ? $this->nfceInutilizarNumeroFim : $this->nfceInutilizarNumeroIni);
 

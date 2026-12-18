@@ -32,9 +32,14 @@ final class PendingMigrationsGuard
     public function check(bool $forceRefresh = false): array
     {
         if (! $forceRefresh) {
+            $memo = $this->requestMemo('erp.schema.check');
+            if (is_array($memo)) {
+                return $memo;
+            }
+
             $cachedOk = $this->cachedOkStillValid();
             if ($cachedOk !== null) {
-                return $cachedOk;
+                return $this->rememberCheck($cachedOk);
             }
         }
 
@@ -54,23 +59,23 @@ final class PendingMigrationsGuard
             if (! $forceRefresh) {
                 $cachedOk = $this->cachedOkStillValid();
                 if ($cachedOk !== null) {
-                    return $cachedOk;
+                    return $this->rememberCheck($cachedOk);
                 }
             }
 
-            return $this->inspectAndCache();
+            return $this->rememberCheck($this->inspectAndCache());
         } catch (Throwable $e) {
             $message = 'Falha ao verificar schema do banco: '.$e->getMessage();
             Log::error($message);
             Cache::forget(self::CACHE_OK_KEY);
             $this->storeSessionError($message);
 
-            return [
+            return $this->rememberCheck([
                 'ok' => false,
                 'pending' => -1,
                 'message' => $message,
                 'from_cache' => false,
-            ];
+            ]);
         } finally {
             $lock->release();
         }
@@ -118,6 +123,7 @@ final class PendingMigrationsGuard
         Cache::forget('erp.schema.incompatible');
 
         try {
+            $this->forgetRequestMemo();
             $fingerprint = $this->quickFingerprint();
             Cache::put(self::CACHE_OK_KEY, $fingerprint, self::CACHE_OK_TTL_SECONDS);
             $this->storeUiStatus([
@@ -142,6 +148,7 @@ final class PendingMigrationsGuard
 
     public function invalidate(): void
     {
+        $this->forgetRequestMemo();
         Cache::forget(self::CACHE_OK_KEY);
         Cache::forget(self::CACHE_UI_STATUS_KEY);
         Cache::forget('erp.schema.incompatible');
@@ -294,16 +301,66 @@ final class PendingMigrationsGuard
      */
     private function quickFingerprint(): string
     {
+        $memo = $this->requestMemo('erp.schema.fingerprint');
+        if (is_string($memo) && $memo !== '') {
+            return $memo;
+        }
+
         $dir = database_path('migrations');
         $fileCount = is_dir($dir) ? count(glob($dir.DIRECTORY_SEPARATOR.'*.php') ?: []) : 0;
 
         if (! Schema::hasTable('migrations')) {
-            return $fileCount.':missing';
+            $fingerprint = $fileCount.':missing';
+        } else {
+            $ranCount = (int) DB::table('migrations')->count();
+            $fingerprint = $fileCount.':'.$ranCount;
         }
 
-        $ranCount = (int) DB::table('migrations')->count();
+        $this->storeRequestMemo('erp.schema.fingerprint', $fingerprint);
 
-        return $fileCount.':'.$ranCount;
+        return $fingerprint;
+    }
+
+    /**
+     * @param  array{ok: bool, pending: int, message: ?string, from_cache: bool, transient?: bool}  $result
+     * @return array{ok: bool, pending: int, message: ?string, from_cache: bool, transient?: bool}
+     */
+    private function rememberCheck(array $result): array
+    {
+        if (($result['transient'] ?? false) === true) {
+            return $result;
+        }
+
+        $this->storeRequestMemo('erp.schema.check', $result);
+
+        return $result;
+    }
+
+    private function requestMemo(string $key): mixed
+    {
+        if (! app()->bound('request')) {
+            return null;
+        }
+
+        return request()->attributes->get($key);
+    }
+
+    private function storeRequestMemo(string $key, mixed $value): void
+    {
+        if (app()->bound('request')) {
+            request()->attributes->set($key, $value);
+        }
+    }
+
+    private function forgetRequestMemo(): void
+    {
+        if (! app()->bound('request')) {
+            return;
+        }
+
+        request()->attributes->remove('erp.schema.check');
+        request()->attributes->remove('erp.schema.fingerprint');
+        request()->attributes->remove('erp.schema.ui_status');
     }
 
     /**

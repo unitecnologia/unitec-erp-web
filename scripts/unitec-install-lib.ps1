@@ -10,6 +10,13 @@ $script:UnitecPhp84FolderName = 'php-8.4.12-Win32-vs17-x64'
 $script:UnitecNodeDownloadUrl = 'https://nodejs.org/dist/v20.19.2/node-v20.19.2-win-x64.zip'
 $script:UnitecNodeFolderName = 'node-v20.19.2-win-x64'
 $script:UnitecMariaDbFolderName = 'mariadb-11.4.5-winx64'
+# MariaDB 11.4.5 (server.dll) importa icuin.dll + icuuc.dll com simbolos sem sufixo.
+# O ZIP oficial winx64 nao inclui essas DLLs. Nao redistribuir ICU do Windows (System32).
+# Pacote: ICU 72.1 oficial (Unicode) + shims icuuc.dll/icuin.dll que encaminham para *_72.
+$script:UnitecMariaDbIcuDownloadUrl = 'https://github.com/unicode-org/icu/releases/download/release-72-1/icu4c-72_1-Win64-MSVC2019.zip'
+$script:UnitecMariaDbRuntimeDllNames = @('icudt72.dll', 'icuuc72.dll', 'icuin72.dll', 'icuuc.dll', 'icuin.dll')
+$script:UnitecMariaDbRuntimeFileNames = @('icudt72.dll', 'icuuc72.dll', 'icuin72.dll', 'icuuc.dll', 'icuin.dll', 'LICENSE')
+$script:UnitecMariaDbRuntimeAssetFolder = 'mariadb-runtime'
 $script:UnitecToolsFolderName = 'tools'
 $script:UnitecDefaultAppPath = 'C:\UNITECNOLOGIA_WEB'
 $script:UnitecServeHost = '127.0.0.1'
@@ -300,6 +307,352 @@ O ZIP deve conter bin\mysqld.exe e bin\mariadb-install-db.exe
 "@
 }
 
+function Get-UnitecMariaDbRuntimeAssetDir {
+    param([string]$SourceRoot = '')
+
+    $candidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($SourceRoot)) {
+        $candidates += (Join-Path $SourceRoot "installer\assets\$($script:UnitecMariaDbRuntimeAssetFolder)")
+        $candidates += (Join-Path $SourceRoot $script:UnitecMariaDbRuntimeAssetFolder)
+        $candidates += (Join-Path $SourceRoot "assets\$($script:UnitecMariaDbRuntimeAssetFolder)")
+    }
+    $candidates += (Join-Path $PSScriptRoot "..\installer\assets\$($script:UnitecMariaDbRuntimeAssetFolder)")
+
+    foreach ($path in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($path)) {
+            continue
+        }
+        try {
+            $full = [System.IO.Path]::GetFullPath($path)
+        } catch {
+            continue
+        }
+        if (Test-UnitecMariaDbRuntimeDllsPresent -Directory $full) {
+            return $full
+        }
+    }
+
+    return $null
+}
+
+function Test-UnitecFileSignedByMicrosoftWindows {
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+        return $false
+    }
+
+    try {
+        $sig = Get-AuthenticodeSignature -LiteralPath $Path
+        if ($sig.SignerCertificate -and ($sig.SignerCertificate.Subject -match 'Microsoft Windows')) {
+            return $true
+        }
+    } catch {
+        return $false
+    }
+
+    return $false
+}
+
+function Test-UnitecMariaDbRuntimeDllsPresent {
+    param([string]$Directory)
+
+    if ([string]::IsNullOrWhiteSpace($Directory) -or -not (Test-Path -LiteralPath $Directory)) {
+        return $false
+    }
+
+    foreach ($name in $script:UnitecMariaDbRuntimeFileNames) {
+        $path = Join-Path $Directory $name
+        if (-not (Test-Path -LiteralPath $path)) {
+            return $false
+        }
+    }
+
+    $minSizes = @{
+        'icudt72.dll' = 1MB
+        'icuuc72.dll' = 100KB
+        'icuin72.dll' = 100KB
+        'icuuc.dll'   = 1024
+        'icuin.dll'   = 1024
+        'LICENSE'     = 200
+    }
+
+    foreach ($name in $script:UnitecMariaDbRuntimeFileNames) {
+        $path = Join-Path $Directory $name
+        if ((Get-Item -LiteralPath $path).Length -lt $minSizes[$name]) {
+            return $false
+        }
+    }
+
+    foreach ($name in $script:UnitecMariaDbRuntimeDllNames) {
+        if (Test-UnitecFileSignedByMicrosoftWindows -Path (Join-Path $Directory $name)) {
+            return $false
+        }
+    }
+
+    $licenseText = Get-Content -LiteralPath (Join-Path $Directory 'LICENSE') -Raw -ErrorAction SilentlyContinue
+    if ([string]::IsNullOrWhiteSpace($licenseText) -or ($licenseText -notmatch 'Permission is hereby granted')) {
+        return $false
+    }
+
+    return $true
+}
+
+function Find-UnitecIcuWin64BinDir {
+    param([string]$ExtractRoot)
+
+    $hit = Get-ChildItem -LiteralPath $ExtractRoot -Recurse -Filter 'icuuc72.dll' -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($hit) {
+        return $hit.Directory.FullName
+    }
+
+    return $null
+}
+
+function Find-UnitecIcuLicenseFile {
+    param([string]$ExtractRoot)
+
+    $hit = Get-ChildItem -LiteralPath $ExtractRoot -Recurse -Filter 'LICENSE' -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($hit) {
+        return $hit.FullName
+    }
+
+    return $null
+}
+
+function Get-UnitecMariaDbIcuShimSourceDir {
+    param([string]$ProjectRoot)
+
+    $candidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($ProjectRoot)) {
+        $candidates += (Join-Path $ProjectRoot 'installer\mariadb-icu\prebuilt')
+    }
+    $candidates += (Join-Path $PSScriptRoot '..\installer\mariadb-icu\prebuilt')
+
+    foreach ($path in $candidates) {
+        try {
+            $full = [System.IO.Path]::GetFullPath($path)
+        } catch {
+            continue
+        }
+        $icuuc = Join-Path $full 'icuuc.dll'
+        $icuin = Join-Path $full 'icuin.dll'
+        if ((Test-Path -LiteralPath $icuuc) -and (Test-Path -LiteralPath $icuin) -and
+            ((Get-Item -LiteralPath $icuuc).Length -ge 1024) -and
+            ((Get-Item -LiteralPath $icuin).Length -ge 1024) -and
+            -not (Test-UnitecFileSignedByMicrosoftWindows -Path $icuuc) -and
+            -not (Test-UnitecFileSignedByMicrosoftWindows -Path $icuin)) {
+            return $full
+        }
+    }
+
+    return $null
+}
+
+function Ensure-UnitecMariaDbRuntimeAssets {
+    param([string]$ProjectRoot)
+
+    if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
+        throw 'ProjectRoot obrigatorio para preparar as DLLs do MariaDB.'
+    }
+
+    $destDir = Join-Path $ProjectRoot "installer\assets\$($script:UnitecMariaDbRuntimeAssetFolder)"
+    Ensure-Directory $destDir
+
+    if (Test-UnitecMariaDbRuntimeDllsPresent -Directory $destDir) {
+        return $destDir
+    }
+
+    foreach ($stale in @('icu.dll', 'icuin.dll', 'icuuc.dll', 'icudt72.dll', 'icuuc72.dll', 'icuin72.dll', 'LICENSE')) {
+        $stalePath = Join-Path $destDir $stale
+        if (Test-Path -LiteralPath $stalePath) {
+            Remove-Item -LiteralPath $stalePath -Force
+        }
+    }
+
+    $shimDir = Get-UnitecMariaDbIcuShimSourceDir -ProjectRoot $ProjectRoot
+    if (-not $shimDir) {
+        throw @"
+Shims ICU do MariaDB ausentes.
+Esperado em installer\mariadb-icu\prebuilt\icuuc.dll e icuin.dll.
+Nao copie icu.dll/icuin.dll/icuuc.dll do Windows (System32): essas DLLs nao podem ser redistribuidas.
+"@
+    }
+
+    $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("unitec-icu-" + [guid]::NewGuid().ToString('N'))
+    Ensure-Directory $tempDir
+    try {
+        $zipPath = Join-Path $tempDir 'icu4c-72_1-Win64-MSVC2019.zip'
+        try {
+            Invoke-WebRequest -Uri $script:UnitecMariaDbIcuDownloadUrl -OutFile $zipPath -UseBasicParsing
+        } catch {
+            throw "Falha ao baixar ICU 72.1 oficial. Baixe $($script:UnitecMariaDbIcuDownloadUrl) e extraia icudt72.dll, icuuc72.dll, icuin72.dll e LICENSE para installer\assets\mariadb-runtime\. Detalhe: $($_.Exception.Message)"
+        }
+
+        $extractDir = Join-Path $tempDir 'extract'
+        Ensure-Directory $extractDir
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+
+        $binDir = Find-UnitecIcuWin64BinDir -ExtractRoot $extractDir
+        $license = Find-UnitecIcuLicenseFile -ExtractRoot $extractDir
+        if (-not $binDir -or -not $license) {
+            throw 'Pacote ICU 72.1 oficial invalido (icuuc72.dll ou LICENSE ausente).'
+        }
+
+        foreach ($name in @('icudt72.dll', 'icuuc72.dll', 'icuin72.dll')) {
+            $src = Join-Path $binDir $name
+            if (-not (Test-Path -LiteralPath $src)) {
+                throw "Pacote ICU 72.1 sem $name"
+            }
+            Copy-Item -LiteralPath $src -Destination (Join-Path $destDir $name) -Force
+        }
+
+        Copy-Item -LiteralPath (Join-Path $shimDir 'icuuc.dll') -Destination (Join-Path $destDir 'icuuc.dll') -Force
+        Copy-Item -LiteralPath (Join-Path $shimDir 'icuin.dll') -Destination (Join-Path $destDir 'icuin.dll') -Force
+        Copy-Item -LiteralPath $license -Destination (Join-Path $destDir 'LICENSE') -Force
+    } finally {
+        Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    if (-not (Test-UnitecMariaDbRuntimeDllsPresent -Directory $destDir)) {
+        throw "Falha ao preparar runtime ICU redistribuivel em $destDir"
+    }
+
+    return $destDir
+}
+
+function Assert-UnitecMariaDbRuntimeAssets {
+    param([string]$SourceRoot)
+
+    $assetDir = Get-UnitecMariaDbRuntimeAssetDir -SourceRoot $SourceRoot
+    if ($assetDir) {
+        return $assetDir
+    }
+
+    throw @"
+DLLs ICU redistribuiveis do MariaDB ausentes no instalador.
+Esperado em installer\assets\$($script:UnitecMariaDbRuntimeAssetFolder)\:
+  $($script:UnitecMariaDbRuntimeFileNames -join ', ')
+O MariaDB 11.4.5 nao inicia sem icuin.dll/icuuc.dll. Nao use DLLs do Windows (System32).
+Rode scripts\build-setup.ps1 nesta maquina Windows.
+"@
+}
+
+function Copy-UnitecMariaDbRuntimeDlls {
+    param(
+        [string]$MysqlBin,
+        [string]$AppPath = '',
+        [string]$SourceRoot = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($MysqlBin) -or -not (Test-Path -LiteralPath $MysqlBin)) {
+        throw "Pasta bin do MariaDB ausente: $MysqlBin"
+    }
+
+    if (Test-UnitecMariaDbRuntimeDllsPresent -Directory $MysqlBin) {
+        return
+    }
+
+    $sourceDir = $null
+    foreach ($root in @($SourceRoot, $AppPath)) {
+        if ([string]::IsNullOrWhiteSpace($root)) {
+            continue
+        }
+        $sourceDir = Get-UnitecMariaDbRuntimeAssetDir -SourceRoot $root
+        if ($sourceDir) {
+            break
+        }
+    }
+
+    if (-not $sourceDir) {
+        throw @"
+MariaDB 11.4.5 precisa do runtime ICU redistribuivel em tools\mysql\bin:
+  $($script:UnitecMariaDbRuntimeFileNames -join ', ')
+O pacote do instalador nao trouxe essas DLLs. Nao copie ICU do Windows (System32).
+"@
+    }
+
+    foreach ($name in $script:UnitecMariaDbRuntimeFileNames) {
+        Copy-Item -LiteralPath (Join-Path $sourceDir $name) -Destination (Join-Path $MysqlBin $name) -Force
+    }
+
+    $legacyIcu = Join-Path $MysqlBin 'icu.dll'
+    if (Test-Path -LiteralPath $legacyIcu) {
+        Remove-Item -LiteralPath $legacyIcu -Force -ErrorAction SilentlyContinue
+    }
+
+    if (-not (Test-UnitecMariaDbRuntimeDllsPresent -Directory $MysqlBin)) {
+        throw "Falha ao copiar DLLs ICU redistribuiveis para $MysqlBin"
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($AppPath)) {
+        Write-InstallLog -AppPath $AppPath -Message ('MariaDB: runtime ICU redistribuivel copiado para tools\mysql\bin ({0}).' -f ($script:UnitecMariaDbRuntimeDllNames -join ', '))
+    }
+}
+
+function Assert-UnitecMysqldVersion {
+    param(
+        [string]$MysqlBin,
+        [string]$AppPath = ''
+    )
+
+    $mysqld = Join-Path $MysqlBin 'mysqld.exe'
+    if (-not (Test-Path -LiteralPath $mysqld)) {
+        $message = "mysqld.exe nao encontrado em $MysqlBin"
+        if (-not [string]::IsNullOrWhiteSpace($AppPath)) {
+            Write-InstallLog -AppPath $AppPath -Message $message
+        }
+        throw $message
+    }
+
+    Copy-UnitecMariaDbRuntimeDlls -MysqlBin $MysqlBin -AppPath $AppPath -SourceRoot $AppPath
+
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $output = ''
+    $exitCode = -1
+
+    Push-Location $MysqlBin
+    try {
+        $raw = & $mysqld --no-defaults --version 2>&1
+        $exitCode = $LASTEXITCODE
+        $output = (($raw | Out-String) -replace '\s+', ' ').Trim()
+    } catch {
+        $output = $_.Exception.Message
+        $exitCode = -1
+    } finally {
+        Pop-Location
+        $ErrorActionPreference = $previousErrorAction
+    }
+
+    $ok = ($exitCode -eq 0) -and ($output -match '(?i)MariaDB|mysqld')
+    if (-not $ok) {
+        $missing = @()
+        foreach ($name in $script:UnitecMariaDbRuntimeDllNames) {
+            if (-not (Test-Path -LiteralPath (Join-Path $MysqlBin $name))) {
+                $missing += $name
+            }
+        }
+        $detail = if ($output) { $output } else { "codigo $exitCode" }
+        if ($missing.Count -gt 0) {
+            $detail = "$detail | DLLs ausentes: $($missing -join ', ')"
+        }
+        $message = "mysqld.exe --no-defaults --version falhou: $detail"
+        if (-not [string]::IsNullOrWhiteSpace($AppPath)) {
+            Write-InstallLog -AppPath $AppPath -Message $message
+        }
+        throw $message
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($AppPath)) {
+        Write-InstallLog -AppPath $AppPath -Message ("mysqld.exe --no-defaults --version OK: {0}" -f $output)
+    }
+
+    return $output
+}
+
 function Resolve-MariaDbZipPath {
     param([string]$SourceRoot)
 
@@ -395,8 +748,13 @@ function Stop-UnitecEmbeddedMysql {
         }
 
         $shouldStop = $true
-        if ($targetRoot -and $procPath -ne '') {
-            $shouldStop = $procPath.StartsWith($targetRoot)
+        if ($targetRoot) {
+            # Path vazio = processo de outro usuario/servico. Nunca encerrar mysqld alheio.
+            if ($procPath -eq '') {
+                $shouldStop = $false
+            } else {
+                $shouldStop = $procPath.StartsWith($targetRoot)
+            }
         }
 
         if ($shouldStop) {
@@ -456,8 +814,16 @@ function Install-UnitecMysqlFromZip {
     $targetRoot = Get-UnitecMysqlRoot -AppPath $AppPath
     Ensure-Directory (Split-Path $targetRoot)
 
+    $dataDir = Join-Path $targetRoot 'data'
+    $keepData = Test-UnitecMysqlDataMustKeep -DataDir $dataDir
+
     Stop-UnitecEmbeddedMysql -AppPath $AppPath
-    Remove-UnitecRuntimeDirectory -Path $targetRoot -AppPath $AppPath
+    if (-not $keepData) {
+        Remove-UnitecRuntimeDirectory -Path $targetRoot -AppPath $AppPath
+    } elseif (Test-Path -LiteralPath $targetRoot) {
+        Write-InstallLog -AppPath $AppPath -Message 'MariaDB: dados existentes detectados — binarios serao restaurados sem apagar tools\mysql\data.'
+        Write-Warn 'MariaDB incompleto com banco existente — preservando tools\mysql\data.'
+    }
 
     $tempDir = New-UnitecInstallTempDir -AppPath $AppPath -Prefix 'mysql-extract'
     try {
@@ -475,8 +841,16 @@ function Install-UnitecMysqlFromZip {
             throw 'Pacote MariaDB invalido (mysqld.exe nao encontrado).'
         }
 
-        Move-Item $extracted.FullName $targetRoot -Force
-        New-UnitecMysqlIniFile -AppPath $AppPath -MysqlRoot $targetRoot | Out-Null
+        if ($keepData -and (Test-Path -LiteralPath $targetRoot)) {
+            Copy-UnitecMysqlBinariesKeepingData -ExtractedRoot $extracted.FullName -TargetRoot $targetRoot
+        } else {
+            Move-Item $extracted.FullName $targetRoot -Force
+        }
+
+        $iniPath = Join-Path $targetRoot 'my.ini'
+        if (-not (Test-Path -LiteralPath $iniPath)) {
+            New-UnitecMysqlIniFile -AppPath $AppPath -MysqlRoot $targetRoot | Out-Null
+        }
 
         $mysqlBin = Join-Path $targetRoot 'bin'
         if (-not (Test-UnitecEmbeddedMysqlReady -AppPath $AppPath)) {
@@ -486,9 +860,39 @@ Verifique installer\assets\mariadb-win.zip (deve ser o ZIP winx64 oficial).
 "@
         }
 
-        Write-Ok 'MariaDB instalado em tools\mysql.'
+        Copy-UnitecMariaDbRuntimeDlls -MysqlBin $mysqlBin -AppPath $AppPath -SourceRoot (Split-Path $ZipPath -Parent)
+        Assert-UnitecMysqldVersion -MysqlBin $mysqlBin -AppPath $AppPath | Out-Null
+
+        if ($keepData) {
+            Write-Ok 'MariaDB restaurado em tools\mysql (banco existente preservado).'
+        } else {
+            Write-Ok 'MariaDB instalado em tools\mysql.'
+        }
     } finally {
         Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Copy-UnitecMysqlBinariesKeepingData {
+    param(
+        [string]$ExtractedRoot,
+        [string]$TargetRoot
+    )
+
+    Ensure-Directory $TargetRoot
+
+    foreach ($dirName in @('bin', 'lib', 'share', 'include', 'scripts')) {
+        $src = Join-Path $ExtractedRoot $dirName
+        if (-not (Test-Path -LiteralPath $src)) {
+            continue
+        }
+        $dst = Join-Path $TargetRoot $dirName
+        Ensure-Directory $dst
+        Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force
+    }
+
+    Get-ChildItem -LiteralPath $ExtractedRoot -File -ErrorAction SilentlyContinue | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $TargetRoot $_.Name) -Force
     }
 }
 
@@ -878,10 +1282,13 @@ function Ensure-UnitecRuntimeInstalled {
 
     if (-not (Test-UnitecEmbeddedMysqlReady -AppPath $AppPath)) {
         $mysqlRoot = Get-UnitecMysqlRoot -AppPath $AppPath
+        $dataDir = Join-Path $mysqlRoot 'data'
         if (Test-Path $mysqlRoot) {
-            Write-Warn 'MariaDB embutido incompleto (faltam binarios). Reinstalando a partir do pacote...'
-            Stop-UnitecEmbeddedMysql -AppPath $AppPath
-            Remove-UnitecRuntimeDirectory -Path $mysqlRoot -AppPath $AppPath
+            if (Test-UnitecMysqlDataMustKeep -DataDir $dataDir) {
+                Write-Warn 'MariaDB embutido incompleto, mas ha banco existente. Restaurando binarios sem apagar os dados...'
+            } else {
+                Write-Warn 'MariaDB embutido incompleto (faltam binarios). Reinstalando a partir do pacote...'
+            }
         }
 
         Write-Host 'Instalando MySQL (MariaDB)...' -ForegroundColor White
@@ -893,6 +1300,10 @@ function Ensure-UnitecRuntimeInstalled {
             throw 'MariaDB instalado, mas bin\mysqld.exe ou bin\mariadb-install-db.exe continuam ausentes. Verifique antivirus ou o pacote mariadb-win.zip.'
         }
     }
+
+    $mysqlBin = Join-Path (Get-UnitecMysqlRoot -AppPath $AppPath) 'bin'
+    Copy-UnitecMariaDbRuntimeDlls -MysqlBin $mysqlBin -AppPath $AppPath -SourceRoot $SourceRoot
+    Assert-UnitecMysqldVersion -MysqlBin $mysqlBin -AppPath $AppPath | Out-Null
 }
 
 function Resolve-UnitecAppPath {
@@ -2076,9 +2487,13 @@ post_max_size=64M
 date.timezone=America/Sao_Paulo
 "@
 
-    $caFile = Join-Path $AppPath 'tools\php\extras\ssl\cacert.pem'
-    if (Test-Path -LiteralPath $caFile) {
-        $caPosix = ($caFile -replace '\\', '/')
+    $caFile = @(
+        (Join-Path $AppPath 'packages\unitec-fiscal-engine\resources\cacert.pem'),
+        (Join-Path $AppPath 'vendor\unitec\fiscal-engine\resources\cacert.pem'),
+        (Join-Path $AppPath 'tools\php\extras\ssl\cacert.pem')
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if ($caFile) {
+        $caPosix = ([string]$caFile -replace '\\', '/')
         $ini += @"
 
 curl.cainfo = "$caPosix"
@@ -2790,6 +3205,8 @@ function Start-UnitecStack {
 
         Ensure-UnitecApplicationSchema -AppPath $AppPath
     }
+
+    Invoke-UnitecArtisan -AppPath $AppPath -Arguments @('unitec:filament-cache') -AllowFailure | Out-Null
 
     Start-UnitecApplicationServer -AppPath $AppPath
 }
@@ -3647,6 +4064,10 @@ function Copy-UnitecProjectTree {
         # Emuladores de balanca (so DEV).
         $projectArgs += 'Balanca Teste Portable.exe'
         $projectArgs += 'Balanca TesteRS232 Full.exe'
+        # Snapshot local do instalador (gitignored): certificado, senhas e tokens. Nunca no UPDATE.
+        $projectArgs += 'certificado.pfx'
+        $projectArgs += 'empresa_unitec.json'
+        $projectArgs += 'consolidar-boleto-formas-heidisql.sql'
     }
 
     if (-not $Quiet) {
@@ -3789,6 +4210,12 @@ function Get-UnitecStagingRequiredPaths {
         'bin\UnitecErpServer.exe',
         'bin\Unitec.ErpCommon.dll',
         'installer\assets\mariadb-win.zip',
+        'installer\assets\mariadb-runtime\icudt72.dll',
+        'installer\assets\mariadb-runtime\icuuc72.dll',
+        'installer\assets\mariadb-runtime\icuin72.dll',
+        'installer\assets\mariadb-runtime\icuuc.dll',
+        'installer\assets\mariadb-runtime\icuin.dll',
+        'installer\assets\mariadb-runtime\LICENSE',
         'installer\assets\php-8.4-win.zip',
         'installer\assets\vc_redist.x64.exe',
         'installer\assets\cacert.pem',
@@ -3878,6 +4305,7 @@ function Assert-UnitecStagingReady {
     }
 
     Assert-UnitecMariaDbZipAsset -ZipPath (Join-Path $Root 'installer\assets\mariadb-win.zip')
+    $null = Assert-UnitecMariaDbRuntimeAssets -SourceRoot $Root
 
     $stagingTools = Join-Path $Root 'tools'
     if (Test-Path $stagingTools) {
@@ -4446,6 +4874,15 @@ function Sync-InstallerAssetsToStaging {
 
         if (Test-Path $source) {
             Copy-Item $source (Join-Path $targetDir $name) -Force
+        }
+    }
+
+    $runtimeSource = Join-Path $ProjectRoot "installer\assets\$($script:UnitecMariaDbRuntimeAssetFolder)"
+    $runtimeTarget = Join-Path $targetDir $script:UnitecMariaDbRuntimeAssetFolder
+    if (Test-UnitecMariaDbRuntimeDllsPresent -Directory $runtimeSource) {
+        Ensure-Directory $runtimeTarget
+        foreach ($dllName in $script:UnitecMariaDbRuntimeFileNames) {
+            Copy-Item -LiteralPath (Join-Path $runtimeSource $dllName) -Destination (Join-Path $runtimeTarget $dllName) -Force
         }
     }
 }
@@ -5317,6 +5754,27 @@ function Test-MysqlDataInitialized {
     return (Test-UnitecMysqlSystemTablesReady -DataDir $DataDir)
 }
 
+function Test-UnitecMysqlDataMustKeep {
+    param([string]$DataDir)
+
+    if ([string]::IsNullOrWhiteSpace($DataDir) -or -not (Test-Path -LiteralPath $DataDir)) {
+        return $false
+    }
+
+    if (Test-UnitecErpDataPresent -DataDir $DataDir) {
+        return $true
+    }
+
+    if (Test-Path -LiteralPath (Join-Path $DataDir 'ibdata1')) {
+        return $true
+    }
+
+    $anyTableFiles = @(Get-ChildItem -Path $DataDir -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '\.(frm|ibd|MAD|MAI)$' } |
+        Select-Object -First 1)
+    return ($anyTableFiles.Count -gt 0)
+}
+
 function Test-UnitecErpDataPresent {
     param([string]$DataDir)
 
@@ -5983,6 +6441,11 @@ function Start-LaragonMysql {
 
     if (-not $iniPath -and -not [string]::IsNullOrWhiteSpace($AppPath)) {
         $iniPath = New-UnitecMysqlIniFile -AppPath $AppPath -MysqlRoot $mysqlHome
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($AppPath)) {
+        Copy-UnitecMariaDbRuntimeDlls -MysqlBin $mysqlBin -AppPath $AppPath -SourceRoot $AppPath
+        Assert-UnitecMysqldVersion -MysqlBin $mysqlBin -AppPath $AppPath | Out-Null
     }
 
     Initialize-LaragonMysqlDataIfNeeded -LaragonPath $LaragonPath -AppPath $AppPath -Mysqld $mysqld -IniPath $iniPath

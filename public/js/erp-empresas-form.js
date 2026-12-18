@@ -19,6 +19,38 @@ document.addEventListener('livewire:init', () => {
     });
 });
 
+window.erpImpostoPadraoApplyProgress = function (state) {
+    const root = document.querySelector('[data-erp-imp-apply-progress]');
+
+    if (! root || ! state) {
+        return;
+    }
+
+    const status = root.querySelector('[data-erp-imp-apply-status]');
+    const detail = root.querySelector('[data-erp-imp-apply-detail]');
+    const bar = root.querySelector('[data-erp-imp-apply-bar]');
+    const meta = root.querySelector('[data-erp-imp-apply-meta]');
+    const percent = Math.max(0, Math.min(100, Number(state.percent) || 0));
+    const width = Math.max(4, Math.min(100, percent));
+
+    if (status) {
+        status.textContent = state.label || '';
+    }
+
+    if (detail) {
+        detail.textContent = state.detail || '';
+        detail.setAttribute('title', state.detail || '');
+    }
+
+    if (bar) {
+        bar.style.width = width + '%';
+    }
+
+    if (meta) {
+        meta.textContent = String(state.current || 0) + ' / ' + String(state.total || 0) + ' — ' + String(percent) + '%';
+    }
+};
+
 function initErpEmpresasForm() {
     const page = document.querySelector('.erp-empresas-form-page');
 

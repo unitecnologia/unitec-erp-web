@@ -153,14 +153,18 @@ final class NfceListCaixaLabel
     /**
      * Filtro da busca por coluna Caixa (terminal PDV + SCV + conta financeira da regularização).
      *
+     * A regularização acompanha a própria listagem (empresa e período já aplicados).
+     * O JSON do pedido só é lido nas vendas candidatas, via EXISTS.
+     *
      * @param  Builder<PdvVendaNfce>  $query
      */
     public static function aplicarBusca(Builder $query, string $like): void
     {
         $table = $query->getModel()->getTable();
         $termCaixa = mb_strtoupper(trim($like, '%'), 'UTF-8');
+        $pedidos = $query->getConnection()->getTablePrefix().'forca_vendas_orders';
 
-        $query->where(function (Builder $outer) use ($like, $table, $termCaixa): void {
+        $query->where(function (Builder $outer) use ($like, $table, $termCaixa, $pedidos): void {
             $outer->whereHas(
                 'pdvVenda.sessao.terminal',
                 static fn (Builder $terminal): Builder => $terminal->where('nome', 'like', $like),
@@ -188,32 +192,23 @@ final class NfceListCaixaLabel
             }
 
             $placeholders = implode(',', array_fill(0, count($contaIds), '?'));
-            $vendaIds = DB::table('forca_vendas_orders')
-                ->where(function ($conta) use ($contaIds, $placeholders): void {
-                    $conta->whereRaw(
-                        "CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.caixa_conta_id')) AS UNSIGNED) IN ({$placeholders})",
-                        $contaIds,
-                    )->orWhereRaw(
-                        "CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.caixa_id')) AS UNSIGNED) IN ({$placeholders})",
-                        $contaIds,
-                    );
-                })
-                ->whereNotNull('venda_id')
-                ->limit(1000)
-                ->pluck('venda_id')
-                ->map(static fn ($id): int => (int) $id)
-                ->filter(static fn (int $id): bool => $id > 0)
-                ->unique()
-                ->values()
-                ->all();
+            $extrair = static function (string $caminho) use ($pedidos): string {
+                return "CAST(JSON_UNQUOTE(JSON_EXTRACT({$pedidos}.payload, '{$caminho}')) AS UNSIGNED)";
+            };
 
-            if ($vendaIds === []) {
-                return;
-            }
-
-            $outer->orWhereHas('pdvVenda', static function (Builder $venda) use ($vendaIds): void {
+            $outer->orWhereHas('pdvVenda', static function (Builder $venda) use ($contaIds, $placeholders, $extrair): void {
                 $venda->where('origem', PdvVenda::ORIGEM_REGULARIZACAO_FISCAL)
-                    ->whereIn('venda_id', $vendaIds);
+                    ->whereNotNull('venda_id')
+                    ->whereExists(static function ($sub) use ($contaIds, $placeholders, $extrair): void {
+                        $sub->selectRaw('1')
+                            ->from('forca_vendas_orders')
+                            ->whereColumn('forca_vendas_orders.venda_id', 'pdv_vendas.venda_id')
+                            ->where('forca_vendas_orders.venda_id', '>', 0)
+                            ->where(static function ($conta) use ($contaIds, $placeholders, $extrair): void {
+                                $conta->whereRaw($extrair('$.caixa_conta_id')." IN ({$placeholders})", $contaIds)
+                                    ->orWhereRaw($extrair('$.caixa_id')." IN ({$placeholders})", $contaIds);
+                            });
+                    });
             });
         });
     }

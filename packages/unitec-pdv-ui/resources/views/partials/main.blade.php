@@ -96,6 +96,9 @@
                         <col class="erp-pdv__col-und">
                         <col class="erp-pdv__col-preco">
                         <col class="erp-pdv__col-total">
+                        @if (method_exists($this, 'openDescontoDoItemNaGrade'))
+                            <col class="erp-pdv__col-desconto-item">
+                        @endif
                     </colgroup>
                     <thead>
                         <tr>
@@ -108,6 +111,9 @@
                             <th class="erp-pdv__grid-col-center">Und.</th>
                             <th class="erp-pdv__grid-col-num">Preço R$</th>
                             <th class="erp-pdv__grid-col-num">Total R$</th>
+                            @if (method_exists($this, 'openDescontoDoItemNaGrade'))
+                                <th class="erp-pdv__grid-col-center erp-pdv__th-desconto-item" aria-label="Desconto"></th>
+                            @endif
                         </tr>
                     </thead>
                     <tbody>
@@ -153,10 +159,21 @@
                                     @endif
                                 </td>
                                 <td class="erp-pdv__grid-col-num">{{ number_format((float) ($item['total'] ?? 0), 2, ',', '') }}</td>
+                                @if (method_exists($this, 'openDescontoDoItemNaGrade'))
+                                    <td class="erp-pdv__grid-col-center erp-pdv__td-desconto-item">
+                                        <button
+                                            type="button"
+                                            class="erp-pdv__item-pct"
+                                            wire:click.stop="openDescontoDoItemNaGrade({{ $index }})"
+                                            title="Desconto / Acréscimo"
+                                            aria-label="Desconto do item {{ $index + 1 }}"
+                                        >%</button>
+                                    </td>
+                                @endif
                             </tr>
                         @empty
                             <tr class="erp-pdv__grid-empty">
-                                <td colspan="9">&nbsp;</td>
+                                <td colspan="{{ method_exists($this, 'openDescontoDoItemNaGrade') ? 10 : 9 }}">&nbsp;</td>
                             </tr>
                         @endforelse
                     </tbody>

@@ -11,6 +11,7 @@ use App\Support\Erp\Tef\Scope\ScopeTefDiagnostico;
 use App\Support\Erp\Tef\Scope\ScopeTefPdvGate;
 use App\Support\Erp\Tef\Scope\ScopeTefTerminalConfig;
 use App\Support\Erp\Tef\SuperTefApiClient;
+use App\Support\Erp\Tef\SuperTefLog;
 use App\Support\Erp\Tef\SuperTefFormasPagamento;
 use App\Support\Erp\Tef\SuperTefSofthouseToken;
 use App\Support\Erp\Tef\SuperTefTerminalConfig;
@@ -161,17 +162,20 @@ trait ManagesTerminalSuperTef
             $token = SuperTefSofthouseToken::get();
         }
 
+        $terminal = $this->findTerminalForTef($this->editingTerminalId);
         $chave = trim($this->tefClienteChaveInput);
-        if ($chave === '') {
-            $terminal = $this->findTerminalForTef($this->editingTerminalId);
-            if ($terminal) {
-                $chave = (string) (SuperTefTerminalConfig::read($terminal, withSecret: true)['cliente_chave'] ?? '');
-            }
+        if ($chave === '' && $terminal) {
+            $chave = (string) (SuperTefTerminalConfig::read($terminal, withSecret: true)['cliente_chave'] ?? '');
         }
 
         $posId = (int) trim($this->tefPosId);
         $client = new SuperTefApiClient($token);
-        $list = $client->listPos($chave);
+        $list = SuperTefLog::com([
+            'operacao' => 'teste',
+            'empresa' => (int) ($terminal?->empresa_id ?? 0),
+            'terminal' => (int) ($terminal?->id ?? 0),
+            'pos' => $posId,
+        ], fn () => $client->listPos($chave));
 
         if (! $list['ok']) {
             $this->tefTestStatus = 'error';

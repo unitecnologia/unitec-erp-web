@@ -335,7 +335,11 @@
                         </table>
                     </div>
 
-                    <aside class="erp-pdv-finalizar__totais-panel" aria-label="Totais da venda">
+                    <aside
+                        class="erp-pdv-finalizar__totais-panel"
+                        aria-label="Totais da venda"
+                        data-erp-os-ajuste-base="{{ number_format($this->osAjusteBaseFechamento(), 2, '.', '') }}"
+                    >
                         <div class="erp-pdv-finalizar__totais">
                             <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total">
                                 <span class="erp-pdv-finalizar__label">Subtotal:</span>
@@ -344,15 +348,18 @@
                                     <span class="erp-pdv-finalizar__money-value">{{ $this->subtotalGeral }}</span>
                                 </span>
                             </label>
-                            <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Acréscimo rateado nos itens">
+                            {{-- Sem wire:model.live: % ↔ R$ no navegador. O par sobe no concluir, Enter do cartão ou Voltar. --}}
+                            <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Acréscimo no total da OS">
                                 <span class="erp-pdv-finalizar__label">Acréscimo:</span>
                                 <div class="erp-fv-fin__ajuste-inputs">
-                                    <label class="erp-fv-fin__ajuste-field">
+                                    <label class="erp-fv-fin__ajuste-field" wire:ignore>
                                         <span class="erp-fv-fin__ajuste-suffix">%</span>
                                         <input
                                             type="text"
-                                            wire:model.live.debounce.300ms="osAcrescimoPct"
+                                            id="erp-os-ajuste-acrescimo-pct"
+                                            value="{{ $this->osAcrescimoPct }}"
                                             class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--acr"
+                                            data-erp-os-ajuste="acrescimo-pct"
                                             data-erp-os-acrescimo-pct
                                             inputmode="decimal"
                                             autocomplete="off"
@@ -361,12 +368,14 @@
                                             x-on:mouseup.stop.prevent="$el.select()"
                                         >
                                     </label>
-                                    <label class="erp-fv-fin__ajuste-field">
+                                    <label class="erp-fv-fin__ajuste-field" wire:ignore>
                                         <span class="erp-fv-fin__ajuste-suffix">R$</span>
                                         <input
                                             type="text"
-                                            wire:model.live.debounce.300ms="osAcrescimoValor"
+                                            id="erp-os-ajuste-acrescimo-valor"
+                                            value="{{ $this->osAcrescimoValor }}"
                                             class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--acr"
+                                            data-erp-os-ajuste="acrescimo-valor"
                                             data-erp-os-acrescimo-valor
                                             data-mask="money-br"
                                             inputmode="decimal"
@@ -378,15 +387,18 @@
                                     </label>
                                 </div>
                             </div>
+                            @if ($this->osHabilitarDescontoFechamento())
                             <div class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total erp-fv-fin__ajuste" title="Desconto rateado nos itens">
                                 <span class="erp-pdv-finalizar__label">Desconto:</span>
                                 <div class="erp-fv-fin__ajuste-inputs">
-                                    <label class="erp-fv-fin__ajuste-field">
+                                    <label class="erp-fv-fin__ajuste-field" wire:ignore>
                                         <span class="erp-fv-fin__ajuste-suffix">%</span>
                                         <input
                                             type="text"
-                                            wire:model.live.debounce.300ms="osDescontoPct"
+                                            id="erp-os-ajuste-desconto-pct"
+                                            value="{{ $this->osDescontoPct }}"
                                             class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--desc"
+                                            data-erp-os-ajuste="desconto-pct"
                                             inputmode="decimal"
                                             autocomplete="off"
                                             aria-label="Desconto percentual"
@@ -394,12 +406,14 @@
                                             x-on:mouseup.stop.prevent="$el.select()"
                                         >
                                     </label>
-                                    <label class="erp-fv-fin__ajuste-field">
+                                    <label class="erp-fv-fin__ajuste-field" wire:ignore>
                                         <span class="erp-fv-fin__ajuste-suffix">R$</span>
                                         <input
                                             type="text"
-                                            wire:model.live.debounce.300ms="osDescontoValor"
+                                            id="erp-os-ajuste-desconto-valor"
+                                            value="{{ $this->osDescontoValor }}"
                                             class="erp-pdv-finalizar__input erp-pdv-finalizar__input--num erp-fv-tv__input--desc"
+                                            data-erp-os-ajuste="desconto-valor"
                                             data-mask="money-br"
                                             inputmode="decimal"
                                             autocomplete="off"
@@ -410,6 +424,7 @@
                                     </label>
                                 </div>
                             </div>
+                            @endif
                             <label class="erp-pdv-finalizar__field erp-pdv-finalizar__field--total">
                                 <span class="erp-pdv-finalizar__label">Valor Restante:</span>
                                 <span class="erp-pdv-finalizar__money" aria-live="polite">

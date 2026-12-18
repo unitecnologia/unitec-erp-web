@@ -2,12 +2,13 @@
 
 namespace App\Support\Erp\Nfce;
 
+use App\Models\PdvVenda;
 use App\Models\PdvVendaNfce;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Contadores das abas NFC-e: 1× GROUP BY status sobre a query otimizada (STRAIGHT_JOIN / período).
- * Agrega status → abas (ex.: autorizada+simulada → Transmitidos).
+ * Contadores das abas e totalizadores do rodapé numa única passagem.
+ * A query recebida já traz empresa, período, chave e busca, sem filtro de aba.
  */
 final class NfceListStatusCounts
 {
@@ -17,11 +18,6 @@ final class NfceListStatusCounts
      */
     public static function paraAbas(Builder $querySemAba): array
     {
-        $tabs = [];
-        foreach (array_keys(PdvVendaNfce::tabLabels()) as $tab) {
-            $tabs[$tab] = 0;
-        }
-
         $table = $querySemAba->getModel()->getTable();
         $grammar = $querySemAba->getConnection()->getQueryGrammar();
         // wrapTable aplica o prefixo (ex.: unitec_) — obrigatório com STRAIGHT_JOIN.
@@ -39,17 +35,93 @@ final class NfceListStatusCounts
             $byStatus[(string) ($row->status_key ?? '')] = (int) ($row->qtd ?? 0);
         }
 
-        foreach ($tabs as $tab => $_) {
+        return self::formatarAbas($byStatus);
+    }
+
+    /**
+     * Abas e totais (bruto/canceladas) na mesma varredura da base sem aba.
+     * Notas simuladas entram na contagem e ficam de fora do dinheiro.
+     * Sem período, LEFT JOIN preserva NFC-e sem venda na contagem.
+     *
+     * @param  Builder<PdvVendaNfce>  $querySemAba
+     * @return array{abas: array<string, string>, bruto: float, canceladas: float}
+     */
+    public static function resumo(Builder $querySemAba): array
+    {
+        $query = clone $querySemAba;
+        $table = $query->getModel()->getTable();
+
+        if (! NfceListPeriodo::temOrigemVendas($query)) {
+            $query->leftJoin(
+                (new PdvVenda)->getTable().' as '.NfceListPeriodo::JOIN_ALIAS,
+                NfceListPeriodo::JOIN_ALIAS.'.id',
+                '=',
+                $table.'.pdv_venda_id',
+            );
+        }
+
+        $grammar = $query->getConnection()->getQueryGrammar();
+        $statusCol = $grammar->wrapTable($table).'.'.$grammar->wrap('status');
+        $simCol = $grammar->wrapTable($table).'.'.$grammar->wrap('simulada');
+        $prefix = (string) $query->getConnection()->getTablePrefix();
+        $aliasSql = $prefix !== '' ? $prefix.NfceListPeriodo::JOIN_ALIAS : NfceListPeriodo::JOIN_ALIAS;
+        $totalCol = $grammar->wrap($aliasSql).'.'.$grammar->wrap('total');
+        $fiscal = '('.$simCol.' = 0 OR '.$simCol.' IS NULL)';
+
+        $statuses = [];
+        foreach (array_keys(PdvVendaNfce::tabLabels()) as $tab) {
+            foreach (PdvVendaNfce::statusesForTab($tab) as $status) {
+                $statuses[$status] = 'q'.count($statuses);
+            }
+        }
+
+        $select = [];
+        foreach ($statuses as $status => $alias) {
+            $select[] = 'SUM('.$statusCol.' = '.$grammar->quoteString($status).') AS '.$alias;
+        }
+
+        $inList = implode(',', array_map(
+            static fn (string $status): string => $grammar->quoteString($status),
+            [
+                PdvVendaNfce::STATUS_AUTORIZADA,
+                PdvVendaNfce::STATUS_CANCELADA,
+                PdvVendaNfce::STATUS_CONTINGENCIA,
+            ],
+        ));
+        $select[] = 'COALESCE(SUM(CASE WHEN '.$fiscal.' AND '.$statusCol.' IN ('.$inList.') THEN '.$totalCol.' ELSE 0 END), 0) AS bruto';
+        $select[] = 'COALESCE(SUM(CASE WHEN '.$fiscal.' AND '.$statusCol.' = '.$grammar->quoteString(PdvVendaNfce::STATUS_CANCELADA).' THEN '.$totalCol.' ELSE 0 END), 0) AS canceladas';
+
+        $row = $query->toBase()
+            ->cloneWithout(['columns', 'orders', 'groups', 'havings', 'limit', 'offset'])
+            ->cloneWithoutBindings(['select', 'order'])
+            ->selectRaw(implode(', ', $select))
+            ->first();
+
+        $byStatus = [];
+        foreach ($statuses as $status => $alias) {
+            $byStatus[$status] = (int) ($row->{$alias} ?? 0);
+        }
+
+        return [
+            'abas' => self::formatarAbas($byStatus),
+            'bruto' => (float) ($row->bruto ?? 0),
+            'canceladas' => (float) ($row->canceladas ?? 0),
+        ];
+    }
+
+    /**
+     * @param  array<string, int>  $byStatus
+     * @return array<string, string>
+     */
+    private static function formatarAbas(array $byStatus): array
+    {
+        $out = [];
+        foreach (array_keys(PdvVendaNfce::tabLabels()) as $tab) {
             $qtd = 0;
             foreach (PdvVendaNfce::statusesForTab($tab) as $status) {
                 $qtd += (int) ($byStatus[$status] ?? 0);
             }
-            $tabs[$tab] = $qtd;
-        }
-
-        $out = [];
-        foreach ($tabs as $key => $qtd) {
-            $out[$key] = '('.self::formatar($qtd).')';
+            $out[$tab] = '('.self::formatar($qtd).')';
         }
 
         return $out;

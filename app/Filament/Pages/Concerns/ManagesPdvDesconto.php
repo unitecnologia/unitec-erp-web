@@ -297,20 +297,6 @@ trait ManagesPdvDesconto
                             return;
                         }
                     }
-                } else {
-                    $maxAcrescimoPct = $this->pdvConfig()->acrescimoMaximo();
-
-                    if ($maxAcrescimoPct > 0) {
-                        $precoMaximo = round($base * (1 + $maxAcrescimoPct / 100), 2);
-
-                        if ($novoPreco > $precoMaximo) {
-                            $this->notifyPdvError(
-                                'Acréscimo maior que o máximo permitido pela empresa (' . ErpMoney::formatBr($maxAcrescimoPct) . '%).'
-                            );
-
-                            return;
-                        }
-                    }
                 }
             }
         }

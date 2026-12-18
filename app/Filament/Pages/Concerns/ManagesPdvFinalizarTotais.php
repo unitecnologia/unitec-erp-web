@@ -22,8 +22,8 @@ trait ManagesPdvFinalizarTotais
     }
 
     /**
-     * Desconto/acréscimo vindos do documento importado (pedido/orçamento) valem mesmo com
-     * o campo desabilitado nos parâmetros: já foram concedidos no documento de origem.
+     * Desconto vindo do documento importado (pedido/orçamento) vale mesmo com
+     * o campo desabilitado nos parâmetros: já foi concedido no documento de origem.
      */
     public function finalizarDescontoValor(): float
     {
@@ -36,10 +36,6 @@ trait ManagesPdvFinalizarTotais
 
     public function finalizarAcrescimoValor(): float
     {
-        if (! $this->pdvConfig()->habilitarAcrescimoVenda()) {
-            return $this->importAcrescimoVenda();
-        }
-
         return ErpMoney::parseBr($this->finalizarForm['acrescimo_venda'] ?? '0');
     }
 
@@ -56,11 +52,6 @@ trait ManagesPdvFinalizarTotais
     public function getPdvHabilitarDescontoVendaProperty(): bool
     {
         return $this->pdvConfig()->habilitarDescontoVenda();
-    }
-
-    public function getPdvHabilitarAcrescimoVendaProperty(): bool
-    {
-        return $this->pdvConfig()->habilitarAcrescimoVenda();
     }
 
     public function getFinalizarSubtotalProperty(): string
@@ -94,20 +85,6 @@ trait ManagesPdvFinalizarTotais
             if ($desconto > $maxDesconto) {
                 $this->notifyPdvError(
                     'Desconto maior que o máximo permitido (' . ErpMoney::formatBr($maxPct) . '%).'
-                );
-
-                return false;
-            }
-        }
-
-        $maxAcrescimoPct = $this->pdvConfig()->acrescimoMaximo();
-
-        if ($maxAcrescimoPct > 0 && $acrescimo > 0 && $acrescimo > $this->importAcrescimoVenda() + 0.004) {
-            $maxAcrescimo = round($subtotal * $maxAcrescimoPct / 100, 2);
-
-            if ($acrescimo > $maxAcrescimo) {
-                $this->notifyPdvError(
-                    'Acréscimo maior que o máximo permitido (' . ErpMoney::formatBr($maxAcrescimoPct) . '%).'
                 );
 
                 return false;
@@ -157,8 +134,7 @@ trait ManagesPdvFinalizarTotais
             }
         }
 
-        if ($this->pdvConfig()->habilitarAcrescimoVenda()) {
-            if (array_key_exists('acrescimo_valor', $ajuste) || array_key_exists('acrescimo_pct', $ajuste)) {
+        if (array_key_exists('acrescimo_valor', $ajuste) || array_key_exists('acrescimo_pct', $ajuste)) {
                 $valor = ErpMoney::parseBr((string) ($ajuste['acrescimo_valor'] ?? '0'));
                 $pct = ErpMoney::parseBr((string) ($ajuste['acrescimo_pct'] ?? '0'));
                 $base = $this->finalizarSubtotalValor();
@@ -180,7 +156,6 @@ trait ManagesPdvFinalizarTotais
                 $this->finalizarForm['acrescimo_venda_pct'] = $base > 0
                     ? ErpMoney::formatBr(($valor / $base) * 100)
                     : '0,00';
-            }
         }
 
         // Preferir valores já recalculados no DOM (fonte da verdade na digitação).
@@ -188,6 +163,11 @@ trait ManagesPdvFinalizarTotais
             $this->aplicarPagamentosDoDom($ajuste['pagamentos']);
         } else {
             $this->syncFinalizarPagamentosAposAjuste();
+        }
+
+        // Cartão saiu do gross-up (zerou ou trocou): tira só o Δ da taxa antes do desconto.
+        if (method_exists($this, 'reconciliarRepasseCartaoSeFinalizadoraMudou')) {
+            $this->reconciliarRepasseCartaoSeFinalizadoraMudou();
         }
 
         // Pagamento misto: remove só o desconto automático (valores digitados no DOM permanecem).

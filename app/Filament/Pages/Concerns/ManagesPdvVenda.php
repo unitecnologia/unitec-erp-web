@@ -3,6 +3,9 @@
 namespace App\Filament\Pages\Concerns;
 
 use App\Livewire\Erp\PdvHotPath;
+use App\Models\CartaoBandeira;
+use App\Models\CartaoMaquininha;
+use App\Models\CartaoTaxa;
 use App\Models\Orcamento;
 use App\Models\PdvVenda;
 use App\Models\PdvVendaItem;
@@ -31,15 +34,35 @@ use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Livewire\Attributes\On;
 
 trait ManagesPdvVenda
 {
     use ManagesPdvFinalizarTotais;
     use ManagesPdvFinalizarTabelaPrazo;
-    use ManagesPdvFinalizarCartaoCanhoto;
+    use ManagesPdvFinalizarCartaoCanhoto {
+        recalcularTaxaCartaoCanhotoPos as protected recalcularTaxaCartaoCanhotoPosCompartilhado;
+        abrirCartaoCanhoto as protected abrirCartaoCanhotoCompartilhado;
+        aplicarConsultaTaxaCartaoCanhoto as aplicarConsultaTaxaCartaoCanhotoCompartilhado;
+    }
     use ManagesPdvPixQrcode;
     use ManagesPdvSuperTef;
+
+    /** @var array<string, string> */
+    public array $cartaoMaquininhaOptions = [];
+
+    /** @var array<string, string> */
+    public array $cartaoBandeiraOptions = [];
+
+    /** Recálculo aninhado do mesmo pedido (repasse gerando parcelas de novo). */
+    protected bool $pdvCartaoPularRecalculoTaxa = false;
+
+    /** Assinatura do último recálculo deste pedido, para não repetir a mesma leitura. */
+    protected ?string $pdvCartaoTaxaRecalcAssinatura = null;
+
+    /** @var array<string, bool> */
+    protected array $pdvExisteTaxaMemo = [];
 
     /** @var array<int, array<string, mixed>> */
     public array $cupomItens = [];
@@ -319,6 +342,9 @@ trait ManagesPdvVenda
 
     public function updatedFinalizarPagamentos(): void
     {
+        // Troca/zeragem da finalizadora do cartão: tira só o Δ da taxa, sem remorph.
+        $this->reconciliarRepasseCartaoSeFinalizadoraMudou();
+
         // Não limpar aviso de "informe o cliente": o sync do valor (máscara/debounce)
         // dispara este hook e apagava a mensagem assim que ela aparecia.
         if (($this->finalizarAlertaFoco ?? '') === 'cliente') {
@@ -328,6 +354,186 @@ trait ManagesPdvVenda
         $this->limparFinalizarAlerta();
         // Sem remorph: evita apagar digitação em outra finalizadora (pagamento misto / troco).
         $this->skipRender();
+    }
+
+    /**
+     * Qtd digitada no canhoto POS passa a valer na hora (taxa, repasse e parcelas).
+     * SuperTEF continua no F2. Não rouba o foco do campo.
+     */
+    public function updatedFinalizarCartaoParcelasQtd(mixed $value): void
+    {
+        if ($this->finalizarCartaoModoSuperTef || $this->finalizarCartaoRepasseEmSync || $this->finalizarCartaoGerandoParcelas) {
+            return;
+        }
+
+        $this->finalizarCartaoGerandoParcelas = true;
+        try {
+            $this->montarParcelasCartaoCanhoto(false);
+        } finally {
+            $this->finalizarCartaoGerandoParcelas = false;
+        }
+    }
+
+    /**
+     * Repasse regenera parcelas sem jogar o foco no NSU (o operador pode estar na qtd).
+     * A taxa deste pedido já foi lida; não consulta de novo só para redesenhar as parcelas.
+     */
+    protected function regenerarParcelasAposRepasseCartao(): void
+    {
+        $wasSyncing = $this->finalizarCartaoRepasseEmSync;
+        $this->finalizarCartaoRepasseEmSync = true;
+        $this->pdvCartaoPularRecalculoTaxa = true;
+        try {
+            $this->montarParcelasCartaoCanhoto(false);
+        } finally {
+            $this->pdvCartaoPularRecalculoTaxa = false;
+            $this->finalizarCartaoRepasseEmSync = $wasSyncing;
+        }
+    }
+
+    protected function abrirCartaoCanhoto(bool $superTef = false): bool
+    {
+        $resultado = $this->abrirCartaoCanhotoCompartilhado($superTef);
+
+        if (! $superTef) {
+            $this->cartaoMaquininhaOptions = CartaoMaquininha::optionsAtivas();
+            $this->cartaoBandeiraOptions = CartaoBandeira::optionsAtivas();
+        }
+
+        return $resultado;
+    }
+
+    protected function recalcularTaxaCartaoCanhotoPos(): void
+    {
+        if ($this->pdvCartaoPularRecalculoTaxa) {
+            return;
+        }
+
+        $assinatura = $this->pdvAssinaturaRecalculoTaxaCanhoto();
+        if ($this->pdvCartaoTaxaRecalcAssinatura !== null && $this->pdvCartaoTaxaRecalcAssinatura === $assinatura) {
+            return;
+        }
+
+        $this->recalcularTaxaCartaoCanhotoPosCompartilhado();
+        $this->pdvCartaoTaxaRecalcAssinatura = $this->pdvAssinaturaRecalculoTaxaCanhoto();
+    }
+
+    protected function atualizarConsultarTaxasDisponivel(): void
+    {
+        $this->finalizarCartaoConsultarTaxasDisponivel = false;
+
+        if ($this->finalizarCartaoModoSuperTef) {
+            return;
+        }
+
+        $pagamento = $this->resolvePagamentoCartaoContasReceber();
+        if ($pagamento === null || ! $this->canhotoPosMaquininhaBandeiraInformados()) {
+            return;
+        }
+
+        if (! app(\App\Support\Erp\Pdv\CartaoTaxaCalculoService::class)->formaTemControleAtivo($pagamento)) {
+            return;
+        }
+
+        $maxParcelas = (int) ($pagamento['max_parcelas'] ?? 0);
+        $this->finalizarCartaoConsultarTaxasDisponivel = $this->pdvExisteTaxaCadastradaCanhoto(
+            (int) ($pagamento['forma_pagamento_id'] ?? 0) ?: null,
+            $this->finalizarCartaoMaquininha,
+            $this->finalizarCartaoBandeira,
+            $maxParcelas > 0 ? $maxParcelas : null,
+        );
+    }
+
+    public function aplicarConsultaTaxaCartaoCanhoto(mixed $index = null): void
+    {
+        if ($index !== null && $index !== '') {
+            $i = (int) $index;
+            if (isset($this->finalizarCartaoConsultaTaxasRows[$i])) {
+                $this->selectedFinalizarCartaoConsultaTaxaIndex = $i;
+            }
+        }
+
+        $this->aplicarConsultaTaxaCartaoCanhotoCompartilhado();
+    }
+
+    protected function pdvAssinaturaRecalculoTaxaCanhoto(): string
+    {
+        $qtd = count($this->finalizarCartaoParcelasRows);
+        if ($qtd <= 0) {
+            $qtd = max(1, (int) preg_replace('/\D/', '', $this->finalizarCartaoParcelasQtd) ?: 1);
+        }
+
+        $base = $this->finalizarCartaoRepasseValorAplicado > 0
+            ? (float) $this->finalizarCartaoRepasseBaseValor
+            : (float) $this->finalizarCartaoTotalValor;
+        $pagamento = $this->resolvePagamentoCartaoContasReceber();
+
+        return implode('|', [
+            $this->finalizarCartaoModoSuperTef ? '1' : '0',
+            (string) $qtd,
+            mb_strtoupper(trim($this->finalizarCartaoMaquininha), 'UTF-8'),
+            mb_strtoupper(trim($this->finalizarCartaoBandeira), 'UTF-8'),
+            number_format(round($base, 2), 2, '.', ''),
+            $this->finalizarCartaoRepasseMarcado ? '1' : '0',
+            number_format(round((float) $this->finalizarCartaoRepasseValorAplicado, 2), 2, '.', ''),
+            number_format(round((float) $this->finalizarCartaoRepasseBaseValor, 2), 2, '.', ''),
+            (string) (int) ($pagamento['forma_pagamento_id'] ?? 0),
+        ]);
+    }
+
+    /**
+     * Mesmo critério da listagem (forma, maquininha, bandeira e teto de parcelas), em um EXISTS.
+     */
+    protected function pdvExisteTaxaCadastradaCanhoto(?int $formaId, string $maquininha, string $bandeira, ?int $maxParcelas): bool
+    {
+        if ($formaId === null || $formaId <= 0) {
+            return false;
+        }
+
+        $maq = mb_strtoupper(trim($maquininha), 'UTF-8');
+        $band = mb_strtoupper(trim($bandeira), 'UTF-8');
+        if ($maq === '' || $band === '') {
+            return false;
+        }
+
+        $teto = $maxParcelas !== null && $maxParcelas > 0
+            ? max(1, min(CartaoTaxa::QTD_PARCELAS_MAX, $maxParcelas))
+            : CartaoTaxa::QTD_PARCELAS_MAX;
+        $chave = $formaId.'|'.$maq.'|'.$band.'|'.$teto;
+
+        if (array_key_exists($chave, $this->pdvExisteTaxaMemo)) {
+            return $this->pdvExisteTaxaMemo[$chave];
+        }
+
+        if (! Schema::hasTable('cartao_taxas')) {
+            return $this->pdvExisteTaxaMemo[$chave] = false;
+        }
+
+        $maqTable = (new CartaoMaquininha())->getTable();
+        $bandTable = (new CartaoBandeira())->getTable();
+        $taxaTable = (new CartaoTaxa())->getTable();
+        $prefix = CartaoTaxa::query()->getConnection()->getTablePrefix();
+        $maqFisica = $prefix.$maqTable;
+        $bandFisica = $prefix.$bandTable;
+
+        $existe = CartaoTaxa::query()
+            ->where('forma_pagamento_id', $formaId)
+            ->whereBetween('qtd_parcelas', [CartaoTaxa::QTD_PARCELAS_MIN, $teto])
+            ->whereExists(function ($query) use ($maqTable, $taxaTable, $maqFisica, $maq): void {
+                $query->selectRaw('1')
+                    ->from($maqTable)
+                    ->whereColumn($maqTable.'.id', $taxaTable.'.cartao_maquininha_id')
+                    ->whereRaw('UPPER(TRIM('.$maqFisica.'.nome)) = ?', [$maq]);
+            })
+            ->whereExists(function ($query) use ($bandTable, $taxaTable, $bandFisica, $band): void {
+                $query->selectRaw('1')
+                    ->from($bandTable)
+                    ->whereColumn($bandTable.'.id', $taxaTable.'.cartao_bandeira_id')
+                    ->whereRaw('UPPER(TRIM('.$bandFisica.'.nome)) = ?', [$band]);
+            })
+            ->exists();
+
+        return $this->pdvExisteTaxaMemo[$chave] = $existe;
     }
 
     public function fecharFinalizarAlerta(): void
@@ -1728,6 +1934,20 @@ trait ManagesPdvVenda
     public function handlePdvHotExcluirCupom(int $index): void
     {
         $this->requestExcluirCupomItem($index);
+    }
+
+    #[On('erp-pdv-hot-desconto-item')]
+    public function openDescontoDoItemNaGrade(int $index): void
+    {
+        $this->syncCupomFromHotPathSession();
+
+        if (! isset($this->cupomItens[$index])) {
+            return;
+        }
+
+        $this->selectedCupomIndex = $index;
+        $this->pdvMostrarDetalheItem = true;
+        $this->openDescontoItemModal();
     }
 
     protected function proceedAfterProductSelected(Product $product): void

@@ -3,6 +3,7 @@ window.__erpListConfigByClass = window.__erpListConfigByClass || {};
 
 document.addEventListener('DOMContentLoaded', () => window.initErpListPages());
 document.addEventListener('livewire:navigated', () => {
+    window.__erpListNavVisit = (window.__erpListNavVisit || 0) + 1;
     // Navigate pode disparar antes do script inline empilhar a config — adia um tick.
     queueMicrotask(() => window.initErpListPages());
     setTimeout(() => window.initErpListPages(), 0);
@@ -70,10 +71,57 @@ function initErpListPage(config) {
 
     bindRowSelection(page, config);
     ensureKeyboardShortcutsBound();
+    focusErpListSearchOnOpen(page, config);
 
     if (typeof initErpDatepickers === 'function') {
         initErpDatepickers(page);
     }
+}
+
+function focusErpListSearchOnOpen(page, config) {
+    if (config.focusSearchOnOpen !== true || ! config.searchInput) {
+        return;
+    }
+
+    const visit = window.__erpListNavVisit || 0;
+    const key = String(config.pageClass || '') + ':' + visit;
+
+    if (page.dataset.erpListSearchFocused === key) {
+        return;
+    }
+
+    page.dataset.erpListSearchFocused = key;
+
+    const focusInput = () => {
+        if (! page.isConnected || page.dataset.erpListSearchFocused !== key) {
+            return;
+        }
+
+        const input = page.querySelector(config.searchInput);
+
+        if (! (input instanceof HTMLInputElement) || input.disabled) {
+            return;
+        }
+
+        const active = document.activeElement;
+
+        if (
+            active instanceof HTMLElement
+            && active !== input
+            && active !== document.body
+            && active !== document.documentElement
+            && page.contains(active)
+        ) {
+            return;
+        }
+
+        input.removeAttribute('readonly');
+        input.focus({ preventScroll: true });
+    };
+
+    focusInput();
+    setTimeout(focusInput, 60);
+    setTimeout(focusInput, 220);
 }
 
 function bindRowSelection(page, config) {

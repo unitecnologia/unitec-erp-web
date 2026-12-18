@@ -28,32 +28,47 @@ final class SuperTefApiClient
         $clienteChave = trim($clienteChave);
 
         if ($token === '') {
+            SuperTefLog::falhaConfig('Token da software house não configurado.');
+
             return $this->failList(0, 'Token da software house não configurado.');
         }
 
         if ($clienteChave === '') {
+            SuperTefLog::falhaConfig('Chave do cliente SuperTEF não informada.');
+
             return $this->failList(0, 'Chave do cliente SuperTEF não informada.');
         }
 
-        try {
-            $response = $this->http()->get('/pos', ['cliente_chave' => $clienteChave]);
-        } catch (ConnectionException) {
+        $medido = $this->medir(fn () => $this->http()->get('/pos', ['cliente_chave' => $clienteChave]));
+        if ($medido['erro'] instanceof ConnectionException) {
+            $this->logRede('teste', 'GET', '/pos', $medido['ms'], $medido['erro']);
+
             return $this->failList(0, 'Falha de rede com a API SuperTEF.');
-        } catch (\Throwable) {
+        }
+        if ($medido['erro'] !== null) {
+            $this->logRede('teste', 'GET', '/pos', $medido['ms'], $medido['erro']);
+
             return $this->failList(0, 'Falha ao consultar a API SuperTEF.');
         }
 
+        $response = $medido['valor'];
         $status = $response->status();
 
         if ($status === 401 || $status === 403) {
+            $this->logApi('teste', 'GET', '/pos', $status, $medido['ms'], 'Token da software house recusado pela API.');
+
             return $this->failList($status, 'Token da software house recusado pela API.');
         }
 
         if (! $response->successful()) {
             $msg = trim((string) ($response->json('error') ?? $response->json('message') ?? ''));
+            $msg = $msg !== '' ? $msg : 'API SuperTEF retornou HTTP '.$status.'.';
+            $this->logApi('teste', 'GET', '/pos', $status, $medido['ms'], $msg);
 
-            return $this->failList($status, $msg !== '' ? $msg : 'API SuperTEF retornou HTTP '.$status.'.');
+            return $this->failList($status, $msg);
         }
+
+        SuperTefLog::ok('teste', 'GET', '/pos', $status, $medido['ms']);
 
         $data = $response->json('data');
         $items = [];
@@ -139,25 +154,36 @@ final class SuperTefApiClient
     public function createPayment(array $payload): array
     {
         if (trim($this->token) === '') {
+            SuperTefLog::falhaConfig('Token da software house não configurado.');
+
             return $this->failPayment(0, 'Token da software house não configurado.', false);
         }
 
-        try {
-            $response = $this->http()->post('/pagamentos', $payload);
-        } catch (ConnectionException) {
+        $medido = $this->medir(fn () => $this->http()->post('/pagamentos', $payload));
+        if ($medido['erro'] instanceof ConnectionException) {
+            $this->logRede('envio', 'POST', '/pagamentos', $medido['ms'], $medido['erro']);
+
             return $this->failPayment(0, 'Falha de rede ao solicitar pagamento SuperTEF.', true);
-        } catch (\Throwable) {
+        }
+        if ($medido['erro'] !== null) {
+            $this->logRede('envio', 'POST', '/pagamentos', $medido['ms'], $medido['erro']);
+
             return $this->failPayment(0, 'Falha ao solicitar pagamento SuperTEF.', true);
         }
 
+        $response = $medido['valor'];
         $body = is_array($response->json()) ? $response->json() : [];
         $http = $response->status();
 
         if (! $response->successful()) {
             $msg = trim((string) ($body['error'] ?? $body['message'] ?? ''));
+            $msg = $msg !== '' ? $msg : 'HTTP '.$http;
+            $this->logApi('envio', 'POST', '/pagamentos', $http, $medido['ms'], $msg);
 
-            return $this->failPayment($http, $msg !== '' ? $msg : 'HTTP '.$http, false, $body);
+            return $this->failPayment($http, $msg, false, $body);
         }
+
+        SuperTefLog::ok('envio', 'POST', '/pagamentos', $http, $medido['ms']);
 
         return [
             'ok' => true,
@@ -174,25 +200,37 @@ final class SuperTefApiClient
     public function getPaymentByUniqueId(int $paymentUniqueId): array
     {
         if ($paymentUniqueId <= 0) {
+            SuperTefLog::falhaConfig('payment_uniqueid inválido.');
+
             return $this->failPayment(0, 'payment_uniqueid inválido.', false);
         }
 
-        try {
-            $response = $this->http()->get('/pagamentos/by-uniqueid/'.$paymentUniqueId);
-        } catch (ConnectionException) {
+        $endpoint = '/pagamentos/by-uniqueid/'.$paymentUniqueId;
+        $medido = $this->medir(fn () => $this->http()->get($endpoint));
+        if ($medido['erro'] instanceof ConnectionException) {
+            $this->logRede('consulta', 'GET', $endpoint, $medido['ms'], $medido['erro']);
+
             return $this->failPayment(0, 'Falha de rede ao consultar pagamento SuperTEF.', true);
-        } catch (\Throwable) {
+        }
+        if ($medido['erro'] !== null) {
+            $this->logRede('consulta', 'GET', $endpoint, $medido['ms'], $medido['erro']);
+
             return $this->failPayment(0, 'Falha ao consultar pagamento SuperTEF.', true);
         }
 
+        $response = $medido['valor'];
         $body = is_array($response->json()) ? $response->json() : [];
         $http = $response->status();
 
         if (! $response->successful()) {
             $msg = trim((string) ($body['error'] ?? $body['message'] ?? ''));
+            $msg = $msg !== '' ? $msg : 'HTTP '.$http;
+            $this->logApi('consulta', 'GET', $endpoint, $http, $medido['ms'], $msg);
 
-            return $this->failPayment($http, $msg !== '' ? $msg : 'HTTP '.$http, false, $body);
+            return $this->failPayment($http, $msg, false, $body);
         }
+
+        SuperTefLog::ok('consulta', 'GET', $endpoint, $http, $medido['ms']);
 
         return [
             'ok' => true,
@@ -214,6 +252,8 @@ final class SuperTefApiClient
         $orderId = trim($orderId);
 
         if ($clienteChave === '' || $orderId === '') {
+            SuperTefLog::falhaConfig('cliente_chave e order_id são obrigatórios.');
+
             return [
                 'ok' => false,
                 'http' => 0,
@@ -230,9 +270,10 @@ final class SuperTefApiClient
             'data_final' => $dataFinal ?: date('Y-m-d 23:59:59'),
         ];
 
-        try {
-            $response = $this->http()->get('/pagamentos', $query);
-        } catch (ConnectionException) {
+        $medido = $this->medir(fn () => $this->http()->get('/pagamentos', $query));
+        if ($medido['erro'] instanceof ConnectionException) {
+            $this->logRede('recuperacao', 'GET', '/pagamentos', $medido['ms'], $medido['erro']);
+
             return [
                 'ok' => false,
                 'http' => 0,
@@ -240,7 +281,10 @@ final class SuperTefApiClient
                 'items' => [],
                 'transport_error' => true,
             ];
-        } catch (\Throwable) {
+        }
+        if ($medido['erro'] !== null) {
+            $this->logRede('recuperacao', 'GET', '/pagamentos', $medido['ms'], $medido['erro']);
+
             return [
                 'ok' => false,
                 'http' => 0,
@@ -250,20 +294,25 @@ final class SuperTefApiClient
             ];
         }
 
+        $response = $medido['valor'];
         $body = is_array($response->json()) ? $response->json() : [];
         $http = $response->status();
 
         if (! $response->successful()) {
             $msg = trim((string) ($body['error'] ?? $body['message'] ?? ''));
+            $msg = $msg !== '' ? $msg : 'HTTP '.$http;
+            $this->logApi('recuperacao', 'GET', '/pagamentos', $http, $medido['ms'], $msg);
 
             return [
                 'ok' => false,
                 'http' => $http,
-                'message' => $msg !== '' ? $msg : 'HTTP '.$http,
+                'message' => $msg,
                 'items' => [],
                 'transport_error' => false,
             ];
         }
+
+        SuperTefLog::ok('recuperacao', 'GET', '/pagamentos', $http, $medido['ms']);
 
         $rows = is_array($body['data'] ?? null) ? $body['data'] : [];
         $items = [];
@@ -288,26 +337,38 @@ final class SuperTefApiClient
     public function cancelPayment(int $paymentUniqueId): array
     {
         if ($paymentUniqueId <= 0) {
+            SuperTefLog::falhaConfig('payment_uniqueid inválido.');
+
             return $this->failPayment(0, 'payment_uniqueid inválido.', false);
         }
 
-        try {
-            $response = $this->http()->put('/pagamentos/cancelar/'.$paymentUniqueId);
-        } catch (ConnectionException) {
+        $endpoint = '/pagamentos/cancelar/'.$paymentUniqueId;
+        $medido = $this->medir(fn () => $this->http()->put($endpoint));
+        if ($medido['erro'] instanceof ConnectionException) {
+            $this->logRede('cancelamento', 'PUT', $endpoint, $medido['ms'], $medido['erro']);
+
             return $this->failPayment(0, 'Falha de rede ao cancelar pagamento SuperTEF.', true);
-        } catch (\Throwable) {
+        }
+        if ($medido['erro'] !== null) {
+            $this->logRede('cancelamento', 'PUT', $endpoint, $medido['ms'], $medido['erro']);
+
             return $this->failPayment(0, 'Falha ao cancelar pagamento SuperTEF.', true);
         }
 
+        $response = $medido['valor'];
         $body = is_array($response->json()) ? $response->json() : [];
         $http = $response->status();
         $data = is_array($body['data'] ?? null) ? $body['data'] : $body;
 
         if (! $response->successful() || (($body['status'] ?? true) === false)) {
             $msg = trim((string) ($body['error'] ?? $body['message'] ?? ''));
+            $msg = $msg !== '' ? $msg : 'HTTP '.$http;
+            $this->logApi('cancelamento', 'PUT', $endpoint, $http, $medido['ms'], $msg);
 
-            return $this->failPayment($http, $msg !== '' ? $msg : 'HTTP '.$http, false, is_array($data) ? $data : $body);
+            return $this->failPayment($http, $msg, false, is_array($data) ? $data : $body);
         }
+
+        SuperTefLog::ok('cancelamento', 'PUT', $endpoint, $http, $medido['ms']);
 
         return [
             'ok' => true,
@@ -318,9 +379,42 @@ final class SuperTefApiClient
         ];
     }
 
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $chamada
+     * @return array{valor: T|null, erro: ?\Throwable, ms: int}
+     */
+    private function medir(callable $chamada): array
+    {
+        $inicio = hrtime(true);
+
+        try {
+            return ['valor' => $chamada(), 'erro' => null, 'ms' => $this->ms($inicio)];
+        } catch (\Throwable $e) {
+            return ['valor' => null, 'erro' => $e, 'ms' => $this->ms($inicio)];
+        }
+    }
+
+    private function ms(int $inicio): int
+    {
+        return max(0, (int) round((hrtime(true) - $inicio) / 1_000_000));
+    }
+
+    private function logRede(string $operacao, string $metodo, string $endpoint, int $ms, \Throwable $erro): void
+    {
+        SuperTefLog::falha($operacao, $metodo, $endpoint, 0, $ms, '', $erro, 'rede');
+    }
+
+    private function logApi(string $operacao, string $metodo, string $endpoint, int $http, int $ms, string $mensagem): void
+    {
+        SuperTefLog::falha($operacao, $metodo, $endpoint, $http, $ms, $mensagem, null, 'api');
+    }
+
     private function http(): PendingRequest
     {
         return Http::baseUrl(rtrim($this->baseUrl, '/'))
+            ->withOptions(SuperTefSsl::opcoes())
             ->acceptJson()
             ->withToken(trim($this->token))
             ->timeout(15)

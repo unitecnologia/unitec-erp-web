@@ -38,6 +38,20 @@ class NfceTerminalSequenciaTest extends TestCase
     public function test_mesma_serie_ignora_zeros_a_esquerda(): void
     {
         $this->assertTrue(NfceTerminalSequencia::mesmaSerie('1', '001'));
+        $this->assertTrue(NfceTerminalSequencia::mesmaSerie('0', '000'));
         $this->assertFalse(NfceTerminalSequencia::mesmaSerie('1', '2'));
+        $this->assertFalse(NfceTerminalSequencia::mesmaSerie('0', '1'));
+    }
+
+    public function test_serie_zero_nao_vira_serie_um(): void
+    {
+        $terminal = new Terminal(['serie' => '0']);
+        $params = new VendasParametro(['serie' => '0']);
+
+        $this->assertSame('0', NfceTerminalSequencia::serieEfetiva($terminal, $params));
+        $this->assertSame(0, NfceTerminalSequencia::serieEfetivaInt($terminal, $params));
+        $this->assertSame(0, NfceTerminalSequencia::serieEfetivaInt(new Terminal(['serie' => '000']), $params));
+        $this->assertSame(1, NfceTerminalSequencia::serieEfetivaInt(new Terminal(['serie' => '1']), $params));
+        $this->assertSame(1, NfceTerminalSequencia::serieEfetivaInt(new Terminal(['serie' => '01']), $params));
     }
 }

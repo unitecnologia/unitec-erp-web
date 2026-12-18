@@ -215,7 +215,7 @@ class NfceRelatorioReport
     /**
      * @return list<array{cst: string, csosn: string, total_raw: float}>
      */
-    protected static function extractTributacaoLinhas(PdvVendaNfce $nfce): array
+    public static function extractTributacaoLinhas(PdvVendaNfce $nfce): array
     {
         $xml = trim((string) ($nfce->xml ?? ''));
 
