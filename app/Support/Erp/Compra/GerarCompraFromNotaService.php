@@ -12,6 +12,7 @@ use App\Support\Erp\Audit\ErpOperacaoLogService;
 use App\Support\Erp\BrDecimal;
 use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpTimezone;
+use App\Support\Erp\NotaFornecedor\ItemXmlValorComercial;
 use App\Support\Erp\NotaFornecedor\NotaFornecedorDanfeReportService;
 use App\Support\Erp\NotaFornecedor\NotaFornecedorFornecedorCadastro;
 use App\Support\Erp\NotaFornecedor\NotaFornecedorItensSyncService;
@@ -311,8 +312,18 @@ final class GerarCompraFromNotaService
                 continue;
             }
 
-            // Valor cheio da nota (vProd / emb × prc). Preferência: valor_total do modal.
-            if ($valorCheioInformado > 0) {
+            $valoresXml = ItemXmlValorComercial::resolver(
+                $qtdEmb,
+                $qtdUnid,
+                (float) ($row['v_un_com'] ?? 0),
+                (float) ($row['q_com'] ?? 0),
+                BrDecimal::parse($row['v_prod'] ?? $row['valor_total'] ?? 0, 2),
+            );
+
+            // Valor cheio da nota (vProd / emb × prc). Preferência: vUnCom/qCom do XML, depois valor_total do modal.
+            if ($valoresXml !== null) {
+                $totalLinha = $valoresXml['total'];
+            } elseif ($valorCheioInformado > 0) {
                 $totalLinha = round($valorCheioInformado, 2);
             } elseif ($qtdEmb > 0) {
                 $totalLinha = round($qtdEmb * $precoEmb, 2);
@@ -320,8 +331,10 @@ final class GerarCompraFromNotaService
                 $totalLinha = round($qtdTotal * ($precoEmb / $qtdUnid), 2);
             }
 
-            // vL. custo = valor cheio ÷ Qtd.Compra (qtd total).
-            $vlCusto = round($totalLinha / $qtdTotal, 4);
+            // vL. custo = vUnCom ÷ Qtd. Unid.; sem XML, valor cheio ÷ Qtd.Compra (qtd total).
+            $vlCusto = $valoresXml !== null
+                ? round($valoresXml['custo'], 4)
+                : round($totalLinha / $qtdTotal, 4);
 
             $out[] = [
                 'product_id' => $productId,
@@ -342,7 +355,9 @@ final class GerarCompraFromNotaService
     }
 
     /**
-     * Mesma conta do lançamento de Compra: subtotal − desconto + frete + seguro + outras + IPI + ST.
+     * Mesma base do lançamento de Compra: o vNF do XML (já traz todos os componentes do leiaute).
+     * Diferença comercial dos itens (subtotal ≠ vProd) é repassada ao total.
+     * Sem vNF: vProd − vDesc − vICMSDeson deduzido + vST + vFCPST + vFrete + vSeg + vOutro + vII + vIPI + vIPIDevol + vServ.
      */
     private function totalCompraComoLancamento(NotaFornecedor $nota, float $subtotalItens): float
     {
@@ -364,14 +379,31 @@ final class GerarCompraFromNotaService
         };
 
         $subtotalXml = $money($totais['subtotal'] ?? $totais['total_produtos'] ?? null);
+        $vnf = $money($totais['total'] ?? $totais['total_nota'] ?? null);
+
+        if ($vnf > 0) {
+            $ajusteItens = $subtotalXml > 0 ? round($subtotalItens - $subtotalXml, 2) : 0.0;
+            $total = round($vnf + $ajusteItens, 2);
+
+            return $total > 0 ? $total : round($subtotalItens, 2);
+        }
+
         $subtotal = $subtotalXml > 0 ? $subtotalXml : $subtotalItens;
         $desconto = $money($totais['desconto'] ?? null);
+        $desonerado = $money($totais['icms_desonerado_deduzido'] ?? null);
         $frete = $money($totais['frete'] ?? null);
         $seguro = $money($totais['seguro'] ?? null);
         $outras = $money($totais['outras'] ?? $totais['despesas'] ?? null);
         $ipi = $money($totais['total_ipi'] ?? null);
+        $ipiDevolvido = $money($totais['ipi_devolvido'] ?? null);
         $st = $money($totais['total_st'] ?? $totais['valor_icms_st'] ?? null);
-        $total = round($subtotal - $desconto + $frete + $seguro + $outras + $ipi + $st, 2);
+        $fcpSt = $money($totais['fcp_st'] ?? null);
+        $ii = $money($totais['ii'] ?? null);
+        $servicos = $money($totais['servicos'] ?? null);
+        $total = round(
+            $subtotal - $desconto - $desonerado + $st + $fcpSt + $frete + $seguro + $outras + $ii + $ipi + $ipiDevolvido + $servicos,
+            2,
+        );
 
         return $total > 0 ? $total : round($subtotalItens, 2);
     }

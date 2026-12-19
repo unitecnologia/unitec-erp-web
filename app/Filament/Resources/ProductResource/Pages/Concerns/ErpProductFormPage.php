@@ -123,6 +123,7 @@ trait ErpProductFormPage
 
         if ($this->embedsInNotaFornecedor) {
             $classes[] = 'erp-orcamento-embed';
+            $classes[] = 'erp-nf-forn-embed';
         }
 
         return $classes;

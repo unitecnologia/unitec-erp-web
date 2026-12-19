@@ -55,7 +55,7 @@
 @endif
 
 @if (ErpPageAssets::resourceSegment() === 'notas-fornecedores')
-    <script src="{{ asset('js/erp-notas-fornecedores.js') }}?v={{ $version }}-v4" defer></script>
+    <script src="{{ asset('js/erp-notas-fornecedores.js') }}?v={{ $version }}-v5" defer></script>
 @endif
 @if (ErpPageAssets::resourceSegment() === 'permissoes')
     <script src="{{ asset('js/erp-permissoes.js') }}?v={{ $version }}-v1" defer></script>

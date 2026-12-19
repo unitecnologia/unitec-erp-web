@@ -56,6 +56,13 @@ Schedule::command('contador-cloud:retry --limit=100')
     ->withoutOverlapping()
     ->appendOutputTo(storage_path('logs/contador-cloud-retry.log'));
 
+// NFC-e substituída por contingência no fechamento do PDV: transmite a substituta e cancela/inutiliza
+// a original fora do caixa. Sem pendência vencida, só uma consulta local leve.
+Schedule::call(static fn () => (new \App\Support\Fiscal\NfceSubstituicaoService())->processarPendentes())
+    ->name('nfce-substituicoes')
+    ->everyMinute()
+    ->when(static fn (): bool => $tarefaGlobal() && \App\Support\Fiscal\NfceSubstituicaoService::temPendente());
+
 // Exclusão mútua pelo flock do próprio comando (liberado pelo SO se o processo morrer);
 // o mutex de cache do withoutOverlapping/runInBackground podia ficar preso por 24h no Windows.
 Schedule::command('unitec:hotfix --agendado')

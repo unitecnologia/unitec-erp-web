@@ -27,6 +27,7 @@
 
             <div
                 class="erp-pdv-finalizar"
+                data-erp-pdv-fin-sessao="{{ $this->finalizarSessaoId }}"
                 data-erp-pdv-pag-padrao-dinheiro="{{ $this->pdvConfig()->pagamentoPadraoDinheiro() ? '1' : '0' }}"
                 data-erp-pdv-fin-last-total="{{ number_format((float) $this->finalizarTotalVendaValor(), 2, '.', '') }}"
             >
@@ -854,7 +855,7 @@
                                         </td>
                                         <td
                                             class="erp-pdv__grid-col-center erp-pdv-finalizar__atalho"
-                                            wire:click.stop="selectPagamentoByAtalho('{{ $pagamento['atalho'] }}')"
+                                            data-erp-pdv-fin-atalho="{{ $pagamento['atalho'] }}"
                                         ><kbd class="erp-pdv-finalizar__kbd">{{ $pagamento['atalho'] }}</kbd></td>
                                     </tr>
                                 @endforeach

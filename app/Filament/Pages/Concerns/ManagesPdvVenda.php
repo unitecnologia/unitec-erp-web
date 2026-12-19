@@ -132,6 +132,9 @@ trait ManagesPdvVenda
 
     public string $finalizarAba = 'totais';
 
+    /** Identificador da abertura atual do F7; isola o estado JS e rejeita chamadas de fechamentos anteriores. */
+    public string $finalizarSessaoId = '';
+
     public bool $finalizarConfirmSair = false;
 
     public bool $pdvConfirmCancelarVenda = false;
@@ -587,6 +590,7 @@ trait ManagesPdvVenda
             'acrescimo_venda' => ErpMoney::formatBr($acrescimoImport),
             'acrescimo_venda_pct' => $acrescimoPct,
         ];
+        $this->finalizarSessaoId = bin2hex(random_bytes(8));
         $this->finalizarAba = 'totais';
         $this->finalizarConfirmSair = false;
         $this->pdvConfirmCancelarVenda = false;
@@ -886,8 +890,19 @@ trait ManagesPdvVenda
         $this->dispatch('erp-pdv-focus-finalizar-pagamento', index: $index);
     }
 
-    public function selectPagamentoByAtalho(string $atalho): void
+    /**
+     * @param  int|null  $transferirDe  Finalizadora que o browser identificou como única e preenchida
+     *                                  automaticamente (sem digitação); null = comportamento normal.
+     */
+    public function selectPagamentoByAtalho(string $atalho, ?int $transferirDe = null, ?string $sessao = null): void
     {
+        // Tecla/clique de um F7 já fechado não mexe nos pagamentos do fechamento atual.
+        if ($sessao !== null && ! $this->finalizarSessaoValida($sessao)) {
+            $this->skipRender();
+
+            return;
+        }
+
         // Enquanto busca cliente (F2), teclas do nome não podem virar atalho (ex.: D = Dinheiro).
         if ($this->finalizarClienteConsulta) {
             return;
@@ -897,11 +912,67 @@ trait ManagesPdvVenda
 
         foreach ($this->finalizarPagamentos as $index => $pagamento) {
             if (strtoupper($pagamento['atalho']) === $atalho) {
+                if ($transferirDe !== null) {
+                    $this->transferirPagamentoAutomaticoSePermitido($transferirDe, (int) $index);
+                }
+
                 $this->aplicarValorRestanteNaFormaPagamento($index);
 
                 return;
             }
         }
+    }
+
+    /**
+     * Troca de forma com uma tecla: zera a única finalizadora automática para a nova receber o total.
+     * Pagamento manual, misto, crédito do cliente ou transação PIX/TEF/canhoto iniciada: não mexe.
+     */
+    protected function transferirPagamentoAutomaticoSePermitido(int $de, int $para): void
+    {
+        if ($de === $para
+            || ! isset($this->finalizarPagamentos[$de], $this->finalizarPagamentos[$para])
+            || $this->isLinhaCreditoCliente($this->finalizarPagamentos[$para])
+            || $this->isLinhaCreditoCliente($this->finalizarPagamentos[$de])
+            || $this->finalizarTransacaoPagamentoIniciada()
+        ) {
+            return;
+        }
+
+        foreach ($this->finalizarPagamentos as $i => $pagamento) {
+            $temValor = ErpMoney::parseBr($pagamento['valor'] ?? '0') > 0.009;
+            if ($temValor !== ((int) $i === $de)) {
+                return;
+            }
+        }
+
+        $pagamentos = $this->finalizarPagamentos;
+        $pagamentos[$de]['valor'] = ErpMoney::formatBr(0);
+        $this->finalizarPagamentos = $pagamentos;
+
+        // Taxa repassada do cartão de origem sai junto (total volta à base antes de ir para a nova forma).
+        if (method_exists($this, 'reconciliarRepasseCartaoSeFinalizadoraMudou')) {
+            $this->reconciliarRepasseCartaoSeFinalizadoraMudou();
+        }
+
+        $sessaoJs = json_encode($this->finalizarSessaoId, JSON_UNESCAPED_UNICODE);
+        $this->js('window.erpPdvZerarPagamentoAuto && window.erpPdvZerarPagamentoAuto('.$de.', '.$sessaoJs.');');
+    }
+
+    protected function finalizarTransacaoPagamentoIniciada(): bool
+    {
+        return $this->finalizarPixCobrancaId !== null
+            || $this->finalizarPixQrConfirmado
+            || $this->finalizarPixQrAberta
+            || $this->finalizarPixQrGerando
+            || $this->finalizarSuperTefIntencaoId !== null
+            || $this->finalizarSuperTefConfirmado
+            || $this->finalizarSuperTefEnviando
+            || $this->finalizarSuperTefAguardandoConclusao
+            || $this->finalizarSuperTefAberta
+            || $this->finalizarSuperTefFromImport
+            || $this->finalizarSuperTefResolverAberta
+            || $this->finalizarCartaoCanhotoConfirmado
+            || $this->finalizarCartaoCanhotoAberta;
     }
 
     protected function aplicarValorRestanteNaFormaPagamento(int $index): void
@@ -1299,6 +1370,7 @@ trait ManagesPdvVenda
         $this->pdvSearch = '';
         $this->pdvSearchResults = [];
         $this->selectedSearchIndex = null;
+        $this->pdvEscolhaAmbiguaPendente = false;
         $this->resetLaunchFlow();
         $this->syncPdvPreviewFotoFromCupomSelection();
     }
@@ -1309,6 +1381,20 @@ trait ManagesPdvVenda
 
     /** Match exato ambíguo (mesmo nível de prioridade) — não lança automaticamente. */
     public bool $pdvExactLookupAmbiguous = false;
+
+    /** Lista de candidatos de um código ambíguo aguardando o operador escolher (setas + Enter, clique duplo). */
+    public bool $pdvEscolhaAmbiguaPendente = false;
+
+    /**
+     * Novo código digitado/bipado: seleção, lista e produto pendente da pesquisa anterior não podem ser lançados.
+     */
+    protected function descartarSelecaoPesquisaAnterior(): void
+    {
+        $this->pdvSearchResults = [];
+        $this->selectedSearchIndex = null;
+        $this->pdvPendingLaunchProductId = null;
+        $this->pdvEscolhaAmbiguaPendente = false;
+    }
 
     protected function sinalizarProdutoNaoEncontrado(?string $codigo): void
     {
@@ -1393,6 +1479,15 @@ trait ManagesPdvVenda
         $parsed = $this->parsePdvSearchTerm($this->pdvSearch);
         $term = $parsed['term'];
 
+        // Qtde/Preço: o produto já foi escolhido (bip único, lista ou Acesso Rápido); não reconsultar pelo texto.
+        if ($this->pdvPendingLaunchProductId && in_array($this->pdvLaunchStep, ['qtd', 'preco'], true)) {
+            $pendente = Product::query()->find($this->pdvPendingLaunchProductId);
+
+            if ($pendente) {
+                return $pendente;
+            }
+        }
+
         // Acesso Rápido / balança / clique: pending id vale mesmo com Código vazio.
         if ($term === '') {
             if ($this->pdvPendingLaunchProductId) {
@@ -1403,6 +1498,11 @@ trait ManagesPdvVenda
         }
 
         $product = $this->findExactProductForPdv($term);
+
+        // Código ambíguo: nunca cair na seleção/primeira linha; o operador escolhe na lista.
+        if ($this->pdvExactLookupAmbiguous) {
+            return null;
+        }
 
         // Preferir o id da seleção (clique/setas) antes do índice da lista:
         // Enter sincroniza pdvSearch e pode reordenar/refresh a grade.
@@ -1526,10 +1626,14 @@ trait ManagesPdvVenda
     {
         $parsed = $this->parsePdvSearchTerm($this->pdvSearch);
         $term = $parsed['term'];
+        $this->pdvEscolhaAmbiguaPendente = false;
 
         if ($term === '') {
             $this->pdvSearchResults = [];
             $this->selectedSearchIndex = null;
+            if ($this->pdvLaunchStep === 'search') {
+                $this->pdvPendingLaunchProductId = null;
+            }
             $this->syncPdvPreviewFotoFromCupomSelection();
 
             return;
@@ -1547,6 +1651,9 @@ trait ManagesPdvVenda
         if ($this->isNumericPdvTerm($term)) {
             $this->pdvSearchResults = [];
             $this->selectedSearchIndex = null;
+            if ($this->pdvLaunchStep === 'search') {
+                $this->pdvPendingLaunchProductId = null;
+            }
 
             return;
         }
@@ -1807,11 +1914,40 @@ trait ManagesPdvVenda
         $this->dispatch('erp-pdv-focus-search');
     }
 
-    public function handlePdvSearchEnter(?string $codigo = null): void
+    public function handlePdvSearchEnter(?string $codigo = null, ?string $tipoCodigo = null): void
     {
+        if (! $this->pdvTerminalPermiteNovaVenda()) {
+            return;
+        }
+
+        if (is_string($tipoCodigo)) {
+            $this->pdvTipoCodigo = \App\Support\Erp\Pdv\PdvCaixaRapidoBipService::normalizarTipoCodigo($tipoCodigo);
+        }
 
         if (is_string($codigo)) {
-            $this->pdvSearch = mb_strtoupper(trim($codigo), 'UTF-8');
+            $novoTermo = mb_strtoupper(trim($codigo), 'UTF-8');
+
+            // Enter vazio com a lista de um código ambíguo: lança só a linha marcada pelo operador (nunca abre o fechamento).
+            if ($novoTermo === '' && $this->pdvEscolhaAmbiguaPendente) {
+                if (
+                    $this->caixaAberto
+                    && $this->selectedSearchIndex !== null
+                    && isset($this->pdvSearchResults[$this->selectedSearchIndex])
+                ) {
+                    $this->pdvEscolhaAmbiguaPendente = false;
+                    $this->beginLaunchFromSearch((int) $this->selectedSearchIndex);
+                } else {
+                    $this->dispatch('erp-pdv-focus-search');
+                }
+
+                return;
+            }
+
+            if ($novoTermo !== '' && $this->pdvLaunchStep === 'search' && $this->termoPdvEhCodigo($novoTermo)) {
+                $this->descartarSelecaoPesquisaAnterior();
+            }
+
+            $this->pdvSearch = $novoTermo;
         }
 
         if (! $this->caixaAberto) {
@@ -1835,6 +1971,8 @@ trait ManagesPdvVenda
             // Com aviso de "não encontrado" aberto, Enter não fecha o aviso
             // (só some no clique do OK) e também não abre o fechamento.
             if ($this->produtoNaoEncontradoCodigo !== null) {
+                $this->dispatch('erp-pdv-focus-search');
+
                 return;
             }
 
@@ -1860,9 +1998,11 @@ trait ManagesPdvVenda
 
         // Grade de descrição já carregada: Enter usa o product_id selecionado
         // (sem ProductExactLookup / sem passar pelo HotPath).
+        // Em modo REFERÊNCIA, letras fazem parte da referência e vão direto ao lookup exato.
         $termoEnter = trim($this->pdvSearch);
         if (
-            $this->pdvSearchResults !== []
+            $this->pdvTipoCodigo !== \App\Support\Erp\Pdv\PdvCaixaRapidoBipService::TIPO_REFERENCIA
+            && $this->pdvSearchResults !== []
             && $this->selectedSearchIndex !== null
             && isset($this->pdvSearchResults[$this->selectedSearchIndex])
             && ! str_contains($termoEnter, '*')
@@ -1914,14 +2054,31 @@ trait ManagesPdvVenda
         $this->proceedAfterProductSelected($product);
     }
 
-    #[On('erp-pdv-hot-delegate')]
-    public function handlePdvHotDelegate(string $codigo = ''): void
+    /**
+     * Código/barras/=referência (ou qualquer texto no modo REFERÊNCIA). Descrição com letras segue a lista já carregada.
+     */
+    protected function termoPdvEhCodigo(string $termo): bool
     {
+        $termo = trim($termo);
+
+        if (str_starts_with($termo, '=')
+            || $this->pdvTipoCodigo === \App\Support\Erp\Pdv\PdvCaixaRapidoBipService::TIPO_REFERENCIA) {
+            return true;
+        }
+
+        return preg_match('/[A-Za-zÀ-ÿ]/u', $termo) !== 1;
+    }
+
+    #[On('erp-pdv-hot-delegate')]
+    public function handlePdvHotDelegate(
+        string $codigo = '',
+        string $tipoCodigo = \App\Support\Erp\Pdv\PdvCaixaRapidoBipService::TIPO_BARRAS,
+    ): void {
         // O hot path (PdvHotPath) grava o cupom na session; ao delegar (ex.: preco_variavel/DIVERSOS),
         // o PdvPage pode estar com estado antigo e sobrescrever a sessão ao persistir.
         $this->syncCupomFromHotPathSession();
 
-        $this->handlePdvSearchEnter($codigo);
+        $this->handlePdvSearchEnter($codigo, $tipoCodigo);
         // Não disparar reload aqui: o cupom ainda não foi alterado (produto com preco_variavel
         // abre o passo qtd/preco; o reload é feito ao confirmar o item em confirmAddProduct).
     }
@@ -2395,6 +2552,10 @@ trait ManagesPdvVenda
         ?string $tabelaNivel = null,
         bool $skipTabelaPrecoCheck = false,
     ): void {
+        if (! $this->pdvTerminalPermiteNovaVenda()) {
+            return;
+        }
+
         // Código/barras no HotPath e pesquisa no page compartilham a session.
         // Sem sync, incluir pela pesquisa sobrescrevia o cupom com só o item novo.
         $this->syncCupomFromHotPathSession();
@@ -2654,6 +2815,7 @@ trait ManagesPdvVenda
         if ($hits->count() > 1) {
             $this->pdvSearch = $termoExibido;
             $this->preencherPdvSearchResultsFromProducts($hits);
+            $this->pdvEscolhaAmbiguaPendente = true;
             Notification::make()
                 ->title('Referência ambígua.')
                 ->body('Há mais de um produto com esta referência. Selecione na lista.')
@@ -2722,7 +2884,11 @@ trait ManagesPdvVenda
             return null;
         }
 
-        $lookup = app(ProductExactLookupService::class)->lookup($term);
+        $tipo = \App\Support\Erp\Pdv\PdvCaixaRapidoBipService::normalizarTipoCodigo($this->pdvTipoCodigo);
+        $lookup = app(ProductExactLookupService::class)->lookupMesmoNivel(
+            $term,
+            \App\Support\Erp\Pdv\PdvCaixaRapidoBipService::camposParaTipoCodigo($tipo),
+        );
 
         if ($lookup->isUnique()) {
             return $lookup->product;
@@ -2731,7 +2897,12 @@ trait ManagesPdvVenda
         if ($lookup->isAmbiguous()) {
             $this->pdvExactLookupAmbiguous = true;
             $this->preencherPdvSearchResultsFromProducts($lookup->candidates);
+            $this->pdvEscolhaAmbiguaPendente = true;
 
+            return null;
+        }
+
+        if ($tipo !== \App\Support\Erp\Pdv\PdvCaixaRapidoBipService::TIPO_BARRAS) {
             return null;
         }
 
@@ -2779,6 +2950,7 @@ trait ManagesPdvVenda
         if ($pesados->count() > 1) {
             $this->pdvExactLookupAmbiguous = true;
             $this->preencherPdvSearchResultsFromProducts($pesados);
+            $this->pdvEscolhaAmbiguaPendente = true;
 
             return null;
         }
@@ -3017,6 +3189,10 @@ trait ManagesPdvVenda
 
     public function openFinalizarVenda(): void
     {
+        if (! $this->pdvTerminalPermiteNovaVenda()) {
+            return;
+        }
+
         if (! $this->caixaAberto) {
             Notification::make()
                 ->title('Caixa fechado.')
@@ -3140,8 +3316,31 @@ trait ManagesPdvVenda
         $this->finalizarConfirmSair = false;
     }
 
-    public function confirmFinalizarVenda(): void
+    /**
+     * Chamada do browser pertence ao F7 aberto agora (não a um fechamento anterior)?
+     */
+    protected function finalizarSessaoValida(string $sessao): bool
     {
+        return ($this->activeModal ?? null) === 'finalizar'
+            && $this->finalizarSessaoId !== ''
+            && hash_equals($this->finalizarSessaoId, $sessao);
+    }
+
+    /** Ignora a confirmação sem tocar no F7 atual; o browser só destrava se ela for do F7 em tela. */
+    protected function rejeitarConfirmacaoSessaoFinalizar(string $sessao): void
+    {
+        $this->dispatch('erp-pdv-finalizar-sessao-rejeitada', sessao: $sessao);
+        $this->skipRender();
+    }
+
+    public function confirmFinalizarVenda(?string $sessao = null): void
+    {
+        if ($sessao !== null && ! $this->finalizarSessaoValida($sessao)) {
+            $this->rejeitarConfirmacaoSessaoFinalizar($sessao);
+
+            return;
+        }
+
         $unica = $this->pdvFinalizarOperacaoUnica;
 
         if ($unica !== null) {
@@ -3153,8 +3352,14 @@ trait ManagesPdvVenda
         $this->notifyPdvError('Selecione o tipo de fechamento (NFC-e ou Pedido).');
     }
 
-    public function confirmFinalizarComOperacao(string $operacao): void
+    public function confirmFinalizarComOperacao(string $operacao, ?string $sessao = null): void
     {
+        if ($sessao !== null && ! $this->finalizarSessaoValida($sessao)) {
+            $this->rejeitarConfirmacaoSessaoFinalizar($sessao);
+
+            return;
+        }
+
         $operacao = $this->resolverOperacaoFinalizarPdv($operacao);
 
         if (! $this->operacaoFinalizarPermitidaPdv($operacao)) {
@@ -3956,6 +4161,7 @@ trait ManagesPdvVenda
                         $this->pdvConfig()->empresa(),
                         (string) $nfceOperacao,
                         $this->pdvNfceTempos?->progresso(),
+                        fechamentoPdv: true,
                     );
                     $nfceSimulada = $nfce->simulada;
                     // Só "concluída" com autorização SEFAZ (ou simulada). Pendente/rejeitada/contingência = mensagem curta.
@@ -4069,6 +4275,16 @@ trait ManagesPdvVenda
 
     public function getCupomTotalProperty(): string
     {
+        // Com hot path, o bip grava só na sessão e $cupomItens pode estar defasado entre requisições.
+        if ($this->pdvHotPathEnabled ?? false) {
+            $stored = session('erp.pdv.cupom', []);
+            $itens = is_array($stored) ? $stored : [];
+
+            return ErpMoney::formatBr(round(collect($itens)->sum(
+                fn ($item): float => is_array($item) ? (float) ($item['total'] ?? 0) : 0.0
+            ), 2));
+        }
+
         return ErpMoney::formatBr($this->cupomTotalValor());
     }
 

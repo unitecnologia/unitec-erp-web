@@ -192,6 +192,22 @@ final class TerminalResolver
     }
 
     /**
+     * Terminal deste computador (sessão ou cookie erp_device_id), sem criar nada
+     * e sem cair no primeiro PDV da empresa.
+     */
+    public function terminalDesteNavegador(?int $empresaId = null): ?Terminal
+    {
+        $empresaId ??= $this->resolveEmpresaId();
+
+        if (! $empresaId) {
+            return null;
+        }
+
+        return $this->findRememberedTerminal($empresaId)
+            ?? ($this->deviceUuid() !== null ? $this->findBrowserTerminal($empresaId) : null);
+    }
+
+    /**
      * Terminal vinculado a este navegador (cookie erp_device_id), sem criar nada.
      */
     public function findBrowserTerminal(int $empresaId): ?Terminal

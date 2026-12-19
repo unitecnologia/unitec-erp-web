@@ -20,9 +20,15 @@ final class PdvVendaNfceService
 
     /**
      * @param  (callable(int, string): void)|null  $onProgress
+     * @param  bool  $fechamentoPdv  limita a espera da SEFAZ ao tempo configurado; esgotada, emite em contingência
      */
-    public function registrar(PdvVenda $venda, ?Empresa $empresa, string $operacao, ?callable $onProgress = null): PdvVendaNfce
-    {
+    public function registrar(
+        PdvVenda $venda,
+        ?Empresa $empresa,
+        string $operacao,
+        ?callable $onProgress = null,
+        bool $fechamentoPdv = false,
+    ): PdvVendaNfce {
         if ($empresa === null) {
             throw new FiscalEngineException('Empresa não configurada para emissão fiscal.');
         }
@@ -55,6 +61,13 @@ final class PdvVendaNfceService
             return $this->emissionService->emitirContingencia($venda, $empresa, $parametros, $operacao);
         }
 
-        return $this->emissionService->emitir($venda, $empresa, $parametros, $operacao, $onProgress);
+        return $this->emissionService->emitir(
+            $venda,
+            $empresa,
+            $parametros,
+            $operacao,
+            $onProgress,
+            limiteEsperaSegundos: $fechamentoPdv ? PdvNfceEmissionService::limiteEsperaPdv($parametros) : null,
+        );
     }
 }

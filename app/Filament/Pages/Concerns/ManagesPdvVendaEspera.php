@@ -309,6 +309,10 @@ trait ManagesPdvVendaEspera
 
     public function recuperarVendaEmEspera(): void
     {
+        if (! $this->pdvTerminalPermiteNovaVenda()) {
+            return;
+        }
+
         if (! $this->caixaAberto) {
             $this->notifyPdvError('Caixa fechado.');
 

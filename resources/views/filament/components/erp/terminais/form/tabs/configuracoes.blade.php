@@ -48,6 +48,28 @@
         </div>
     </fieldset>
 
+    @if (! $this->terminalConfigEhPdvOffline() && $this->terminalPdvHabilitadoDisponivel())
+        @php($pdvHabilitado = filter_var($this->data['pdv_habilitado'] ?? true, FILTER_VALIDATE_BOOLEAN))
+        <fieldset class="erp-pcad__group erp-terminais-form__pdv-terminal">
+            <legend class="erp-pcad__group-title">Configuração do terminal</legend>
+            <div class="erp-terminais-form__pdv-terminal-row">
+                <span class="erp-pcad-form__label">
+                    Computador: <strong>{{ ($this->data['device_name'] ?? null) ?: (($this->data['nome'] ?? null) ?: '—') }}</strong>
+                </span>
+                <span class="erp-pcad-form__label">Habilitar PDV neste terminal</span>
+                <div class="erp-terminais-form__radios">
+                    <label class="erp-pcad__check"><input type="radio" wire:model.live="data.pdv_habilitado" value="1"> Sim</label>
+                    <label class="erp-pcad__check"><input type="radio" wire:model.live="data.pdv_habilitado" value="0"> Não</label>
+                </div>
+            </div>
+            @unless ($pdvHabilitado)
+                <p class="erp-terminais-form__hint">
+                    PDV indisponível neste terminal. Os demais módulos continuam funcionando normalmente.
+                </p>
+            @endunless
+        </fieldset>
+    @endif
+
     <fieldset class="erp-pcad__group">
         <legend class="erp-pcad__group-title">Configurações de Impressão</legend>
         @php($printerReadonly = $this->terminalConfigEhPdvOffline())

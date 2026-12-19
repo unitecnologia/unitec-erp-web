@@ -3,6 +3,7 @@
 namespace App\Support\Erp\Pdv;
 
 use App\Models\Product;
+use App\Support\Erp\Balanca\BalancaEtiquetaLayout;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\ProductExactLookupService;
 use App\Support\Erp\ProductTabelaPrecoService;
@@ -32,6 +33,35 @@ final class PdvCaixaRapidoBipService
         );
     }
 
+    public const TIPO_BARRAS = 'barras';
+
+    public const TIPO_REFERENCIA = 'referencia';
+
+    public const TIPO_INTERNO = 'interno';
+
+    public static function normalizarTipoCodigo(?string $tipo): string
+    {
+        return match (strtolower(trim((string) $tipo))) {
+            self::TIPO_REFERENCIA => self::TIPO_REFERENCIA,
+            self::TIPO_INTERNO => self::TIPO_INTERNO,
+            default => self::TIPO_BARRAS,
+        };
+    }
+
+    /**
+     * Colunas consultadas exclusivamente conforme o tipo de código ativo no PDV.
+     *
+     * @return list<string>
+     */
+    public static function camposParaTipoCodigo(?string $tipo): array
+    {
+        return match (self::normalizarTipoCodigo($tipo)) {
+            self::TIPO_REFERENCIA => ['referencia'],
+            self::TIPO_INTERNO => ['codigo'],
+            default => ['codigo_barras', 'codigo_barras_caixa'],
+        };
+    }
+
     /**
      * @param  list<array<string, mixed>>  $cupomItens
      * @return array{
@@ -45,7 +75,12 @@ final class PdvCaixaRapidoBipService
      *   reason: ?string
      * }
      */
-    public function handle(string $codigo, array $cupomItens, bool $caixaAberto): array
+    public function handle(
+        string $codigo,
+        array $cupomItens,
+        bool $caixaAberto,
+        string $tipoCodigo = self::TIPO_BARRAS,
+    ): array
     {
         $empty = [
             'cupom' => $cupomItens,
@@ -67,6 +102,8 @@ final class PdvCaixaRapidoBipService
             return ['status' => 'empty'] + $empty;
         }
 
+        $tipoNormalizado = self::normalizarTipoCodigo($tipoCodigo);
+
         // Prefixo "=": referência exata no HotPath (mesma agilidade do bip).
         if (str_starts_with($codigo, '=')) {
             $resolved = $this->resolveReferenciaExclusiva($codigo);
@@ -83,12 +120,20 @@ final class PdvCaixaRapidoBipService
             return $this->tryAddResolvedProduct($resolved['product'], $cupomItens, $empty);
         }
 
-        // Quantidade explícita (2*CODIGO) ou descrição → pai (mesmas regras/UI).
-        if (str_contains($codigo, '*') || preg_match('/[A-Za-zÀ-ÿ]/u', $codigo) === 1) {
+        // Quantidade explícita (2*CODIGO) → pai (mesmas regras/UI).
+        // Em BARRAS/INTERNO, letras indicam busca por descrição → pai.
+        // Em REFERÊNCIA, o valor pode ser alfanumérico e vai direto ao lookup exato.
+        if (
+            str_contains($codigo, '*')
+            || ($tipoNormalizado !== self::TIPO_REFERENCIA && preg_match('/[A-Za-zÀ-ÿ]/u', $codigo) === 1)
+        ) {
             return ['status' => 'delegate', 'reason' => 'termo_complexo'] + $empty;
         }
 
-        $lookup = app(ProductExactLookupService::class)->lookup($codigo);
+        $lookup = app(ProductExactLookupService::class)->lookupMesmoNivel(
+            $codigo,
+            self::camposParaTipoCodigo($tipoNormalizado),
+        );
 
         if ($lookup->isAmbiguous()) {
             // Não lança arbitrário — devolve ao PDV para o operador escolher.
@@ -98,10 +143,52 @@ final class PdvCaixaRapidoBipService
         $product = $lookup->productOrNull();
 
         if (! $product) {
+            // Etiqueta de balança (PLU + peso/preço): a página interpreta e lança.
+            if (
+                $tipoNormalizado === self::TIPO_BARRAS
+                && ctype_digit($codigo)
+                && $this->config->buscaBalancaBarras()
+                && $this->etiquetaBalancaTemProdutoPesado($codigo)
+            ) {
+                return ['status' => 'delegate', 'reason' => 'balanca_etiqueta'] + $empty;
+            }
+
             return ['status' => 'not_found'] + $empty;
         }
 
         return $this->tryAddResolvedProduct($product, $cupomItens, $empty);
+    }
+
+    /**
+     * Mesmos candidatos de PLU que ManagesPdvVenda::findExactProductForPdv, mas só verifica existência.
+     */
+    private function etiquetaBalancaTemProdutoPesado(string $codigo): bool
+    {
+        $prefixoBarra = $this->config->prefixoCodBarraBalanca();
+        $digitos = $this->config->digitosBalanca();
+        $modelo = $this->config->modeloBalanca();
+
+        $prefixLen = max(4, min(12, BalancaEtiquetaLayout::productKeyLength($prefixoBarra, $digitos)));
+        $prefix = substr($codigo, 0, min($prefixLen, strlen($codigo)));
+        $codePart = BalancaEtiquetaLayout::productCodeFromBarcode($codigo, $prefixoBarra, $digitos, $modelo);
+        $codeShort = ltrim($codePart, '0');
+        if ($codeShort === '') {
+            $codeShort = '0';
+        }
+
+        $candidates = array_values(array_unique(array_filter([
+            $prefix,
+            $codePart,
+            $codeShort,
+            $prefixoBarra.$codePart,
+            $prefixoBarra.$codeShort,
+        ], fn (string $value): bool => $value !== '')));
+
+        return Product::query()
+            ->where('ativo', true)
+            ->where('produto_pesado', true)
+            ->whereIn('codigo', $candidates)
+            ->exists();
     }
 
     /**

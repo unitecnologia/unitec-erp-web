@@ -5,6 +5,7 @@ namespace App\Support\Erp\Nfe;
 use App\Mail\OrcamentoEmail;
 use App\Models\Empresa;
 use App\Models\VendasParametro;
+use App\Support\Fiscal\PdvNfceEmissionService;
 use Unitec\FiscalEngine\Nfe\DfeDistribuidor;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\File;
@@ -141,10 +142,7 @@ final class NfeFiscalConfig
             'versao_nfe' => $params->versao_nfe ?? 4,
             'tipo_emissao' => $params->tipo_emissao ?? 1,
             ...self::defaultWebStack(),
-            'aguardar' => $params->aguardar ?? 5,
-            'tentativas' => $params->tentativas ?? 5,
-            'intervalo' => $params->intervalo ?? 10,
-            'ajustar_auto' => $params->ajustar_auto ?? 'S',
+            'aguardar' => $params->aguardar ?? PdvNfceEmissionService::LIMITE_ESPERA_PDV_SEGUNDOS,
             'numero' => $params->numero ?? 1,
             'serie' => $params->serie ?? '1',
             'serie_nfe' => $params->serie_nfe ?? 1,
@@ -675,10 +673,7 @@ final class NfeFiscalConfig
             'forma_emissao' => (int) ($params->forma_emissao ?? 1),
             'versao_nfe' => (int) ($params->versao_nfe ?? 4),
             'tipo_emissao' => (int) ($params->tipo_emissao ?? 1),
-            'aguardar' => (int) ($params->aguardar ?? 5),
-            'intervalo' => (int) ($params->intervalo ?? 10),
-            'tentativas' => (int) ($params->tentativas ?? 5),
-            'ajustar_auto' => ($params->ajustar_auto ?? 'S') === 'S',
+            'aguardar' => PdvNfceEmissionService::limiteEsperaPdv($params),
             'proxy_host' => $params->proxy_host ?? '',
             'proxy_porta' => $params->proxy_porta ?? '',
             'proxy_usuario' => $params->proxy_usuario ?? '',

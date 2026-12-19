@@ -13,7 +13,18 @@ class ErpBackupPortalUploadCommand extends Command
 
     public function handle(PortalBkpFileUploader $uploader): int
     {
-        $result = $uploader->attemptDueJobs();
+        $deadline = time() + PortalBkpFileUploader::RUN_BUDGET_SECONDS;
+        $prepared = $uploader->prepareCompressedJobs();
+
+        if ($prepared['compressed'] > 0 || $prepared['failed'] > 0) {
+            $this->line(sprintf(
+                'Compactação GZIP: %d concluída(s) · %d com falha (nova tentativa automática).',
+                $prepared['compressed'],
+                $prepared['failed'],
+            ));
+        }
+
+        $result = $uploader->attemptDueJobs($deadline);
         $message = (string) ($result['message'] ?? 'Sem pendências.');
 
         if (($result['queued'] ?? 0) === 0) {

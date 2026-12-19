@@ -4,6 +4,8 @@ document.addEventListener('livewire:navigated', initErpNotasFornecedores);
 let nfFornProgressTimer = null;
 let nfFornProgressStepIndex = 0;
 let nfFornProgressActive = false;
+let nfFornLerXmlAtivo = false;
+let nfFornLerXmlSemCommitTimer = null;
 
 window.ErpNotasFornecedores = {
     startConsultaProgress: startNfFornConsultaLoteProgress,
@@ -75,6 +77,48 @@ function bindNotasFornecedoresConsultaTriggers() {
 
         event.preventDefault();
         event.stopImmediatePropagation();
+    }, true);
+
+    document.addEventListener('click', (event) => {
+        const button = event.target instanceof Element
+            ? event.target.closest('.erp-notas-fornecedores-page [data-nf-forn-btn="f4"]')
+            : null;
+
+        if (! button) {
+            return;
+        }
+
+        if (nfFornLerXmlAtivo) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            return;
+        }
+
+        if (nfFornF4LerXmlDisponivel()) {
+            startNfFornLerXmlProgress();
+        }
+    }, true);
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'F4' || event.defaultPrevented || ! document.querySelector('.erp-notas-fornecedores-page')) {
+            return;
+        }
+
+        if (nfFornLerXmlAtivo) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            return;
+        }
+
+        if (event.target instanceof Element && event.target.matches('input, textarea, select, [contenteditable="true"]')) {
+            return;
+        }
+
+        if (nfFornF4LerXmlDisponivel()) {
+            startNfFornLerXmlProgress();
+        }
     }, true);
 
     document.addEventListener('keydown', (event) => {
@@ -183,6 +227,12 @@ function bindNfFornSingleFlightSefaz() {
             return;
         }
 
+        const lerXml = chamadas.some((chamada) => chamada?.method === 'acaoF4');
+
+        if (lerXml) {
+            nfFornLerXmlCommitIniciado();
+        }
+
         setNfFornSefazBusy(true);
 
         let liberado = false;
@@ -193,6 +243,10 @@ function bindNfFornSingleFlightSefaz() {
 
             liberado = true;
             window.setTimeout(() => setNfFornSefazBusy(false), 0);
+
+            if (lerXml) {
+                hideNfFornLerXmlProgress();
+            }
         };
 
         respond(liberar);
@@ -376,4 +430,52 @@ function hideNfFornConsultaLoteProgress() {
     });
 
     resetNfFornConsultaLoteProgressUi(getNfFornConsultaLoteProgressOverlay());
+}
+
+/**
+ * F4 só mostra "Lendo XML" quando o botão está habilitado e no modo Ler XML (nota aceita).
+ */
+function nfFornF4LerXmlDisponivel() {
+    if (nfFornOverlayAberto()) {
+        return false;
+    }
+
+    const botao = document.querySelector('.erp-notas-fornecedores-page [data-nf-forn-btn="f4"]');
+    const rotuloXml = botao?.querySelector('[data-nf-forn-f4="xml"]');
+
+    return botao instanceof HTMLButtonElement
+        && ! botao.disabled
+        && rotuloXml instanceof HTMLElement
+        && rotuloXml.style.display !== 'none';
+}
+
+function startNfFornLerXmlProgress() {
+    const overlay = document.querySelector('[data-erp-nf-forn-ler-xml-progress]');
+
+    if (! overlay) {
+        return;
+    }
+
+    nfFornLerXmlAtivo = true;
+    overlay.classList.add('is-visible');
+    overlay.setAttribute('aria-busy', 'true');
+
+    // Se o Livewire não chegar a enviar o acaoF4 (atalho barrado), não deixa a tela travada.
+    window.clearTimeout(nfFornLerXmlSemCommitTimer);
+    nfFornLerXmlSemCommitTimer = window.setTimeout(hideNfFornLerXmlProgress, 3000);
+}
+
+function nfFornLerXmlCommitIniciado() {
+    window.clearTimeout(nfFornLerXmlSemCommitTimer);
+    nfFornLerXmlSemCommitTimer = null;
+}
+
+function hideNfFornLerXmlProgress() {
+    nfFornLerXmlCommitIniciado();
+    nfFornLerXmlAtivo = false;
+
+    document.querySelectorAll('[data-erp-nf-forn-ler-xml-progress]').forEach((overlay) => {
+        overlay.classList.remove('is-visible');
+        overlay.setAttribute('aria-busy', 'false');
+    });
 }

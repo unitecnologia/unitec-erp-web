@@ -89,11 +89,12 @@ final class NfceEmitter
         int $numero,
         int $serie,
         int $cNf,
+        ?int $limiteEsperaSegundos = null,
     ): EmitirNfceResponse {
         $enviNfe = $this->xmlBuilder->wrapEnviNfe($nfeXml);
         $endpoint = NfceSoapUrls::autorizacao($chave, $tpAmb);
         $cUf = substr($chave, 0, 2);
-        $soapResponse = $this->soapClient->autorizar($endpoint, $enviNfe, $certificate, $cUf);
+        $soapResponse = $this->soapClient->autorizar($endpoint, $enviNfe, $certificate, $cUf, limiteSegundos: $limiteEsperaSegundos);
         $parsed = $this->parseAutorizacaoResponse($soapResponse);
 
         if (! $parsed['autorizada']) {

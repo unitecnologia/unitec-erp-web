@@ -22,6 +22,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->append(\App\Http\Middleware\LanSessionCookieSecurity::class);
         // Rodapé padrão dos viewers de relatório (Voltar ao Topo / Fechar); só HTML de tela.
         $middleware->append(\App\Http\Middleware\InjectReportViewerEndActions::class);
+        // Antes do StartSession da rota: serializa só as requisições do PDV (cupom na sessão).
+        $middleware->append(\App\Http\Middleware\SerializePdvSessionRequests::class);
 
         $middleware->web(prepend: [
             \App\Http\Middleware\EnsureStorageFrameworkDirectories::class,

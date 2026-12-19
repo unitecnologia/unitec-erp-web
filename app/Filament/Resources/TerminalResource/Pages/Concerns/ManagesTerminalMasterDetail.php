@@ -6,14 +6,17 @@ use App\Models\PdvCaixaSessao;
 use App\Models\Terminal;
 use App\Support\Erp\Audit\ErpOperacaoAuditoria;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
+use App\Support\Erp\ErpSchema;
 use App\Support\Erp\ErpUppercase;
 use App\Support\Erp\License\DeviceLicenseLimitExceeded;
 use App\Support\Erp\License\DeviceLicenseService;
+use App\Support\Erp\Pdv\PdvErpPolicy;
 use App\Support\Erp\Pdv\TerminalResolver;
 use App\Support\Erp\Terminais\TerminalFormOptions;
 use App\Support\Erp\Terminais\WindowsPrinterEnumerator;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 trait ManagesTerminalMasterDetail
 {
@@ -143,6 +146,20 @@ trait ManagesTerminalMasterDetail
         }
 
         return 'PDV Offline';
+    }
+
+    /** Antes da migration a opção fica oculta: gravar seria descartado sem aviso. */
+    public function terminalPdvHabilitadoDisponivel(): bool
+    {
+        return ErpSchema::hasColumnActual('terminais', 'pdv_habilitado');
+    }
+
+    protected function terminalTemCaixaAberto(int $terminalId): bool
+    {
+        return PdvCaixaSessao::query()
+            ->where('terminal_id', $terminalId)
+            ->whereNull('fechado_em')
+            ->exists();
     }
 
     public function terminalConfigEhPdvOffline(): bool
@@ -333,8 +350,40 @@ trait ManagesTerminalMasterDetail
                 ErpOperacaoAuditoria::camposTerminal(),
             );
 
-            $terminal->fill($payload);
-            $terminal->save();
+            $desabilitandoPdv = array_key_exists('pdv_habilitado', $payload)
+                && ! $payload['pdv_habilitado']
+                && $terminal->pdvHabilitadoNoTerminal();
+
+            // Lock na linha do terminal (o mesmo da abertura de caixa no PDV): sem caixa aberto
+            // de nenhum usuário no momento em que o PDV é desabilitado.
+            $gravou = DB::transaction(function () use ($terminal, $payload, $desabilitandoPdv): bool {
+                if ($desabilitandoPdv) {
+                    Terminal::query()->whereKey($terminal->id)->lockForUpdate()->first();
+
+                    if ($this->terminalTemCaixaAberto((int) $terminal->id)) {
+                        return false;
+                    }
+                }
+
+                $terminal->fill($payload);
+                $terminal->save();
+
+                return true;
+            });
+
+            if (! $gravou) {
+                $this->data['pdv_habilitado'] = '1';
+
+                Notification::make()
+                    ->title('Não é possível desabilitar o PDV neste terminal.')
+                    ->body('Há caixa aberto em '.($terminal->nome ?: 'este terminal').'. Feche o caixa no PDV e tente novamente. Nada foi gravado.')
+                    ->warning()
+                    ->send();
+
+                return;
+            }
+
+            PdvErpPolicy::esquecerCache($terminal->empresa_id ? (int) $terminal->empresa_id : null);
             $this->applyTerminalTefOnSave($terminal);
 
             $depois = ErpOperacaoAuditoria::somente(
@@ -642,6 +691,7 @@ trait ManagesTerminalMasterDetail
             'tipo_impressora' => TerminalFormOptions::normalizeTipoImpressora($terminal->tipo_impressora ?? '0'),
             // IP do PDV offline vem da carga; não preencher com o IP deste navegador.
             'ip' => $terminal->ip ?: ($terminal->ehPdvOffline() ? null : TerminalResolver::make()->resolveClientIp()),
+            'pdv_habilitado' => $terminal->pdvHabilitadoNoTerminal() ? '1' : '0',
         ];
         $this->data = TerminalFormOptions::canonicalizeBalanca($this->data);
         $this->data['pdv_fonte_grade'] = TerminalFormOptions::normalizeFonteGradePdv(
@@ -722,6 +772,13 @@ trait ManagesTerminalMasterDetail
         $merged['usa_gaveta'] = filter_var($merged['usa_gaveta'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $merged['eh_caixa'] = filter_var($merged['eh_caixa'] ?? true, FILTER_VALIDATE_BOOLEAN);
         $merged['pdv'] = filter_var($merged['pdv'] ?? true, FILTER_VALIDATE_BOOLEAN);
+
+        if ($this->terminalPdvHabilitadoDisponivel()) {
+            $merged['pdv_habilitado'] = filter_var($merged['pdv_habilitado'] ?? true, FILTER_VALIDATE_BOOLEAN);
+        } else {
+            unset($merged['pdv_habilitado']);
+        }
+
         $merged['pdv_fonte_grade'] = TerminalFormOptions::normalizeFonteGradePdv($merged['pdv_fonte_grade'] ?? 'normal');
 
         if (isset($merged['numero_logico_terminal']) && $merged['numero_logico_terminal'] === '') {
@@ -805,6 +862,7 @@ trait ManagesTerminalMasterDetail
             'exibe_f5' => true,
             'exibe_f6' => true,
             'pdv' => true,
+            'pdv_habilitado' => '1',
             'ativo' => true,
             'eh_caixa' => true,
             'imprime' => true,

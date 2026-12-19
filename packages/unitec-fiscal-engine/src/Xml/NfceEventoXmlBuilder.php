@@ -13,6 +13,8 @@ final class NfceEventoXmlBuilder
 {
     private const TP_EVENTO_CANCELAMENTO = '110111';
 
+    private const TP_EVENTO_CANCELAMENTO_SUBSTITUICAO = '110112';
+
     private const TP_EVENTO_CARTA_CORRECAO = '110110';
 
     private const VER_EVENTO = '1.00';
@@ -46,9 +48,20 @@ final class NfceEventoXmlBuilder
             throw new FiscalEngineException('CNPJ do emitente inválido para cancelamento.');
         }
 
+        $chaveSubstituta = null;
+
+        if ($request->chaveSubstituta !== null) {
+            $chaveSubstituta = preg_replace('/\D/', '', $request->chaveSubstituta) ?? '';
+
+            if (strlen($chaveSubstituta) !== 44 || $chaveSubstituta === $chave || substr($chave, 20, 2) !== '65') {
+                throw new FiscalEngineException('Chave substituta inválida para cancelamento por substituição da NFC-e.');
+            }
+        }
+
+        $tpEvento = $chaveSubstituta !== null ? self::TP_EVENTO_CANCELAMENTO_SUBSTITUICAO : self::TP_EVENTO_CANCELAMENTO;
         $cOrgao = substr($chave, 0, 2);
         $nSeqEvento = '1';
-        $eventoId = 'ID' . self::TP_EVENTO_CANCELAMENTO . $chave . '0' . $nSeqEvento;
+        $eventoId = 'ID' . $tpEvento . $chave . '0' . $nSeqEvento;
         $idLote = $this->gerarIdLote($request->dataEvento);
 
         $dom = XmlHelper::createDocument('envEvento', self::VER_EVENTO);
@@ -73,7 +86,7 @@ final class NfceEventoXmlBuilder
         XmlHelper::append($infEvento, 'CNPJ', $cnpj);
         XmlHelper::append($infEvento, 'chNFe', $chave);
         XmlHelper::append($infEvento, 'dhEvento', $this->formatDhEvento($request->dataEvento));
-        XmlHelper::append($infEvento, 'tpEvento', self::TP_EVENTO_CANCELAMENTO);
+        XmlHelper::append($infEvento, 'tpEvento', $tpEvento);
         XmlHelper::append($infEvento, 'nSeqEvento', $nSeqEvento);
         XmlHelper::append($infEvento, 'verEvento', self::VER_EVENTO);
 
@@ -81,9 +94,19 @@ final class NfceEventoXmlBuilder
         $detEvento->setAttribute('versao', self::VER_EVENTO);
         $infEvento->appendChild($detEvento);
 
-        XmlHelper::append($detEvento, 'descEvento', 'Cancelamento');
-        XmlHelper::append($detEvento, 'nProt', $protocolo);
-        XmlHelper::append($detEvento, 'xJust', $justificativa);
+        if ($chaveSubstituta !== null) {
+            XmlHelper::append($detEvento, 'descEvento', 'Cancelamento por substituicao');
+            XmlHelper::append($detEvento, 'cOrgaoAutor', $cOrgao);
+            XmlHelper::append($detEvento, 'tpAutor', '1');
+            XmlHelper::append($detEvento, 'verAplic', XmlHelper::sanitizeText($request->verAplic, 20) ?: 'UNITEC-ERP');
+            XmlHelper::append($detEvento, 'nProt', $protocolo);
+            XmlHelper::append($detEvento, 'xJust', $justificativa);
+            XmlHelper::append($detEvento, 'chNFeRef', $chaveSubstituta);
+        } else {
+            XmlHelper::append($detEvento, 'descEvento', 'Cancelamento');
+            XmlHelper::append($detEvento, 'nProt', $protocolo);
+            XmlHelper::append($detEvento, 'xJust', $justificativa);
+        }
 
         return [
             'dom' => $dom,

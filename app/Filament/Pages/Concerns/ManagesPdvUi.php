@@ -44,6 +44,7 @@ trait ManagesPdvUi
     use ManagesPdvSerial;
     use ManagesPdvStatusBarSelects;
     use ManagesPdvTabelaPreco;
+    use ManagesPdvTerminalHabilitado;
     use ManagesPdvVenda {
         ManagesPdvVenda::afterBoletoPosDocumentoFluxo insteadof ManagesBoletoPosDocumentoPrompt;
         ManagesPdvVenda::resolverPdvFinalizarOperacaoBotoes insteadof ManagesPdvConfig;
@@ -55,6 +56,15 @@ trait ManagesPdvUi
     public bool $caixaAberto = false;
 
     public string $pdvSearch = '';
+
+    /** Tipo de pesquisa exclusivo do campo de código: 'barras' | 'referencia' | 'interno'. Sempre inicia em 'barras'. */
+    public string $pdvTipoCodigo = 'barras';
+
+    /** Enviado pelo browser sem round-trip próprio (vai junto da próxima requisição). */
+    public function updatedPdvTipoCodigo(string $value): void
+    {
+        $this->pdvTipoCodigo = \App\Support\Erp\Pdv\PdvCaixaRapidoBipService::normalizarTipoCodigo($value);
+    }
 
     public function updatedPdvSearch(string $value): void
     {
@@ -347,6 +357,8 @@ trait ManagesPdvUi
             $this->cancelFinalizarImprimir();
             $this->finalizarAba = 'totais';
             $this->limparFinalizarAlerta();
+            $this->finalizarSessaoId = '';
+            $this->dispatch('erp-pdv-finalizar-fechado');
         }
 
         $this->activeModal = null;

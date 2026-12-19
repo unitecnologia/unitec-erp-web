@@ -136,6 +136,7 @@ class ErpMenu
                 (string) $empresa->getAttribute('tipo_atividade'),
                 (string) $empresa->getAttribute('param_geral_usar_pdv_erp'),
                 EmpresaModulos::empresaPrestadorServicos($empresa) ? '1' : '0',
+                PdvErpPolicy::terminalPermitePdv() ? '1' : '0',
             ]);
         }
 
@@ -418,7 +419,7 @@ class ErpMenu
 
     protected static function pdvHabilitado(): bool
     {
-        return PdvErpPolicy::habilitado();
+        return PdvErpPolicy::habilitadoNesteTerminal();
     }
 
     protected static function restauranteHabilitado(): bool

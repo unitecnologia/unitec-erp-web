@@ -1,5 +1,32 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.298 (oficial — canal `update`)
+
+Base anterior: **6.4.1.297** (inclui o hotfix `6.4.1.297` HF1). A liberação aos clientes permanece no portal.
+
+### PDV
+
+- Pesquisa inicia sempre por **código de barras**. **Insert** alterna BARRAS → REFERÊNCIA → CÓDIGO INTERNO, com busca exclusiva pelo tipo, título atualizado na hora e foco no campo.
+- Cada leitura vai para a fila junto com o seu tipo. Código ambíguo (inclusive barras × barras da caixa) nunca é lançado automaticamente.
+- Etiqueta de balança no Caixa Rápido (modo BARRAS, com leitura de etiqueta habilitada) volta a lançar o produto pesado.
+- Bip, F6 e demais ações do PDV não se sobrescrevem mais na sessão: requisições do PDV são serializadas, a grade e o TOTAL seguem sempre o cupom do servidor.
+- F7: atalhos de pagamento em fila, sessão de fechamento por abertura e valores automáticos que somem ao digitar.
+- Terminal com PDV habilitado/desabilitado no cadastro de Terminais.
+- Portal do Contador fora do fechamento do PDV, log de tempos da NFC-e e descrição do item no cupom conforme parâmetro (consolidado do HF1).
+
+### NFC-e
+
+- Tempo máximo de resposta da NFC-e no PDV configurável (7 a 30 s) em Config. Fiscais.
+- NFC-e substituída por contingência no fechamento: a substituta é transmitida e a original cancelada/inutilizada fora do caixa (tarefa agendada).
+
+### Notas de fornecedores e compras
+
+- Importação de XML com progresso, valor comercial do item do XML e custos/lotes do XML na compra gerada.
+
+### Backup
+
+- Envio ao portal com retomada e trava entre operações de backup; backup pré-update espera outra operação em andamento e confere espaço em disco.
+
 ## 6.4.1.297 (oficial — canal `update`)
 
 Base anterior: **6.4.1.296**. Substitui o hotfix `6.4.1.296-hf2` no canal oficial. A liberação automática aos clientes permanece no portal.

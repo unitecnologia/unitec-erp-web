@@ -15,6 +15,7 @@ use App\Models\Compra;
 use App\Models\Empresa;
 use App\Models\FormaPagamento;
 use App\Models\NotaFornecedor;
+use App\Models\NotaFornecedorItem;
 use App\Models\Person;
 use App\Models\Product;
 use App\Support\Erp\BrDecimal;
@@ -25,6 +26,7 @@ use App\Support\Erp\Compra\ReabrirCompraLancamentoService;
 use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpScreen;
 use App\Support\Erp\Queries\CompraListQueryBuilder;
+use App\Support\Erp\NotaFornecedor\ItemXmlValorComercial;
 use App\Support\Erp\NotaFornecedor\NotaFornecedorDanfeReportService;
 use DomainException;
 use Filament\Notifications\Notification;
@@ -2046,7 +2048,7 @@ JS);
         $this->lancamentoModalTotais = is_array($draft['totais'] ?? null) ? $draft['totais'] : $this->lancamentoModalTotais;
 
         foreach (['frete_xml', 'seguro_xml', 'outras_xml', 'total_xml'] as $chaveXml) {
-            if (! array_key_exists($chaveXml, $this->lancamentoModalTotais) && array_key_exists($chaveXml, $totaisFrescos)) {
+            if (array_key_exists($chaveXml, $totaisFrescos)) {
                 $this->lancamentoModalTotais[$chaveXml] = $totaisFrescos[$chaveXml];
             }
         }
@@ -3605,7 +3607,9 @@ JS);
     {
         $rows = [];
         $index = 1;
-        $xmlLotesByIndex = $this->lotesDoXmlPorItemCompra($compra);
+        $xmlParsed = $this->xmlParsedDaCompra($compra);
+        $xmlLotesByIndex = $this->lotesDoXmlPorItemCompra($compra, $xmlParsed);
+        $custosBaseXml = $this->custosBaseXmlPorCompraItem($compra, $xmlParsed);
         $preservedByKey = $this->indexPreservedLancamentoLotes($preserveFrom);
 
         foreach ($compra->itens as $item) {
@@ -3623,7 +3627,9 @@ JS);
             $qtd = (float) $item->quantidade;
             $valorCheio = (float) $item->total;
             $vlCusto = (float) $item->valor_unitario;
-            if ($qtd > 0 && $valorCheio > 0) {
+            if (isset($custosBaseXml[(int) $item->id])) {
+                $vlCusto = $custosBaseXml[(int) $item->id];
+            } elseif ($qtd > 0 && $valorCheio > 0) {
                 $vlCusto = round($valorCheio / $qtd, 4);
             }
             $precoVendaBase = (float) ($item->product?->preco_venda ?? 0);
@@ -3683,32 +3689,10 @@ JS);
     /**
      * @return array<int, list<array{lote: string, data_validade: string, quantidade: string}>>
      */
-    protected function lotesDoXmlPorItemCompra(Compra $compra): array
+    protected function lotesDoXmlPorItemCompra(Compra $compra, ?array $parsed = null): array
     {
-        $nota = NotaFornecedor::query()
-            ->where('compra_id', $compra->id)
-            ->whereNotNull('xml')
-            ->orderByDesc('id')
-            ->first();
-
-        if (! $nota) {
-            $chave = preg_replace('/\D/', '', (string) ($compra->chave_nfe ?? '')) ?? '';
-            if ($chave !== '') {
-                $nota = NotaFornecedor::query()
-                    ->where('chave', $chave)
-                    ->whereNotNull('xml')
-                    ->orderByDesc('id')
-                    ->first();
-            }
-        }
-
-        $xml = is_string($nota?->xml) ? trim($nota->xml) : '';
-        if ($xml === '') {
-            return [];
-        }
-
-        $parsed = (new NotaFornecedorDanfeReportService())->parseXml($xml);
-        if (! is_array($parsed)) {
+        $parsed ??= $this->xmlParsedDaCompra($compra);
+        if ($parsed === null) {
             return [];
         }
 
@@ -3747,6 +3731,93 @@ JS);
         }
 
         return $byIndex;
+    }
+
+    /**
+     * vL. custo base por compra_item com o vUnCom original do XML.
+     * A Qtd. Compra só tem 3 casas; o fator de conversão é deduzido do qCom e o custo sai do vUnCom.
+     *
+     * @return array<int, float>
+     */
+    protected function custosBaseXmlPorCompraItem(Compra $compra, ?array $parsed): array
+    {
+        if ($parsed === null) {
+            return [];
+        }
+
+        $itensXml = [];
+        foreach ((is_array($parsed['itens'] ?? null) ? $parsed['itens'] : []) as $item) {
+            if (is_array($item) && (int) ($item['item'] ?? 0) > 0) {
+                $itensXml[(int) $item['item']] = $item;
+            }
+        }
+
+        $notaItemIds = $compra->itens->pluck('nota_fornecedor_item_id')->filter()->unique()->values()->all();
+        if ($itensXml === [] || $notaItemIds === []) {
+            return [];
+        }
+
+        $nItemPorNotaItem = NotaFornecedorItem::query()
+            ->whereIn('id', $notaItemIds)
+            ->pluck('n_item', 'id')
+            ->all();
+
+        $custos = [];
+
+        foreach ($compra->itens as $item) {
+            $xmlItem = $itensXml[(int) ($nItemPorNotaItem[(int) $item->nota_fornecedor_item_id] ?? 0)] ?? null;
+            if ($xmlItem === null) {
+                continue;
+            }
+
+            $qCom = (float) ($xmlItem['quant_num'] ?? 0);
+            $vUnCom = (float) ($xmlItem['valor_unit_num'] ?? 0);
+            $vProd = round((float) ($xmlItem['valor_total_num'] ?? 0), 2);
+            $qtd = (float) $item->quantidade;
+            $total = round((float) $item->total, 2);
+
+            if ($qCom <= 0 || $vUnCom <= 0 || $qtd <= 0 || $total <= 0) {
+                continue;
+            }
+
+            $qtdComercial = abs($total - $vProd) < 0.005 ? $qCom : $total / $vUnCom;
+            $fator = ItemXmlValorComercial::fatorConversao($qtd, $qtdComercial);
+
+            if ($fator !== null) {
+                $custos[(int) $item->id] = round($vUnCom / $fator, 4);
+            }
+        }
+
+        return $custos;
+    }
+
+    protected function xmlParsedDaCompra(Compra $compra): ?array
+    {
+        $nota = NotaFornecedor::query()
+            ->where('compra_id', $compra->id)
+            ->whereNotNull('xml')
+            ->orderByDesc('id')
+            ->first();
+
+        if (! $nota) {
+            $chave = preg_replace('/\D/', '', (string) ($compra->chave_nfe ?? '')) ?? '';
+            if ($chave !== '') {
+                $nota = NotaFornecedor::query()
+                    ->where('chave', $chave)
+                    ->whereNotNull('xml')
+                    ->orderByDesc('id')
+                    ->first();
+            }
+        }
+
+        $xml = is_string($nota?->xml) ? trim($nota->xml) : '';
+        if ($xml === '') {
+            return null;
+        }
+
+        $parsed = (new NotaFornecedorDanfeReportService())->parseXml($xml);
+
+        return is_array($parsed) ? $parsed : null;
     }
 
     /**
@@ -4096,6 +4167,22 @@ JS);
 
         if ($fromXml !== null) {
             $totais = array_merge($defaults, $fromXml);
+
+            // Itens alterados na importação: mesma regra da geração (vNF + diferença dos itens sobre o vProd).
+            $subtotalItens = round((float) $compra->itens->sum('total'), 2);
+            $subtotalXml = BrDecimal::parse($totais['subtotal'], 2);
+            $vnf = BrDecimal::parse($totais['total'], 2);
+            $ajusteItens = round($subtotalItens - $subtotalXml, 2);
+
+            if ($subtotalItens > 0 && $subtotalXml > 0 && $vnf > 0 && abs($ajusteItens) >= 0.01) {
+                $totalAjustado = round($vnf + $ajusteItens, 2);
+
+                if ($totalAjustado > 0) {
+                    $totais['subtotal'] = number_format($subtotalItens, 2, ',', '.');
+                    $totais['total'] = number_format($totalAjustado, 2, ',', '.');
+                }
+            }
+
             $totais['frete_xml'] = $totais['frete'];
             $totais['seguro_xml'] = $totais['seguro'];
             $totais['outras_xml'] = $totais['outras'];

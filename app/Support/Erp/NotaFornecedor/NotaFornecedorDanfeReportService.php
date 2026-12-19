@@ -333,6 +333,8 @@ class NotaFornecedorDanfeReportService
                 'quant' => number_format($qCom, 4, ',', '.'),
                 'quant_num' => $qCom,
                 'valor_unit' => number_format($vUnCom, 4, ',', '.'),
+                'valor_unit_num' => $vUnCom,
+                'valor_total_num' => $vProd,
                 'valor_total' => number_format($vProd, 2, ',', '.'),
                 'desconto' => number_format($vDesc, 2, ',', '.'),
                 'base_icms' => number_format((float) ($icmsVals['v_bc'] ?? 0), 2, ',', '.'),
@@ -406,6 +408,13 @@ class NotaFornecedorDanfeReportService
             'base_ibs_cbs' => number_format($ibscbsTot['v_bc'], 2, ',', '.'),
             'valor_ibs' => number_format($ibscbsTot['v_ibs'], 2, ',', '.'),
             'valor_cbs' => number_format($ibscbsTot['v_cbs'], 2, ',', '.'),
+            // Demais componentes do vNF (leiaute 4.00 / NT 2023.004).
+            'fcp_st' => $this->money($icmsTot instanceof DOMElement ? $this->child($icmsTot, 'vFCPST') : '0'),
+            'icms_desonerado' => $this->money($icmsTot instanceof DOMElement ? $this->child($icmsTot, 'vICMSDeson') : '0'),
+            'icms_desonerado_deduzido' => number_format($this->icmsDesoneradoDeduzidoDoVnf($infNfe, $icmsTot instanceof DOMElement ? $icmsTot : null), 2, ',', '.'),
+            'ii' => $this->money($icmsTot instanceof DOMElement ? $this->child($icmsTot, 'vII') : '0'),
+            'ipi_devolvido' => $this->money($icmsTot instanceof DOMElement ? $this->child($icmsTot, 'vIPIDevol') : '0'),
+            'servicos' => $this->money($this->issqnServicos($totalNode instanceof DOMElement ? $totalNode : null)),
         ];
 
         $serie = $ide instanceof DOMElement ? ($this->child($ide, 'serie') ?: '1') : '1';
@@ -1195,6 +1204,49 @@ class NotaFornecedorDanfeReportService
         $node = $parent->getElementsByTagName($tag)->item(0);
 
         return $node ? trim((string) $node->textContent) : '';
+    }
+
+    /**
+     * ICMS desonerado que reduz o vNF. Desde a NT 2023.004 só deduz o item com indDeduzDeson = 1;
+     * XML anterior (sem a tag em nenhum item) deduz o vICMSDeson total, como no leiaute 4.00 original.
+     */
+    private function icmsDesoneradoDeduzidoDoVnf(DOMElement $infNfe, ?DOMElement $icmsTot): float
+    {
+        $total = $icmsTot instanceof DOMElement ? (float) ($this->child($icmsTot, 'vICMSDeson') ?: 0) : 0.0;
+
+        if ($total <= 0) {
+            return 0.0;
+        }
+
+        $temIndicador = false;
+        $deduzido = 0.0;
+
+        foreach ($infNfe->getElementsByTagName('ICMS') as $icms) {
+            if (! $icms instanceof DOMElement) {
+                continue;
+            }
+
+            $indicador = $this->child($icms, 'indDeduzDeson');
+
+            if ($indicador === '') {
+                continue;
+            }
+
+            $temIndicador = true;
+
+            if ($indicador === '1') {
+                $deduzido += (float) ($this->child($icms, 'vICMSDeson') ?: 0);
+            }
+        }
+
+        return round($temIndicador ? $deduzido : $total, 2);
+    }
+
+    private function issqnServicos(?DOMElement $totalNode): string
+    {
+        $issqn = $totalNode?->getElementsByTagName('ISSQNtot')->item(0);
+
+        return $issqn instanceof DOMElement ? $this->child($issqn, 'vServ') : '0';
     }
 
     private function money(string $value): string

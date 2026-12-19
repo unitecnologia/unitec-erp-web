@@ -18,6 +18,7 @@ use App\Support\Erp\Compra\GerarCompraFromNotaService;
 use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpScreen;
 use App\Support\Erp\Fiscal\CfopEntradaResolver;
+use App\Support\Erp\NotaFornecedor\ItemXmlValorComercial;
 use App\Support\Erp\NotaFornecedor\NotaFornecedorDanfeReportService;
 use App\Support\Erp\NotaFornecedor\NotaFornecedorFornecedorCadastro;
 use App\Support\Erp\NotaFornecedor\NotaFornecedorProductPrefill;
@@ -30,6 +31,7 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Renderless;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
@@ -1058,6 +1060,8 @@ trait ManagesImportarXmlModal
 
     public function cadastrarProdutoXmlSelecionado(): void
     {
+        $this->atualizarLinhasImportarXml();
+
         if ($this->importarXmlItemIndex === null) {
             $this->flashImportarXml(
                 'Selecione um item da grade',
@@ -1093,6 +1097,7 @@ trait ManagesImportarXmlModal
 
         if ($existente instanceof Product) {
             $this->aplicarProdutoNoItemXml($index, $existente);
+            $this->atualizarLinhasImportarXml([$index]);
 
             $this->flashImportarXml(
                 'Produto já cadastrado',
@@ -1104,12 +1109,7 @@ trait ManagesImportarXmlModal
         }
 
         $fornecedor = $matcher->resolveFornecedorByCnpj($cnpj);
-        $unid = BrDecimal::parse((string) ($item['qtd_unid'] ?? '1'), 3);
-        if ($unid <= 0) {
-            $unid = 1.0;
-        }
-        $precoEmb = BrDecimal::parse((string) ($item['prc_unitario'] ?? '0'), 4);
-        $preco = round($precoEmb / $unid, 3);
+        $preco = $this->custoUnitarioItemXml($item);
 
         NotaFornecedorProductPrefill::store([
             'item_index' => $index,
@@ -1129,6 +1129,8 @@ trait ManagesImportarXmlModal
 
     public function cadastrarTodosProdutosXml(): void
     {
+        $this->atualizarLinhasImportarXml();
+
         if ($this->importarXmlCadastroProgressOpen) {
             return;
         }
@@ -1214,6 +1216,7 @@ trait ManagesImportarXmlModal
         }
 
         $this->importarXmlItens = $itens;
+        $this->atualizarLinhasImportarXml($fila);
         $this->importarXmlCadastroProgressCadastrados = $cadastrados;
         $this->importarXmlCadastroProgressJaExistentes = $jaExistentes;
         $this->importarXmlCadastroProgressAvisos = $avisos;
@@ -1274,6 +1277,20 @@ trait ManagesImportarXmlModal
         $this->importarXmlAvisoOpen = true;
     }
 
+    /**
+     * Encerra a requisição sem redesenhar a grade: o navegador atualiza só as linhas indicadas.
+     *
+     * @param  list<int>  $indices
+     */
+    protected function atualizarLinhasImportarXml(array $indices = []): void
+    {
+        $this->skipRender();
+
+        if ($indices !== []) {
+            $this->dispatch('erp-nf-xml-linhas', indices: array_values(array_unique(array_map('intval', $indices))));
+        }
+    }
+
     public function closeImportarXmlAviso(): void
     {
         $this->importarXmlAvisoOpen = false;
@@ -1283,17 +1300,47 @@ trait ManagesImportarXmlModal
     }
 
     /**
+     * Custo por unidade de estoque (vUnCom ÷ Qtd. Unid.), com o vUnCom original do XML.
+     * Sem vUnCom (grade antiga): vProd ÷ Qtd. Emb., pois o Pr. Unitário da grade tem só 3 casas.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    protected function custoUnitarioItemXml(array $item): float
+    {
+        $unid = BrDecimal::parse((string) ($item['qtd_unid'] ?? '1'), 3);
+        if ($unid <= 0) {
+            $unid = 1.0;
+        }
+
+        $emb = BrDecimal::parse((string) ($item['qtd_emb'] ?? '0'), 3);
+        $valorTotal = BrDecimal::parse((string) ($item['valor_total'] ?? '0'), 2);
+
+        $valores = ItemXmlValorComercial::resolver(
+            $emb,
+            $unid,
+            (float) ($item['v_un_com'] ?? 0),
+            (float) ($item['q_com'] ?? 0),
+            BrDecimal::parse((string) ($item['v_prod'] ?? $item['valor_total'] ?? '0'), 2),
+        );
+
+        if ($valores !== null) {
+            return round($valores['custo'], 4);
+        }
+
+        $precoEmb = $emb > 0 && $valorTotal > 0
+            ? $valorTotal / $emb
+            : BrDecimal::parse((string) ($item['prc_unitario'] ?? '0'), 4);
+
+        return round($precoEmb / $unid, 4);
+    }
+
+    /**
      * @param  array<string, mixed>  $item
      */
     protected function criarProdutoAutomaticoDoItemXml(array $item, ?Person $fornecedor, ?Empresa $empresa): Product
     {
         $defaults = ErpProductFormPage::defaultProductFormData($empresa);
-        $unid = BrDecimal::parse((string) ($item['qtd_unid'] ?? '1'), 3);
-        if ($unid <= 0) {
-            $unid = 1.0;
-        }
-        $precoEmb = BrDecimal::parse((string) ($item['prc_unitario'] ?? '0'), 4);
-        $preco = round($precoEmb / $unid, 3);
+        $preco = $this->custoUnitarioItemXml($item);
         $precoVenda = BrDecimal::parse((string) ($item['pr_venda'] ?? '0'), 3);
         $ean = preg_replace('/\D/', '', (string) ($item['ean'] ?? '')) ?? '';
         $ncm = preg_replace('/\D/', '', (string) ($item['ncm'] ?? '')) ?? '';
@@ -1312,7 +1359,11 @@ trait ManagesImportarXmlModal
         }
 
         if ($grupo === '') {
-            $grupo = (string) ($defaults['grupo'] ?? 'DIVERSOS');
+            $grupo = trim((string) ($defaults['grupo'] ?? ''));
+
+            if ($grupo === '') {
+                $grupo = 'DIVERSOS';
+            }
         }
 
         $payload = array_merge($defaults, [
@@ -1410,18 +1461,70 @@ trait ManagesImportarXmlModal
 
     public function refreshPesquisarProdutoXml(): void
     {
-        $termo = trim($this->importarXmlPesquisarTermo);
+        $this->importarXmlPesquisarResultados = $this->consultarProdutosPesquisaXml($this->importarXmlPesquisarTermo);
+        $this->importarXmlPesquisarIndex = $this->importarXmlPesquisarResultados !== [] ? 0 : null;
+    }
+
+    /**
+     * Pesquisa de produtos sem re-renderizar a grade do modal (resultado vai direto ao navegador).
+     *
+     * @return list<array<string, mixed>>
+     */
+    #[Renderless]
+    public function buscarProdutosPesquisaXml(string $termo): array
+    {
+        if (! $this->importarXmlModalOpen) {
+            return [];
+        }
+
+        return $this->consultarProdutosPesquisaXml($termo);
+    }
+
+    public function vincularProdutoPesquisaXml(int $productId, ?int $itemIndex = null): bool
+    {
+        $this->atualizarLinhasImportarXml();
+        $itemIndex ??= $this->importarXmlItemIndex;
+
+        if ($itemIndex === null || ! is_array($this->importarXmlItens[$itemIndex] ?? null)) {
+            $this->flashImportarXml('Selecione um item da grade', 'Clique no item antes de pesquisar o produto.', 'warning');
+
+            return false;
+        }
+
+        $product = Product::query()->where('ativo', true)->find($productId);
+
+        if (! $product) {
+            $this->flashImportarXml('Produto não encontrado.', '', 'error');
+
+            return false;
+        }
+
+        $this->aplicarProdutoNoItemXml($itemIndex, $product);
+        $this->atualizarLinhasImportarXml([$itemIndex]);
+
+        $this->flashImportarXml(
+            'Produto vinculado',
+            $product->codigo.' — '.$product->descricao,
+            'success',
+        );
+
+        return true;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    protected function consultarProdutosPesquisaXml(string $termo): array
+    {
+        $termo = trim($termo);
 
         if (mb_strlen($termo) < 2) {
-            $this->importarXmlPesquisarResultados = [];
-            $this->importarXmlPesquisarIndex = null;
-
-            return;
+            return [];
         }
 
         $like = '%'.str_replace(['%', '_'], ['\\%', '\\_'], $termo).'%';
 
-        $this->importarXmlPesquisarResultados = Product::query()
+        return Product::query()
             ->where('ativo', true)
             ->where(function ($query) use ($like, $termo): void {
                 $query->where('codigo', 'like', $like)
@@ -1451,8 +1554,6 @@ trait ManagesImportarXmlModal
                 'grupo' => (string) ($p->grupo ?? ''),
             ])
             ->all();
-
-        $this->importarXmlPesquisarIndex = $this->importarXmlPesquisarResultados !== [] ? 0 : null;
     }
 
     public function selectPesquisarProdutoXml(int $index): void
@@ -1496,6 +1597,8 @@ trait ManagesImportarXmlModal
 
     public function desvincularProdutoXmlSelecionado(): void
     {
+        $this->atualizarLinhasImportarXml();
+
         if ($this->importarXmlItemIndex === null) {
             $this->flashImportarXml('Selecione um item da grade', '', 'warning');
 
@@ -1503,6 +1606,7 @@ trait ManagesImportarXmlModal
         }
 
         $this->limparVinculoItemXml($this->importarXmlItemIndex);
+        $this->atualizarLinhasImportarXml([$this->importarXmlItemIndex]);
 
         $this->flashImportarXml('Item desvinculado', '', 'success');
     }
@@ -1510,13 +1614,17 @@ trait ManagesImportarXmlModal
     public function desvincularTodosProdutosXml(): void
     {
         $qtd = 0;
+        $afetados = [];
 
         foreach (array_keys($this->importarXmlItens) as $index) {
             if (($this->importarXmlItens[$index]['vinculado'] ?? false) === true) {
                 $this->limparVinculoItemXml((int) $index);
+                $afetados[] = (int) $index;
                 $qtd++;
             }
         }
+
+        $this->atualizarLinhasImportarXml($afetados);
 
         $this->flashImportarXml(
             $qtd > 0 ? "{$qtd} item(ns) desvinculado(s)" : 'Nenhum vínculo para remover',
@@ -1579,6 +1687,8 @@ trait ManagesImportarXmlModal
 
     public function closeProductOverlay(): void
     {
+        $this->atualizarLinhasImportarXml();
+
         if (! $this->overlayProductOpen) {
             return;
         }
@@ -1596,12 +1706,15 @@ trait ManagesImportarXmlModal
         string $produtoGrupo = '',
         string $produtoPrecoVenda = '',
     ): void {
+        $this->atualizarLinhasImportarXml();
         $this->overlayProductOpen = false;
         ErpScreen::set($this->importarXmlScreenTitle());
 
         if ($itemIndex < 0 || $itemIndex >= count($this->importarXmlItens) || $produtoId <= 0) {
             return;
         }
+
+        $this->atualizarLinhasImportarXml([$itemIndex]);
 
         $product = Product::query()->find($produtoId);
 
@@ -1699,6 +1812,17 @@ trait ManagesImportarXmlModal
         $this->importarXmlItens[$index]['qtd_unid'] = number_format($unid, 3, ',', '.');
         $this->importarXmlItens[$index]['qtd_total'] = number_format($totalQtd, 3, ',', '.');
         $this->importarXmlItens[$index]['prc_unitario'] = number_format($preco, 3, ',', '.');
+
+        $valores = ItemXmlValorComercial::resolver(
+            $emb,
+            $unid,
+            (float) ($this->importarXmlItens[$index]['v_un_com'] ?? 0),
+            (float) ($this->importarXmlItens[$index]['q_com'] ?? 0),
+            BrDecimal::parse((string) ($this->importarXmlItens[$index]['v_prod'] ?? $this->importarXmlItens[$index]['valor_total'] ?? '0'), 2),
+        );
+        if ($valores !== null) {
+            $this->importarXmlItens[$index]['valor_total'] = number_format($valores['total'], 2, ',', '.');
+        }
         // Pr. Venda não é recalculado aqui (custo unitário = prc ÷ qtd_unid fica no custo ao gerar/cadastrar).
     }
 
@@ -1896,11 +2020,16 @@ trait ManagesImportarXmlModal
     protected function marcarItemXmlParaCadastro(array $item): array
     {
         $descricao = trim((string) ($item['descricao'] ?? ''));
+        $grupo = trim((string) ($item['grupo'] ?? ''));
         $item['vinculado'] = true;
         $item['cadastro_pendente'] = true;
         $item['product_id'] = null;
         $item['produto_codigo'] = null;
         $item['produto_descricao'] = $descricao !== '' && $descricao !== '—' ? $descricao : null;
+
+        if ($grupo === '') {
+            $item['grupo'] = 'DIVERSOS';
+        }
 
         return $item;
     }
@@ -2018,6 +2147,8 @@ trait ManagesImportarXmlModal
 
             return [
                 'n_item' => (int) ($item['item'] ?? 0),
+                'q_com' => (string) ($item['quant_num'] ?? ''),
+                'v_un_com' => (string) ($item['valor_unit_num'] ?? ''),
                 'codigo' => (string) ($item['codigo'] ?? '—'),
                 'ean' => (string) ($item['ean'] ?? ''),
                 'descricao' => (string) ($item['descricao'] ?? '—'),
@@ -2044,6 +2175,7 @@ trait ManagesImportarXmlModal
                 'valor_cbs' => (string) ($item['valor_cbs'] ?? '0,00'),
                 'tem_st' => $temSt,
                 'valor_total' => $valorTotal,
+                'v_prod' => $valorTotal,
                 'vinculado' => false,
                 'cadastro_pendente' => false,
                 'product_id' => null,

@@ -63,6 +63,12 @@ class PdvPage extends Page
             return;
         }
 
+        if ($terminal !== null && ! PdvErpPolicy::terminalPermitePdv($terminal)) {
+            $this->avisarPdvIndisponivelNoTerminal($terminal);
+
+            return;
+        }
+
         $user = Auth::user();
         if ($user && ! $user->podeOperarPdvNoTerminal($terminal)) {
             $nome = trim((string) ($terminal?->nome ?? '')) ?: 'este terminal';

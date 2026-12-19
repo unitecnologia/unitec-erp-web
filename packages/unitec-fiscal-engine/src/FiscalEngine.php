@@ -71,6 +71,7 @@ final class FiscalEngine
         int $numero,
         int $serie,
         int $cNf,
+        ?int $limiteEsperaSegundos = null,
     ): EmitirNfceResponse {
         return $this->nfceEmitter->autorizarNfeAssinada(
             $nfeXml,
@@ -81,6 +82,7 @@ final class FiscalEngine
             $numero,
             $serie,
             $cNf,
+            $limiteEsperaSegundos,
         );
     }
 

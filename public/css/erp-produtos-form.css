@@ -419,6 +419,20 @@ html:has(body.erp-orcamento-embed-body) {
 }
 
 /*
+ * Cadastrar (Importar XML da Nota de Fornecedor): a janela fica dentro de
+ * fi-grid-col > fi-sc-component; sem esticar esses wrappers sobra faixa vazia
+ * abaixo de Salvar/Sair.
+ */
+.erp-produtos-form-page.erp-nf-forn-embed .fi-sc > div:has(.erp-produtos-window),
+.erp-produtos-form-page.erp-nf-forn-embed .fi-sc > div:has(.erp-produtos-window) > div:has(> .erp-produtos-window) {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+/*
  * NÃO usar :has(.erp-pcad__filament-hidden) sem excluir a janela:
  * no schema Filament o form oculto pode ser irmão da janela no MESMO
  * wrapper — display:none escondia os campos e deixava só título/botões.

@@ -6,6 +6,7 @@ use App\Models\CaixaConta;
 use App\Models\Empresa;
 use App\Models\PdvCaixaMovimento;
 use App\Models\PdvCaixaSessao;
+use App\Models\Terminal;
 use App\Models\User;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\ErpTimezone;
@@ -611,6 +612,10 @@ trait ManagesPdvCaixa
             return;
         }
 
+        if (! $this->pdvTerminalPermiteNovaVenda()) {
+            return;
+        }
+
         $usuarioId = (int) ($this->aberturaForm['usuario_id'] ?? 0);
         $senha = (string) ($this->aberturaForm['senha'] ?? '');
 
@@ -764,6 +769,13 @@ trait ManagesPdvCaixa
             $resolver,
             &$criouAgora,
         ): array {
+            // Mesmo lock da gravação do terminal: desabilitar o PDV e abrir caixa não se cruzam.
+            $travado = Terminal::query()->whereKey($terminal->id)->lockForUpdate()->first();
+
+            if ($travado !== null && ! $travado->pdvHabilitadoNoTerminal()) {
+                return ['estado' => 'pdv_desabilitado', 'sessao' => null, 'sessoes' => collect()];
+            }
+
             $busca = $resolver->classificar((int) $empresaId, (int) $terminal->id, (int) $caixaContaId, true);
 
             if ($busca['estado'] !== PdvCaixaSessaoResolver::NENHUMA) {
@@ -798,6 +810,12 @@ trait ManagesPdvCaixa
                 'sessoes' => collect([$sessao]),
             ];
         });
+
+        if ($resultado['estado'] === 'pdv_desabilitado') {
+            $this->avisarPdvIndisponivelNoTerminal($terminal);
+
+            return;
+        }
 
         if (in_array($resultado['estado'], [PdvCaixaSessaoResolver::DUPLICADA, PdvCaixaSessaoResolver::LEGADA], true)) {
             Notification::make()

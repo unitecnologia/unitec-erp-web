@@ -75,14 +75,9 @@
                             /** @var Product $record */
                             $cells = $formatter->format($record);
                         @endphp
+                        {{-- ProductListRowFormatter já aplica e() / HTML seguro. Célula numa linha: 50 linhas × 12 colunas. --}}
                         @foreach ($productColumns as $column)
-                            @php
-                                $value = $cells[$column['key']] ?? '';
-                            @endphp
-                            <td @class(['fi-ta-cell', 'text-' . $column['align'] => filled($column['align'] ?? null)])>
-                                {{-- ProductListRowFormatter já aplica e() / HTML seguro --}}
-                                {!! $value !!}
-                            </td>
+<td @class(['fi-ta-cell', 'text-' . $column['align'] => filled($column['align'] ?? null)])>{!! $cells[$column['key']] ?? '' !!}</td>
                         @endforeach
                     @endif
                 </tr>

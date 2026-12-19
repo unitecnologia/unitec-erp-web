@@ -240,6 +240,10 @@ trait ManagesPdvImportar
 
     public function confirmImportarPedido(): void
     {
+        if (! $this->pdvTerminalPermiteNovaVenda()) {
+            return;
+        }
+
         $index = $this->selectedImportarPedidoIndex;
 
         if ($index === null || ! isset($this->importarPedidoResults[$index])) {
@@ -454,6 +458,10 @@ trait ManagesPdvImportar
 
     public function confirmImportarOrcamento(): void
     {
+        if (! $this->pdvTerminalPermiteNovaVenda()) {
+            return;
+        }
+
         $index = $this->selectedImportarIndex;
 
         if ($index === null || ! isset($this->importarResults[$index])) {

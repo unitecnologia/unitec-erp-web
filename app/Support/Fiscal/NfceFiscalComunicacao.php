@@ -80,4 +80,17 @@ final class NfceFiscalComunicacao
 
         return false;
     }
+
+    /**
+     * Tempo de espera esgotado sem resposta da SEFAZ (cURL "timed out"), sem cStat.
+     * Pode ter ocorrido antes ou depois do envio: a nota pode ter sido recebida.
+     */
+    public static function tempoEsgotado(FiscalEngineException $exception): bool
+    {
+        if ($exception->sefazCodigo !== null && $exception->sefazCodigo !== '') {
+            return false;
+        }
+
+        return str_contains(mb_strtolower($exception->getMessage(), 'UTF-8'), 'timed out');
+    }
 }

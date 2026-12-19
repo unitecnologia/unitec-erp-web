@@ -168,7 +168,7 @@
     overflow: hidden;
 }
 
-/* Larguras das 11 colunas (1ª = flag de seleção) */
+/* Larguras das 10 colunas (1ª = seleção, 2ª = situação, 3ª = total, demais na sequência) */
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(1),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(1) {
     width: 2.1rem !important;
@@ -179,18 +179,40 @@
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(2),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(2),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-nome,
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-nome {
-    width: auto !important;
-    min-width: 11rem;
-    max-width: none !important;
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-situacao,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-situacao,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-status,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-status {
+    width: 6.25rem !important;
+    min-width: 6.25rem !important;
+    max-width: 6.75rem !important;
 }
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(3),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(3) {
-    width: 5.25rem !important;
-    min-width: 5.25rem !important;
-    max-width: 5.5rem !important;
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(3),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-total,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-total {
+    width: 6.75rem !important;
+    min-width: 6.75rem !important;
+    max-width: 7.25rem !important;
+}
+
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-total .fi-ta-col {
+    width: 100%;
+    justify-content: stretch !important;
+}
+
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-total .erp-list-total-cell {
+    width: 100%;
+}
+
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(4),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(4),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-nome,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-nome {
+    width: auto !important;
+    min-width: 11rem !important;
+    max-width: none !important;
 }
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-nome .fi-ta-col {
@@ -204,14 +226,22 @@
     white-space: nowrap;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(4),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(4) {
-    width: 5.25rem;
-    max-width: 5.5rem;
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(5),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(5) {
+    width: 5.25rem !important;
+    min-width: 5.25rem !important;
+    max-width: 5.5rem !important;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(5),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(5),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(6),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(6) {
+    width: 5.25rem !important;
+    min-width: 5.25rem !important;
+    max-width: 5.5rem !important;
+}
+
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(7),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(7),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-numero,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-numero {
     width: 3.6rem !important;
@@ -219,8 +249,8 @@
     max-width: 3.9rem !important;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(6),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(6),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(8),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(8),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-chave,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-chave {
     width: calc(36ch + 1cm + 1.5mm) !important;
@@ -244,11 +274,11 @@
     text-overflow: ellipsis;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(7),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(7),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(9),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(9),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-cnpj,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-cnpj {
-    /* Sobrescreve regra da NF-e (46ch no 5º filho) */
+    /* Sobrescreve regra da NF-e (17ch no 9º filho) */
     width: calc(7.75rem - 2cm + 3cm) !important;
     min-width: calc(7.75rem - 2cm + 3cm) !important;
     max-width: calc(7.75rem - 2cm + 3cm) !important;
@@ -261,44 +291,13 @@
     white-space: nowrap;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(8),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(8),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(10),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(10),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-nsu,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-nsu {
-    /* Sobrescreve regra da NF-e (46ch no 8º filho) */
     width: 4.75rem !important;
     min-width: 4.75rem !important;
     max-width: 5.25rem !important;
-}
-
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(9),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(9),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-situacao,
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-situacao,
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-status,
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-status {
-    /* Sobrescreve regra da NF-e (17ch no 9º filho) */
-    width: 6.25rem !important;
-    min-width: 6.25rem !important;
-    max-width: 6.75rem !important;
-}
-
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(10),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(10),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-total,
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-total {
-    width: 6.75rem !important;
-    min-width: 6.75rem !important;
-    max-width: 7.25rem !important;
-}
-
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-total .fi-ta-col {
-    width: 100%;
-    justify-content: stretch !important;
-}
-
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-total .erp-list-total-cell {
-    width: 100%;
 }
 
 /* Linha selecionada — destaque azul (padrão Compras/Vendas) */
@@ -1052,12 +1051,6 @@
     color: #fff;
 }
 
-.erp-nf-forn-import-xml-modal__row--selected .erp-nf-forn-import-xml-modal__desc-input {
-    border-color: #93c5fd;
-    background: rgb(255 255 255 / 18%);
-    color: #fff;
-}
-
 .erp-nf-forn-import-xml-modal__cell-input--readonly {
     cursor: pointer;
     background: #f1f5f9;
@@ -1172,6 +1165,26 @@
 .erp-nf-forn-import-xml-modal__row--selected .erp-nf-forn-import-xml-modal__cell-input--readonly {
     background: transparent;
     color: #fff;
+}
+
+/* Campo do lápis: sempre branco/preto/azul, inclusive na linha selecionada (vence as regras acima). */
+.erp-nf-forn-import-xml-modal__grid .erp-nf-forn-import-xml-modal__cell-input.erp-nf-forn-import-xml-modal__desc-input,
+.erp-nf-forn-import-xml-modal__grid .erp-nf-forn-import-xml-modal__cell-input.erp-nf-forn-import-xml-modal__desc-input:focus,
+.erp-nf-forn-import-xml-modal__grid .erp-nf-forn-import-xml-modal__row--selected .erp-nf-forn-import-xml-modal__cell-input.erp-nf-forn-import-xml-modal__desc-input,
+.erp-nf-forn-import-xml-modal__grid .erp-nf-forn-import-xml-modal__row--selected .erp-nf-forn-import-xml-modal__cell-input.erp-nf-forn-import-xml-modal__desc-input:focus {
+    border-color: #2563eb;
+    background: #fff;
+    color: #000;
+    -webkit-text-fill-color: #000;
+    caret-color: #000;
+    box-shadow: 0 0 0 2px rgb(37 99 235 / 25%);
+    outline: none;
+    cursor: text;
+}
+
+.erp-nf-forn-import-xml-modal__grid .erp-nf-forn-import-xml-modal__desc-input::selection {
+    background: #bfdbfe;
+    color: #000;
 }
 
 .erp-nf-forn-import-xml-modal__row--selected.erp-nf-forn-import-xml-modal__row--unlinked .erp-nf-forn-import-xml-modal__desc {
@@ -1733,6 +1746,10 @@
 .erp-nf-forn-import-xml-progress__bar--indeterminate {
     width: 35% !important;
     animation: erp-nf-forn-progress-indeterminate 1.2s ease-in-out infinite;
+}
+
+.erp-nf-forn-ler-xml-progress .erp-nfe-fiscal-progress__bar {
+    transition: none;
 }
 
 @keyframes erp-nf-forn-progress-indeterminate {

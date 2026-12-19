@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'numero_logico_terminal',
     'eh_caixa',
     'pdv',
+    'pdv_habilitado',
     'ativo',
     'restaurante',
     'delivery',
@@ -94,6 +95,7 @@ class Terminal extends Model
         return [
             'eh_caixa' => 'boolean',
             'pdv' => 'boolean',
+            'pdv_habilitado' => 'boolean',
             'ativo' => 'boolean',
             'restaurante' => 'boolean',
             'delivery' => 'boolean',
@@ -163,6 +165,14 @@ class Terminal extends Model
         }
 
         return (bool) ($this->pdv ?? false) || (bool) ($this->eh_caixa ?? false) || $this->ehPdvOffline();
+    }
+
+    /** PDV liberado neste computador; coluna ausente (antes da migration) = habilitado. */
+    public function pdvHabilitadoNoTerminal(): bool
+    {
+        $raw = $this->getAttributes()['pdv_habilitado'] ?? null;
+
+        return $raw === null || filter_var($raw, FILTER_VALIDATE_BOOLEAN);
     }
 
     /**

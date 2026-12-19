@@ -84,6 +84,52 @@ final class ProductExactLookupService
     }
 
     /**
+     * Busca exata restrita às colunas informadas, todas no mesmo nível (uma única consulta).
+     * Mais de um produto em qualquer combinação das colunas → ambiguous (ex.: barras de um e barras da caixa de outro).
+     *
+     * @param  list<string>  $campos
+     */
+    public function lookupMesmoNivel(string $term, array $campos, bool $somenteAtivos = true): ProductExactLookupResult
+    {
+        $term = $this->normalizeTerm($term);
+        $campos = array_values(array_intersect($campos, $this->camposDisponiveis()));
+
+        if ($term === '' || $campos === []) {
+            return ProductExactLookupResult::notFound($term);
+        }
+
+        $hits = $this->queryBase($somenteAtivos, null)
+            ->where(function (Builder $query) use ($campos, $term): void {
+                foreach ($campos as $campo) {
+                    $query->orWhere($campo, $term);
+                }
+            })
+            ->orderBy('id')
+            ->limit(50)
+            ->get();
+
+        if ($hits->isEmpty()) {
+            return ProductExactLookupResult::notFound($term);
+        }
+
+        if ($hits->count() > 1) {
+            return ProductExactLookupResult::ambiguous($hits, implode('|', $campos), $term);
+        }
+
+        $product = $hits->first();
+        $matchedBy = $campos[0];
+
+        foreach ($campos as $campo) {
+            if (mb_strtoupper((string) $product->{$campo}, 'UTF-8') === mb_strtoupper($term, 'UTF-8')) {
+                $matchedBy = $campo;
+                break;
+            }
+        }
+
+        return ProductExactLookupResult::unique($product, $matchedBy, $term);
+    }
+
+    /**
      * Mantém zeros à esquerda; só remove espaços nas pontas.
      * Não altera maiúsculas (barras/códigos podem ser sensíveis).
      */

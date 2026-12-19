@@ -68,7 +68,7 @@ class PdvFinalizarMoneyMaskJsContractTest extends TestCase
         $this->assertStringContainsString('Valor, % e R$ de desconto/acréscimo: letra dispara atalho', $pdv);
         $this->assertStringContainsString('numericFocused && isLetra', $pdv);
         $this->assertStringContainsString('function dispatchPdvFinalizarAtalho', $pdv);
-        $this->assertStringContainsString("component.call('selectPagamentoByAtalho', tecla)", $pdv);
+        $this->assertStringContainsString("component.call('selectPagamentoByAtalho', tecla, transferirDe, sessao)", $pdv);
         $this->assertStringNotContainsString('&& ! cpfFocused && ! informacoesFocused && ! ajusteFocused', $pdv);
         $this->assertStringContainsString('inAjuste = !! t?.dataset?.erpFvAjuste', $tv);
         $this->assertStringContainsString('erpFvSelectPagamentoByAtalhoLocal', $tv);

@@ -26,14 +26,16 @@ final class NotaFornecedorXmlProdutoMatcher
      */
     public function matchItens(array $itens, ?string $cnpjFornecedor): array
     {
-        $fornecedor = $this->resolveFornecedor($cnpjFornecedor);
-        $vinculos = $fornecedor
-            ? $this->loadVinculosPorCodigo((int) $fornecedor->id)
-            : collect();
-        $unidadesCadastradas = Product::unidades();
+        if ($itens === []) {
+            return [];
+        }
 
-        return array_values(array_map(function (array $item) use ($fornecedor, $vinculos, $unidadesCadastradas): array {
-            $match = $this->findExistingProduct($item, $fornecedor, $vinculos);
+        $matches = $this->findExistingForIndices($itens, array_keys($itens), $cnpjFornecedor);
+        $unidadesCadastradas = Product::unidades();
+        $result = [];
+
+        foreach ($itens as $index => $item) {
+            $match = $matches[$index] ?? null;
 
             $item['vinculado'] = $match !== null;
             $item['product_id'] = $match?->id;
@@ -60,8 +62,10 @@ final class NotaFornecedorXmlProdutoMatcher
                     : '';
             }
 
-            return $item;
-        }, $itens));
+            $result[] = $item;
+        }
+
+        return $result;
     }
 
     /**

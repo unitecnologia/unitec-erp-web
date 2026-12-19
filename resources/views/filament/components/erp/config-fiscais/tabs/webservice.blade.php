@@ -21,19 +21,11 @@
     </div>
 
     <fieldset class="erp-pcad__group">
-        <legend class="erp-pcad__group-title">Retorno de envio NF-e</legend>
+        <legend class="erp-pcad__group-title">NFC-e no PDV</legend>
         <div class="erp-pcad-form__row">
-            <label class="erp-pcad-form__label" for="cfg-aguardar">Aguardar (s)</label>
-            <input id="cfg-aguardar" type="number" wire:model="form.aguardar" class="erp-pcad-form__input erp-pcad-form__input--xs">
-            <label class="erp-pcad-form__label erp-pcad-form__label--inline" for="cfg-intervalo">Intervalo (s)</label>
-            <input id="cfg-intervalo" type="number" wire:model="form.intervalo" class="erp-pcad-form__input erp-pcad-form__input--xs">
-            <label class="erp-pcad-form__label erp-pcad-form__label--inline" for="cfg-tentativas">Tentativas</label>
-            <input id="cfg-tentativas" type="number" wire:model="form.tentativas" class="erp-pcad-form__input erp-pcad-form__input--xs">
+            <label class="erp-pcad-form__label" for="cfg-aguardar">Tempo máximo de resposta da NFC-e no PDV (segundos)</label>
+            <input id="cfg-aguardar" type="number" min="7" max="30" step="1" wire:model="form.aguardar" class="erp-pcad-form__input erp-pcad-form__input--xs">
         </div>
-        <label class="erp-pcad__check">
-            <input type="checkbox" wire:model="form.ajustar_auto">
-            <span>Ajustar automaticamente</span>
-        </label>
     </fieldset>
 
     <fieldset class="erp-pcad__group">

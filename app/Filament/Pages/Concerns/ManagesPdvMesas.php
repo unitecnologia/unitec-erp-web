@@ -90,7 +90,7 @@ trait ManagesPdvMesas
 
     public function abrirMesa(int $numero): void
     {
-        if (! $this->pdvExibeMesas) {
+        if (! $this->pdvExibeMesas || ! $this->pdvTerminalPermiteNovaVenda()) {
             return;
         }
 
@@ -531,6 +531,10 @@ trait ManagesPdvMesas
 
     public function confirmarReabrirMesa(): void
     {
+        if (! $this->pdvTerminalPermiteNovaVenda()) {
+            return;
+        }
+
         $mesa = PdvMesaSessao::atual();
         $this->activeModal = null;
 

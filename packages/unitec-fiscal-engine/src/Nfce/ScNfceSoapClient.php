@@ -17,12 +17,16 @@ final class ScNfceSoapClient
 
     private const WSDL_NS_INUTILIZACAO = 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeInutilizacao4';
 
+    /**
+     * @param  int|null  $limiteSegundos  espera total (conexão + resposta); null = 30 s de conexão e 60 s no total
+     */
     public function autorizar(
         string $endpoint,
         string $xmlEnviNfe,
         Certificate $certificate,
         string $cUf,
         string $versaoDados = '4.00',
+        ?int $limiteSegundos = null,
     ): string {
         $payload = XmlHelper::stripXmlDeclaration($xmlEnviNfe);
         $envelope = $this->buildEnvelope(
@@ -37,6 +41,7 @@ final class ScNfceSoapClient
             $envelope,
             $certificate,
             '"' . ScNfceEndpoints::soapActionAutorizacao() . '"',
+            $limiteSegundos,
         );
     }
 
@@ -152,8 +157,10 @@ final class ScNfceSoapClient
             . '</soap12:Envelope>';
     }
 
-    private function transmit(string $endpoint, string $envelope, Certificate $certificate, string $action): string
+    private function transmit(string $endpoint, string $envelope, Certificate $certificate, string $action, ?int $limiteSegundos = null): string
     {
+        $limiteMs = $limiteSegundos !== null && $limiteSegundos > 0 ? $limiteSegundos * 1000 : null;
+        $inicio = hrtime(true);
         $ch = curl_init($endpoint);
 
         if ($ch === false) {
@@ -187,6 +194,13 @@ final class ScNfceSoapClient
                 CURLOPT_CONNECTTIMEOUT => 30,
             ] + SslTransportOptions::curlOptions());
 
+            if ($limiteMs !== null) {
+                curl_setopt_array($ch, [
+                    CURLOPT_TIMEOUT_MS => $limiteMs,
+                    CURLOPT_CONNECTTIMEOUT_MS => min(30000, $limiteMs),
+                ]);
+            }
+
             $response = curl_exec($ch);
             $error = curl_error($ch);
             $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -198,9 +212,22 @@ final class ScNfceSoapClient
                     CURLOPT_SSL_VERIFYPEER => false,
                     CURLOPT_SSL_VERIFYHOST => 0,
                 ]);
-                $response = curl_exec($ch);
-                $error = curl_error($ch);
-                $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+
+                // Com limite, a nova tentativa só usa o tempo que sobrou (o limite vale para as duas juntas).
+                $restanteMs = $limiteMs !== null ? $limiteMs - intdiv(hrtime(true) - $inicio, 1_000_000) : null;
+
+                if ($restanteMs === null || $restanteMs >= 500) {
+                    if ($restanteMs !== null) {
+                        curl_setopt_array($ch, [
+                            CURLOPT_TIMEOUT_MS => $restanteMs,
+                            CURLOPT_CONNECTTIMEOUT_MS => min(30000, $restanteMs),
+                        ]);
+                    }
+
+                    $response = curl_exec($ch);
+                    $error = curl_error($ch);
+                    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                }
             }
 
             curl_close($ch);

@@ -305,6 +305,17 @@
     gap: 0.25rem 0.85rem;
 }
 
+.erp-terminais-form__pdv-terminal-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1.25rem;
+}
+
+.erp-terminais-form__pdv-terminal-row .erp-pcad-form__label {
+    margin: 0;
+}
+
 .erp-terminais-form__bottom {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(13rem, 0.75fr);

@@ -205,7 +205,7 @@
             </span>
             <span class="erp-pdv__ultimo-troco-sep" aria-hidden="true">|</span>
             <span class="erp-pdv__ultimo-troco-part erp-pdv__ultimo-troco-part--minor">
-                <span class="erp-pdv__ultimo-troco-k">RECEBIDO</span>
+                <span class="erp-pdv__ultimo-troco-k">REC. DINHEIRO</span>
                 <span class="erp-pdv__ultimo-troco-v">{{ $this->pdvUltimoRecebido }}</span>
             </span>
             <span class="erp-pdv__ultimo-troco-sep" aria-hidden="true">|</span>
@@ -216,7 +216,22 @@
         </div>
 
         <div class="erp-pdv__search-box erp-pdv__codigo-box">
-            <label class="erp-pdv__search-legend" for="erp-pdv-search">Código:</label>
+            <div class="erp-pdv__search-header" wire:ignore>
+                <label class="erp-pdv__search-legend" for="erp-pdv-search">
+                    CÓDIGO: <span id="erp-pdv-codigo-tipo-label">BARRAS</span>
+                </label>
+                <button
+                    type="button"
+                    id="erp-pdv-codigo-tipo-btn"
+                    class="erp-pdv__search-mode-btn"
+                    onclick="window.cyclePdvTipoCodigo?.()"
+                    title="Alternar tipo de pesquisa (Insert): BARRAS → REFERÊNCIA → CÓDIGO INTERNO"
+                    tabindex="-1"
+                    data-erp-pdv-clickable
+                >
+                    <kbd>Insert</kbd> Alterar
+                </button>
+            </div>
             {{-- wire:ignore: Livewire não remonta o input após lançar item (mantém foco/caret). --}}
             <div
                 class="erp-pdv__search-field"
@@ -244,6 +259,9 @@
                         const v = String(value ?? '');
                         if (v === '') {
                             return true;
+                        }
+                        if (window.getPdvTipoCodigo?.() === 'referencia') {
+                            return false;
                         }
                         // =ref (também alfanumérica) e numérico puro: só Enter/HotPath.
                         if (this.isReferenciaPrefix(v) || ! this.looksLikeDescription(v)) {
@@ -278,6 +296,7 @@
                         const consulta = document.querySelector('#erp-pdv-grid-wrap .erp-pdv__grid--consulta');
                         if (
                             consulta
+                            && window.getPdvTipoCodigo?.() !== 'referencia'
                             && this.looksLikeDescription(codigo)
                             && ! this.isReferenciaPrefix(codigo)
                             && ! codigo.includes('*')
@@ -498,7 +517,7 @@
             @include('pdvui::partials.tool-icon', ['name' => 'cliente'])
             <span class="erp-pdv__tool-label erp-pdv__tool-label--tight">Cad. Clientes</span>
         </button>
-        <button type="button" wire:click="openProductOverlay" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
+        <button type="button" @if (! empty($this->productOverlayUrl ?? null)) data-erp-pdv-open-product @else wire:click="openProductOverlay" @endif class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'produto'])
             <span class="erp-pdv__tool-label">Cad. Produto</span>
         </button>

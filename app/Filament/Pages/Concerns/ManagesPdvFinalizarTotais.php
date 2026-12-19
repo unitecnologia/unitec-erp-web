@@ -108,6 +108,16 @@ trait ManagesPdvFinalizarTotais
      */
     public function aplicarAjusteFinalizarDoDom(array $ajuste): void
     {
+        // Flush atrasado de um F7 já concluído/fechado não pode gravar pagamentos no fechamento atual.
+        if (array_key_exists('sessao', $ajuste)
+            ? ! $this->finalizarSessaoValida((string) $ajuste['sessao'])
+            : ($this->activeModal ?? null) !== 'finalizar'
+        ) {
+            $this->skipRender();
+
+            return;
+        }
+
         if ($this->pdvConfig()->habilitarDescontoVenda()) {
             if (array_key_exists('desconto_valor', $ajuste) || array_key_exists('desconto_pct', $ajuste)) {
                 $valor = ErpMoney::parseBr((string) ($ajuste['desconto_valor'] ?? '0'));

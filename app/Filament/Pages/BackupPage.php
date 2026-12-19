@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Support\Erp\Backup\BackupOperationLock;
 use App\Support\Erp\Backup\DatabaseBackupService;
 use App\Support\Erp\Backup\PortalBkpFileUploader;
 use App\Support\Erp\Backup\PortalBkpReporter;
@@ -18,6 +19,7 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Locked;
 use Throwable;
 
 class BackupPage extends Page
@@ -39,6 +41,8 @@ class BackupPage extends Page
     public string $ultimoEm = '';
 
     public string $ultimoStatus = '';
+
+    public string $ultimoDetalhe = '';
 
     public string $portalArquivoStatus = '';
 
@@ -79,6 +83,14 @@ class BackupPage extends Page
     public array $arquivosRestore = [];
 
     public string $progressMode = 'backup';
+
+    /** Backup de segurança validado da restauração em andamento (pré-requisito da importação). */
+    #[Locked]
+    public string $restoreSafetyPath = '';
+
+    /** Bloqueio de backup/restauração mantido entre as requisições das etapas da restauração. */
+    #[Locked]
+    public string $restoreLockToken = '';
 
     public function mount(): void
     {
@@ -142,6 +154,9 @@ class BackupPage extends Page
         $this->habilitarAutomatico = ErpSystemConfig::backupEnabled();
         $this->ultimoEm = (string) (ErpSystemConfig::backupLastAt() ?? '');
         $this->ultimoStatus = ErpSystemConfig::backupLastStatus();
+        $this->ultimoDetalhe = $this->ultimoStatus === 'failed'
+            ? app(DatabaseBackupService::class)->lastLocalFailureDetail()
+            : '';
 
         if ($this->pastaDestino === '') {
             $this->pastaDestino = app(DatabaseBackupService::class)->resolveDestination();
@@ -165,6 +180,9 @@ class BackupPage extends Page
     {
         $empresa = ErpSystemConfig::empresaForBackup();
         $this->ultimoStatus = ErpSystemConfig::backupLastStatus();
+        $this->ultimoDetalhe = $this->ultimoStatus === 'failed'
+            ? app(DatabaseBackupService::class)->lastLocalFailureDetail()
+            : '';
         $this->ultimoEm = (string) (ErpSystemConfig::backupLastAt() ?? '');
 
         if ($empresa && filled($empresa->param_backup_ultimo_em)) {
@@ -216,13 +234,16 @@ class BackupPage extends Page
         }
 
         try {
-            $result = app(PortalBkpFileUploader::class)->attemptDueJobs();
+            // O envio (resumível, em partes) roda só no agendador; aqui apenas antecipa a próxima tentativa.
+            $count = app(PortalBkpFileUploader::class)->requestRetry();
             $this->loadPortalArquivoStatus();
-            $message = (string) ($result['message'] ?? $this->portalArquivoDetalhe);
-            $this->setFeedback(($result['ok'] ?? false) ? 'ok' : 'erro', $message !== '' ? $message : $this->portalArquivoLabel);
+            $message = $count > 0
+                ? 'Envio ao portal antecipado; continua em segundo plano no próximo minuto.'
+                : ($this->portalArquivoDetalhe !== '' ? $this->portalArquivoDetalhe : 'Nenhum envio aguardando nova tentativa.');
+            $this->setFeedback($count > 0 ? 'ok' : 'info', $message);
 
             return [
-                'ok' => (bool) ($result['ok'] ?? false),
+                'ok' => $count > 0,
                 'message' => $message,
                 'status' => $this->portalArquivoStatus,
                 'label' => $this->portalArquivoLabel,
@@ -544,14 +565,39 @@ class BackupPage extends Page
             return ['ok' => false, 'message' => $message];
         }
 
+        $lock = app(BackupOperationLock::class);
+        $token = $lock->acquire('restauração');
+
+        if ($token === null) {
+            $this->resetProgress();
+            $message = 'Restauração não iniciada. '.$lock->busyMessage();
+            $this->setFeedback('erro', $message);
+
+            return ['ok' => false, 'message' => $message];
+        }
+
+        $this->restoreLockToken = $token;
         $this->running = true;
         $this->progressMode = 'restore';
+        $this->restoreSafetyPath = '';
         $this->showRestoreModal = false;
         $this->clearFeedback();
-        $this->atualizarProgresso(10, 'Preparando restauração…', 'Validando arquivo e gerando backup de segurança', 'preparar');
+        $this->atualizarProgresso(10, 'Preparando restauração…', 'Validando arquivo e espaço em disco', 'preparar');
 
         try {
-            app(DatabaseBackupService::class)->resolveMysqlClientPath();
+            $service = app(DatabaseBackupService::class);
+            $service->resolveMysqlClientPath();
+
+            $space = $service->checkRestoreDiskSpace(
+                (string) $validated['path'],
+                $service->resolveDestination(Auth::user()?->empresa_id),
+            );
+
+            if (! $space['ok']) {
+                $this->failRestore($space['message']);
+
+                return ['ok' => false, 'message' => $space['message']];
+            }
 
             return [
                 'ok' => true,
@@ -566,6 +612,45 @@ class BackupPage extends Page
     }
 
     /**
+     * Etapa 2: backup de segurança local, validado antes de liberar a importação.
+     *
+     * @return array{ok: bool, message?: string}
+     */
+    public function gerarBackupSeguranca(): array
+    {
+        if (! $this->running || $this->progressMode !== 'restore') {
+            return ['ok' => false, 'message' => 'Restauração não iniciada.'];
+        }
+
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(900);
+        }
+
+        try {
+            $result = app(BackupOperationLock::class)->hold(
+                $this->restoreLockToken,
+                fn (): array => app(DatabaseBackupService::class)->createSafetyBackup(Auth::user()?->empresa_id),
+            );
+        } catch (Throwable $e) {
+            report($e);
+            $result = ['ok' => false, 'message' => $e->getMessage()];
+        }
+
+        if (! ($result['ok'] ?? false)) {
+            $message = (string) ($result['message'] ?? 'Falha no backup de segurança.');
+            $this->failRestore($message);
+
+            return ['ok' => false, 'message' => $message];
+        }
+
+        $this->restoreSafetyPath = (string) $result['path'];
+
+        return ['ok' => true, 'message' => (string) $result['message']];
+    }
+
+    /**
+     * Etapa 3: importação do dump (só após backup de segurança validado).
+     *
      * @return array{ok: bool, message?: string, safety_path?: string}
      */
     public function executarRestore(string $sqlPath = ''): array
@@ -574,18 +659,26 @@ class BackupPage extends Page
             return ['ok' => false, 'message' => 'Restauração não iniciada.'];
         }
 
+        if ($this->restoreSafetyPath === '' || ! is_file($this->restoreSafetyPath)) {
+            $message = 'Backup de segurança ausente; restauração cancelada sem alterar o banco.';
+            $this->failRestore($message);
+
+            return ['ok' => false, 'message' => $message];
+        }
+
         $path = trim($sqlPath) !== '' ? trim($sqlPath) : trim($this->arquivoRestorePath);
 
-        $this->atualizarProgresso(35, 'Gerando backup de segurança…', 'Cópia do banco atual antes de sobrescrever', 'exportar');
-
         try {
+            // O tempo é limitado pelo timeout do processo mysql (proporcional ao tamanho do dump).
             if (function_exists('set_time_limit')) {
-                @set_time_limit(1200);
+                @set_time_limit(0);
             }
 
-            $this->atualizarProgresso(55, 'Importando dump…', 'Restaurando banco a partir do arquivo selecionado', 'exportar');
-
-            $result = app(DatabaseBackupService::class)->restore($path, Auth::user()?->empresa_id);
+            $safetyPath = $this->restoreSafetyPath;
+            $result = app(BackupOperationLock::class)->hold(
+                $this->restoreLockToken,
+                fn (): array => app(DatabaseBackupService::class)->importSqlBackup($path, $safetyPath),
+            );
 
             if (! ($result['ok'] ?? false)) {
                 $message = (string) ($result['message'] ?? 'Falha ao restaurar backup.');
@@ -628,12 +721,24 @@ class BackupPage extends Page
         $this->running = false;
         $this->progressActive = false;
         $this->progressMode = 'backup';
+        $this->restoreSafetyPath = '';
+        $this->releaseRestoreLock();
 
         $this->setFeedback('ok', $message);
     }
 
+    protected function releaseRestoreLock(): void
+    {
+        if ($this->restoreLockToken !== '') {
+            app(BackupOperationLock::class)->release($this->restoreLockToken);
+            $this->restoreLockToken = '';
+        }
+    }
+
     public function failRestore(string $message): void
     {
+        $this->releaseRestoreLock();
+        $this->restoreSafetyPath = '';
         $this->running = false;
         $this->progressActive = false;
         $this->progressPct = 0;
@@ -972,6 +1077,8 @@ class BackupPage extends Page
         $this->progressDetail = '';
         $this->progressStep = '';
         $this->progressMode = 'backup';
+        $this->restoreSafetyPath = '';
+        $this->releaseRestoreLock();
     }
 
     protected function salvarConfigSilencioso(): void

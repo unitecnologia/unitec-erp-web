@@ -5,6 +5,7 @@ namespace App\Support\Erp\Backup;
 use App\Models\Empresa;
 use App\Support\Erp\ErpSystemConfig;
 use App\Support\Erp\ErpTimezone;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -27,6 +28,15 @@ final class DatabaseBackupService
 
     /** Regex do dump automático (exclui preupdate e .sql manuais). */
     private const AUTOMATIC_SQL_PATTERN = '/^unitec_erp_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.sql$/i';
+
+    /** Dump temporário gerado por dumpToValidatedFile(). */
+    private const DUMP_PART_PATTERN = '/^unitec_erp_(preupdate_)?\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.sql\.[0-9a-f]{8}\.part$/i';
+
+    /** Folga mínima de disco além do tamanho estimado. */
+    private const DISK_MARGIN_BYTES = 64 * 1024 * 1024;
+
+    /** Espera do backup pré-update por outra operação de backup em andamento. */
+    private const PRE_UPDATE_LOCK_WAIT_SECONDS = 300;
 
     /**
      * Backup forçado antes de atualizar o sistema (ignora intervalo / flag automática).
@@ -60,6 +70,36 @@ final class DatabaseBackupService
             ];
         }
 
+        $lock = app(BackupOperationLock::class);
+        $kind = $preUpdate ? 'backup pré-update' : ($scheduled ? 'backup automático' : 'backup manual');
+        // Pré-update (instalador) aguarda um backup em curso terminar em vez de abortar a atualização.
+        $token = $lock->acquire($kind, $preUpdate ? self::PRE_UPDATE_LOCK_WAIT_SECONDS : 0);
+
+        if ($token === null) {
+            return [
+                'ok' => $scheduled,
+                'busy' => true,
+                'message' => ($scheduled ? 'Backup automático adiado. ' : 'Backup não iniciado. ').$lock->busyMessage(),
+            ];
+        }
+
+        try {
+            return $lock->hold($token, fn (): array => $this->runLocked($empresaId, $preUpdate));
+        } catch (RuntimeException $e) {
+            return [
+                'ok' => false,
+                'message' => 'Backup não concluído: '.$e->getMessage(),
+            ];
+        } finally {
+            $lock->release($token);
+        }
+    }
+
+    /**
+     * @return array{ok: bool, path?: string, size?: int, message: string, files_removed?: int}
+     */
+    private function runLocked(?int $empresaId, bool $preUpdate): array
+    {
         $destination = $this->resolveDestination($empresaId);
 
         try {
@@ -74,12 +114,7 @@ final class DatabaseBackupService
         }
 
         $mysqldump = $this->resolveMysqldumpPath();
-        $connection = config('database.connections.'.config('database.default'), []);
-        $database = (string) ($connection['database'] ?? '');
-        $host = (string) ($connection['host'] ?? '127.0.0.1');
-        $port = (string) ($connection['port'] ?? '3306');
-        $username = (string) ($connection['username'] ?? '');
-        $password = (string) ($connection['password'] ?? '');
+        ['database' => $database, 'host' => $host, 'port' => $port, 'username' => $username, 'password' => $password] = $this->connectionParams();
 
         if ($database === '' || $username === '') {
             $this->markStatus($empresaId, 'failed', 'Conexão MySQL incompleta.');
@@ -90,15 +125,26 @@ final class DatabaseBackupService
             ];
         }
 
+        $space = $this->checkBackupDiskSpace($destination);
+        if (! $space['ok']) {
+            $this->markStatus($empresaId, 'failed', mb_substr($space['message'], 0, 240));
+
+            return [
+                'ok' => false,
+                'message' => $space['message'],
+            ];
+        }
+
         $stamp = ErpTimezone::toLocal()->format('Y-m-d_H-i-s');
         $prefix = $preUpdate ? self::PRE_UPDATE_PREFIX : self::FILE_PREFIX;
         $filename = $prefix.$stamp.'.sql';
         $targetPath = rtrim($destination, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.$filename;
 
+        $this->cleanupAbandonedParts($destination);
         $this->markStatus($empresaId, 'running');
 
         try {
-            $dumpResult = $this->executeMysqldump(
+            $dumpResult = $this->dumpToValidatedFile(
                 mysqldump: $mysqldump,
                 targetPath: $targetPath,
                 database: $database,
@@ -109,7 +155,6 @@ final class DatabaseBackupService
             );
 
             if (! ($dumpResult['ok'] ?? false)) {
-                @unlink($targetPath);
                 $message = (string) ($dumpResult['message'] ?? 'mysqldump falhou sem mensagem.');
                 $this->markStatus($empresaId, 'failed', mb_substr($message, 0, 240));
 
@@ -166,12 +211,13 @@ final class DatabaseBackupService
             ]);
 
             $generatedAtUtc = gmdate('Y-m-d\TH:i:s.v\Z');
-            $portalUpload = null;
+            $portalQueued = 0;
 
-            // Registra o envio ao portal antes da rotação, para não apagar o arquivo em trânsito.
+            // Só registra o envio; o upload roda em segundo plano (erp:backup-portal-upload).
+            // Registrar antes da rotação protege o arquivo em trânsito.
             if (! $preUpdate) {
                 try {
-                    app(PortalBkpFileUploader::class)->registerForBackup($targetPath, $generatedAtUtc);
+                    $portalQueued = app(PortalBkpFileUploader::class)->registerForBackup($targetPath, $generatedAtUtc);
                 } catch (Throwable $e) {
                     report($e);
                     Log::warning('Falha ao enfileirar envio de backup ao portal.', [
@@ -187,18 +233,6 @@ final class DatabaseBackupService
                 : $this->rotateAutomaticBackups($destination, self::KEEP_AUTOMATIC_BACKUPS);
 
             $this->markStatus($empresaId, 'ok', 'Backup concluído - '.$this->formatBytes($size));
-
-            if (! $preUpdate) {
-                try {
-                    $portalUpload = app(PortalBkpFileUploader::class)->attemptDueJobs();
-                } catch (Throwable $e) {
-                    report($e);
-                    $portalUpload = [
-                        'ok' => false,
-                        'message' => 'Backup local ok; falha ao iniciar envio ao portal.',
-                    ];
-                }
-            }
 
             $label = $preUpdate ? 'Backup pré-update' : 'Backup';
             $message = $label.' gerado: '.$filename.' ('.$this->formatBytes($size).').';
@@ -216,13 +250,8 @@ final class DatabaseBackupService
                 $message .= ' Rotação: '.$removed.' arquivo(s) antigo(s) removido(s).';
             }
 
-            if (is_array($portalUpload)) {
-                $portalMsg = trim((string) ($portalUpload['message'] ?? ''));
-                if (($portalUpload['ok'] ?? false) === true) {
-                    $message .= ' Arquivo recebido no portal.';
-                } elseif ($portalMsg !== '') {
-                    $message .= ' Portal: '.$portalMsg;
-                }
+            if ($portalQueued > 0) {
+                $message .= ' Envio ao portal agendado em segundo plano.';
             }
 
             return [
@@ -231,18 +260,89 @@ final class DatabaseBackupService
                 'env_path' => $envPath,
                 'size' => $size,
                 'files_removed' => $removed,
-                'portal_upload' => $portalUpload,
+                'portal_queued' => $portalQueued,
                 'message' => $message,
             ];
         } catch (Throwable $e) {
+            // O dump só vira .sql depois de validado: um arquivo final existente é backup íntegro e fica.
             report($e);
-            @unlink($targetPath);
             $this->markStatus($empresaId, 'failed', mb_substr($e->getMessage(), 0, 240));
 
             return [
                 'ok' => false,
                 'message' => 'Erro ao gerar backup: '.$e->getMessage(),
             ];
+        }
+    }
+
+    /**
+     * Gera o dump em {alvo}.{hex}.part, valida cabeçalho e marcador final e só então renomeia.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    private function dumpToValidatedFile(
+        string $mysqldump,
+        string $targetPath,
+        string $database,
+        string $host,
+        string $port,
+        string $username,
+        string $password,
+    ): array {
+        if (is_file($targetPath)) {
+            return ['ok' => false, 'message' => 'Já existe um backup com o nome '.basename($targetPath).'.'];
+        }
+
+        $partPath = $targetPath.'.'.bin2hex(random_bytes(4)).'.part';
+
+        try {
+            $dump = $this->executeMysqldump(
+                mysqldump: $mysqldump,
+                targetPath: $partPath,
+                database: $database,
+                host: $host,
+                port: $port,
+                username: $username,
+                password: $password,
+            );
+
+            if (! ($dump['ok'] ?? false)) {
+                return ['ok' => false, 'message' => (string) ($dump['message'] ?? 'mysqldump falhou sem mensagem.')];
+            }
+
+            $check = $this->validateDumpFile($partPath);
+            if (! $check['ok']) {
+                return ['ok' => false, 'message' => 'dump inválido ('.$check['message'].').'];
+            }
+
+            if (! @rename($partPath, $targetPath)) {
+                return ['ok' => false, 'message' => 'Não foi possível finalizar o arquivo '.basename($targetPath).'.'];
+            }
+
+            return ['ok' => true, 'message' => 'ok'];
+        } finally {
+            if (is_file($partPath)) {
+                @unlink($partPath);
+            }
+        }
+    }
+
+    /**
+     * Remove dumps .part deixados por processos interrompidos. Só roda com o bloqueio de backup em mãos
+     * (nenhum dump ativo) e só casa o padrão gerado pelo próprio ERP.
+     */
+    private function cleanupAbandonedParts(string $destination): void
+    {
+        foreach (@scandir($destination) ?: [] as $name) {
+            if (preg_match(self::DUMP_PART_PATTERN, $name) !== 1) {
+                continue;
+            }
+
+            $path = rtrim($destination, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.$name;
+
+            if (is_file($path) && @unlink($path)) {
+                Log::info('erp.backup.part_removed', ['path' => $path]);
+            }
         }
     }
 
@@ -587,6 +687,163 @@ final class DatabaseBackupService
     }
 
     /**
+     * Confere cabeçalho e marcador final do dump lendo só o início e o fim do arquivo.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    public function validateDumpFile(string $path): array
+    {
+        clearstatcache(true, $path);
+        $size = is_file($path) ? (int) filesize($path) : 0;
+
+        if ($size < 32) {
+            return ['ok' => false, 'message' => 'arquivo vazio'];
+        }
+
+        $handle = @fopen($path, 'rb');
+        if ($handle === false) {
+            return ['ok' => false, 'message' => 'arquivo sem leitura'];
+        }
+
+        try {
+            $head = (string) fread($handle, 1024);
+            fseek($handle, -min($size, 512), SEEK_END);
+            $tail = (string) fread($handle, 512);
+        } finally {
+            fclose($handle);
+        }
+
+        if (! str_contains($head, '-- MariaDB dump') && ! str_contains($head, '-- MySQL dump')) {
+            return ['ok' => false, 'message' => 'cabeçalho de dump ausente'];
+        }
+
+        if (! str_contains($tail, '-- Dump completed')) {
+            return ['ok' => false, 'message' => 'dump incompleto'];
+        }
+
+        return ['ok' => true, 'message' => 'ok'];
+    }
+
+    /**
+     * Espaço para gerar um dump na pasta de destino.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    public function checkBackupDiskSpace(string $destination): array
+    {
+        return $this->checkDiskRequirements([
+            [$destination, $this->estimatedDumpBytes() + self::DISK_MARGIN_BYTES],
+        ]);
+    }
+
+    /**
+     * Espaço para o backup de segurança (pasta de destino) + importação (datadir do MariaDB local).
+     * Volumes iguais somam as duas necessidades.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    public function checkRestoreDiskSpace(string $sqlPath, string $destination): array
+    {
+        $requirements = [
+            [$destination, $this->estimatedDumpBytes() + self::DISK_MARGIN_BYTES],
+        ];
+
+        $dataDir = $this->localDataDir();
+        if ($dataDir !== null) {
+            $sqlSize = is_file($sqlPath) ? (int) filesize($sqlPath) : 0;
+            $requirements[] = [$dataDir, intdiv($sqlSize, 10) + 2 * self::DISK_MARGIN_BYTES];
+        }
+
+        return $this->checkDiskRequirements($requirements);
+    }
+
+    /**
+     * @param  list<array{0: string, 1: int}>  $requirements
+     * @return array{ok: bool, message: string}
+     */
+    private function checkDiskRequirements(array $requirements): array
+    {
+        $volumes = [];
+
+        foreach ($requirements as [$path, $bytes]) {
+            $path = $this->normalizePath($path);
+            $key = preg_match('/^([A-Za-z]):/', $path, $m) === 1 ? strtoupper($m[1]).':' : $path;
+            $volumes[$key] ??= ['probe' => str_ends_with($key, ':') ? $key.DIRECTORY_SEPARATOR : $path, 'bytes' => 0];
+            $volumes[$key]['bytes'] += $bytes;
+        }
+
+        foreach ($volumes as $key => $volume) {
+            $free = @disk_free_space($volume['probe']);
+
+            // Volume sem leitura de espaço livre não bloqueia; o próprio dump/import reporta falha.
+            if ($free === false) {
+                continue;
+            }
+
+            if ($free < $volume['bytes']) {
+                return [
+                    'ok' => false,
+                    'message' => 'Espaço insuficiente no disco '.$key.' (livre '.$this->formatBytes((int) $free)
+                        .', necessário cerca de '.$this->formatBytes($volume['bytes'])
+                        .'). Libere espaço ou escolha outra pasta de backup.',
+                ];
+            }
+        }
+
+        return ['ok' => true, 'message' => 'ok'];
+    }
+
+    /**
+     * Tamanho dos dados do banco (sem índices) — estimativa conservadora do .sql gerado.
+     */
+    private function estimatedDumpBytes(): int
+    {
+        try {
+            $row = DB::selectOne(
+                'SELECT COALESCE(SUM(data_length), 0) AS bytes FROM information_schema.tables WHERE table_schema = ?',
+                [$this->connectionParams()['database']],
+            );
+
+            return (int) ($row->bytes ?? 0);
+        } catch (Throwable) {
+            return 0;
+        }
+    }
+
+    private function localDataDir(): ?string
+    {
+        $host = mb_strtolower(trim($this->connectionParams()['host']));
+
+        if (! in_array($host, ['127.0.0.1', 'localhost', '::1', ''], true)) {
+            return null;
+        }
+
+        try {
+            $dir = trim((string) (DB::selectOne('SELECT @@datadir AS dir')->dir ?? ''));
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $dir !== '' ? $this->normalizePath($dir) : null;
+    }
+
+    /**
+     * @return array{database: string, host: string, port: string, username: string, password: string}
+     */
+    private function connectionParams(): array
+    {
+        $connection = config('database.connections.'.config('database.default'), []);
+
+        return [
+            'database' => (string) ($connection['database'] ?? ''),
+            'host' => (string) ($connection['host'] ?? '127.0.0.1'),
+            'port' => (string) ($connection['port'] ?? '3306'),
+            'username' => (string) ($connection['username'] ?? ''),
+            'password' => (string) ($connection['password'] ?? ''),
+        ];
+    }
+
+    /**
      * Lista dumps .sql Unitec em qualquer pasta legível.
      *
      * @return list<array{name: string, path: string, kind: string, size: int, size_label: string, modified_at: string, modified_ts: int}>
@@ -617,15 +874,149 @@ final class DatabaseBackupService
             ];
         }
 
+        $space = $this->checkRestoreDiskSpace((string) $validated['path'], $this->resolveDestination($empresaId));
+        if (! $space['ok']) {
+            return [
+                'ok' => false,
+                'message' => $space['message'],
+            ];
+        }
+
+        $lock = app(BackupOperationLock::class);
+        $token = $lock->acquire('restauração');
+
+        if ($token === null) {
+            return [
+                'ok' => false,
+                'message' => 'Restauração não iniciada. '.$lock->busyMessage(),
+            ];
+        }
+
+        try {
+            return $lock->hold($token, function () use ($empresaId, $validated): array {
+                $safety = $this->createSafetyBackup($empresaId);
+                if (! ($safety['ok'] ?? false)) {
+                    return [
+                        'ok' => false,
+                        'message' => (string) ($safety['message'] ?? 'Falha no backup de segurança.'),
+                    ];
+                }
+
+                return $this->importSqlBackup((string) $validated['path'], (string) ($safety['path'] ?? ''));
+            });
+        } catch (RuntimeException $e) {
+            return [
+                'ok' => false,
+                'message' => 'Restauração não concluída: '.$e->getMessage(),
+            ];
+        } finally {
+            $lock->release($token);
+        }
+    }
+
+    /**
+     * Backup de segurança antes da restauração: somente local (sem portal, rotação ou status do
+     * agendamento) e validado (cabeçalho + marcador final do dump) antes de liberar a importação.
+     * Deve rodar dentro de BackupOperationLock::hold() da restauração.
+     *
+     * @return array{ok: bool, message: string, path?: string, size?: int}
+     */
+    public function createSafetyBackup(?int $empresaId = null): array
+    {
+        $destination = $this->resolveDestination($empresaId);
+
+        try {
+            File::ensureDirectoryExists($destination);
+        } catch (Throwable) {
+            return [
+                'ok' => false,
+                'message' => 'Não foi possível criar a pasta de backup: '.$destination,
+            ];
+        }
+
+        ['database' => $database, 'host' => $host, 'port' => $port, 'username' => $username, 'password' => $password] = $this->connectionParams();
+
+        if ($database === '' || $username === '') {
+            return [
+                'ok' => false,
+                'message' => 'Configuração do banco incompleta (.env).',
+            ];
+        }
+
+        $space = $this->checkBackupDiskSpace($destination);
+        if (! $space['ok']) {
+            return [
+                'ok' => false,
+                'message' => 'Backup de segurança não gerado. '.$space['message'],
+            ];
+        }
+
+        $stamp = ErpTimezone::toLocal()->format('Y-m-d_H-i-s');
+        $filename = self::FILE_PREFIX.$stamp.'.sql';
+        $targetPath = rtrim($destination, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.$filename;
+
+        $this->cleanupAbandonedParts($destination);
+
+        try {
+            $dump = $this->dumpToValidatedFile(
+                mysqldump: $this->resolveMysqldumpPath(),
+                targetPath: $targetPath,
+                database: $database,
+                host: $host,
+                port: $port,
+                username: $username,
+                password: $password,
+            );
+        } catch (Throwable $e) {
+            report($e);
+            $dump = ['ok' => false, 'message' => $e->getMessage()];
+        }
+
+        if (! ($dump['ok'] ?? false)) {
+            return [
+                'ok' => false,
+                'message' => 'Não foi possível gerar o backup de segurança; restauração cancelada e o banco não foi alterado: '
+                    .(string) ($dump['message'] ?? 'falha desconhecida.'),
+            ];
+        }
+
+        $this->copyEnvBackup($destination, $stamp);
+        $size = (int) filesize($targetPath);
+
+        Log::info('erp.backup.safety_created', [
+            'path' => $targetPath,
+            'size' => $size,
+            'size_label' => $this->formatBytes($size),
+        ]);
+
+        return [
+            'ok' => true,
+            'path' => $targetPath,
+            'size' => $size,
+            'message' => 'Backup de segurança gerado: '.$filename.' ('.$this->formatBytes($size).').',
+        ];
+    }
+
+    /**
+     * Importa o dump no banco atual. O arquivo é enviado ao cliente MySQL por stream (sem carregar na memória).
+     *
+     * @return array{ok: bool, message: string, safety_path?: string, restored_path?: string, restored_name?: string}
+     */
+    public function importSqlBackup(string $sqlPath, string $safetyPath = ''): array
+    {
+        $validated = $this->validateSqlBackupPath($sqlPath);
+
+        if (! ($validated['ok'] ?? false)) {
+            return [
+                'ok' => false,
+                'message' => (string) ($validated['message'] ?? 'Backup inválido.'),
+            ];
+        }
+
         $sqlPath = (string) $validated['path'];
         $sqlName = (string) $validated['name'];
 
-        $connection = config('database.connections.'.config('database.default'), []);
-        $database = (string) ($connection['database'] ?? '');
-        $host = (string) ($connection['host'] ?? '127.0.0.1');
-        $port = (string) ($connection['port'] ?? '3306');
-        $username = (string) ($connection['username'] ?? '');
-        $password = (string) ($connection['password'] ?? '');
+        ['database' => $database, 'host' => $host, 'port' => $port, 'username' => $username, 'password' => $password] = $this->connectionParams();
 
         if ($database === '' || $username === '') {
             return [
@@ -642,18 +1033,6 @@ final class DatabaseBackupService
                 'message' => $e->getMessage(),
             ];
         }
-
-        $safety = $this->run($empresaId, scheduled: false, preUpdate: false);
-
-        if (! ($safety['ok'] ?? false)) {
-            return [
-                'ok' => false,
-                'message' => 'Não foi possível gerar o backup de segurança antes da restauração: '
-                    .(string) ($safety['message'] ?? 'falha desconhecida.'),
-            ];
-        }
-
-        $safetyPath = (string) ($safety['path'] ?? '');
 
         try {
             $import = $this->executeMysqlImport(
@@ -711,6 +1090,8 @@ final class DatabaseBackupService
     ): array {
         $attempts = $this->connectionAttempts($host, $port);
         $lastError = '';
+        // ~4 s por MB cobre dumps grandes em máquina fraca; mínimo de 15 min.
+        $timeout = max(900, (int) ceil(((int) @filesize($sqlPath)) / 1048576) * 4);
 
         foreach ($attempts as $index => $attempt) {
             if ($index > 0) {
@@ -742,7 +1123,7 @@ final class DatabaseBackupService
                 }
 
                 $process = new Process($command);
-                $process->setTimeout(900);
+                $process->setTimeout($timeout);
                 $process->setWorkingDirectory(dirname($mysql));
                 $process->setEnv($this->processEnvironment(dirname($mysql)));
                 $process->setInput($input);
@@ -915,8 +1296,11 @@ final class DatabaseBackupService
                 $key = realpath($protectedPath) ?: $protectedPath;
                 $protected[$key] = true;
             }
-        } catch (Throwable) {
-            $protected = [];
+        } catch (Throwable $e) {
+            // Sem saber o que está em envio, não apaga nada; a próxima rotação tenta de novo.
+            Log::warning('erp.backup.rotation.skipped_state_unavailable', ['message' => $e->getMessage()]);
+
+            return 0;
         }
 
         foreach ($toRemove as $item) {
@@ -1069,6 +1453,23 @@ final class DatabaseBackupService
         return $path;
     }
 
+    public function lastLocalFailureDetail(): string
+    {
+        $path = $this->localStatusPath();
+
+        if (! is_file($path)) {
+            return '';
+        }
+
+        $data = json_decode((string) @file_get_contents($path), true);
+
+        if (! is_array($data) || ($data['status'] ?? null) !== 'failed') {
+            return '';
+        }
+
+        return trim((string) ($data['message'] ?? ''));
+    }
+
     protected function markStatus(?int $empresaId, string $status, ?string $detail = null): void
     {
         $payload = [
@@ -1081,16 +1482,46 @@ final class DatabaseBackupService
 
         ErpSystemConfig::syncBackupConfigToAll($payload);
 
+        $message = $detail ?? ($status === 'ok' ? 'Backup concluído.' : 'Falha ao executar backup.');
+
+        if ($status === 'failed') {
+            $this->writeLocalStatus('failed', $message);
+        } elseif ($status === 'ok') {
+            @unlink($this->localStatusPath());
+        }
+
         if (! in_array($status, ['ok', 'failed'], true)) {
             return;
         }
 
         $reporter = app(PortalBkpReporter::class);
-        $message = $detail ?? ($status === 'ok' ? 'Backup concluído.' : 'Falha ao executar backup.');
 
         foreach (Empresa::query()->orderBy('id')->cursor() as $empresa) {
             $reporter->report($empresa, $status, $message);
         }
+    }
+
+    private function writeLocalStatus(string $status, string $message): void
+    {
+        $path = $this->localStatusPath();
+        File::ensureDirectoryExists(dirname($path));
+        $tmp = $path.'.'.bin2hex(random_bytes(4)).'.tmp';
+        $json = json_encode([
+            'status' => $status,
+            'message' => mb_substr(trim($message), 0, 500),
+            'at' => ErpTimezone::toLocal()->format('Y-m-d H:i:s'),
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        if ($json !== false && @file_put_contents($tmp, $json) !== false) {
+            if (! @rename($tmp, $path)) {
+                @unlink($tmp);
+            }
+        }
+    }
+
+    private function localStatusPath(): string
+    {
+        return storage_path('app/backup/local-status.json');
     }
 
     protected function normalizePath(string $path): string

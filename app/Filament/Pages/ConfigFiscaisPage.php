@@ -23,6 +23,7 @@ use App\Support\Erp\Nfse\NfseSefinAmbiente;
 use App\Support\Fiscal\DistribuicaoDfeConfig;
 use App\Support\Fiscal\NfceNumeracao;
 use App\Support\Fiscal\NfceTerminalSequencia;
+use App\Support\Fiscal\PdvNfceEmissionService;
 use Unitec\FiscalEngine\Nfe\DfeDistribuidor;
 use Unitec\FiscalEngine\Util\NumberFormatter;
 use BackedEnum;
@@ -565,9 +566,7 @@ class ConfigFiscaisPage extends Page
             $this->validate([
                 'form.uf' => ['required', 'string', 'size:2'],
                 'form.ambiente' => ['required', 'integer', 'in:0,1'],
-                'form.aguardar' => ['required', 'integer', 'min:0'],
-                'form.intervalo' => ['required', 'integer', 'min:0'],
-                'form.tentativas' => ['required', 'integer', 'min:1'],
+                'form.aguardar' => ['required', 'integer', 'min:'.PdvNfceEmissionService::LIMITE_ESPERA_PDV_SEGUNDOS, 'max:'.PdvNfceEmissionService::LIMITE_ESPERA_PDV_MAXIMO_SEGUNDOS],
                 'form.numero_nfe' => ['required', 'integer', 'min:1'],
                 'form.serie_nfe' => ['required', 'integer', 'min:0', 'max:999'],
                 'form.dfe_ultimo_nsu' => ['required', 'regex:/^\d{15}$/'],
@@ -625,6 +624,10 @@ class ConfigFiscaisPage extends Page
                 'form.nfse_url_homologacao.max' => 'URL de homologação da NFS-e inválida.',
                 'form.dfe_ultimo_nsu.required' => 'Informe o último NSU.',
                 'form.dfe_ultimo_nsu.regex' => 'Último NSU inválido. Informe até 15 dígitos.',
+                'form.aguardar.required' => 'Informe o tempo máximo de resposta da NFC-e no PDV.',
+                'form.aguardar.integer' => 'Tempo máximo de resposta da NFC-e no PDV inválido.',
+                'form.aguardar.min' => 'O tempo máximo de resposta da NFC-e no PDV deve ficar entre 7 e 30 segundos.',
+                'form.aguardar.max' => 'O tempo máximo de resposta da NFC-e no PDV deve ficar entre 7 e 30 segundos.',
                 'form.resp_tecnico_cnpj.size' => 'CNPJ do responsável técnico inválido. Informe os 14 dígitos.',
                 'form.resp_tecnico_fone.max' => 'Telefone do responsável técnico inválido.',
             ]);
@@ -683,9 +686,6 @@ class ConfigFiscaisPage extends Page
             'uf' => strtoupper((string) $this->form['uf']),
             'ambiente' => (int) $this->form['ambiente'],
             'aguardar' => (int) $this->form['aguardar'],
-            'intervalo' => (int) $this->form['intervalo'],
-            'tentativas' => (int) $this->form['tentativas'],
-            'ajustar_auto' => ! empty($this->form['ajustar_auto']) ? 'S' : 'N',
             'proxy_host' => $this->form['proxy_host'] ?: null,
             'proxy_porta' => $this->form['proxy_porta'] ?: null,
             'proxy_usuario' => $this->form['proxy_usuario'] ?: null,

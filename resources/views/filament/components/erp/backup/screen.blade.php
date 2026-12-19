@@ -48,42 +48,69 @@
                 this.listaAtualizando = false;
             }
         },
+        etapaInicio: 0,
+        decorrido: '',
+        cronometro: null,
+        async etapa(pct, label, detail, step) {
+            this.etapaInicio = Date.now();
+            this.decorrido = '0:00';
+            if (! this.cronometro) {
+                this.cronometro = setInterval(() => {
+                    const s = Math.floor((Date.now() - this.etapaInicio) / 1000);
+                    this.decorrido = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+                }, 1000);
+            }
+            await $wire.atualizarProgresso(pct, label, detail, step);
+        },
+        pararCronometro() {
+            if (this.cronometro) clearInterval(this.cronometro);
+            this.cronometro = null;
+            this.decorrido = '';
+        },
         async runBackup(fromClick) {
             if (fromClick !== true) return;
             if ($wire.running || $wire.progressActive) return;
             try {
-                await $wire.atualizarProgresso(8, 'Iniciando backup…', 'Preparando ambiente', 'preparar');
+                await this.etapa(8, 'Iniciando backup…', 'Preparando ambiente', 'preparar');
                 const prep = await $wire.prepararBackup();
                 if (! prep || ! prep.ok) return;
 
-                await $wire.atualizarProgresso(28, 'Exportando banco de dados…', 'Conectando ao MySQL e gerando dump', 'exportar');
+                await this.etapa(28, 'Exportando banco de dados…', 'Conectando ao MySQL e gerando dump', 'exportar');
                 const dump = await $wire.executarDump();
                 if (! dump || ! dump.ok) return;
 
-                await $wire.atualizarProgresso(90, 'Finalizando…', 'Atualizando status e lista', 'finalizar');
+                await this.etapa(90, 'Finalizando…', 'Atualizando status e lista', 'finalizar');
                 await $wire.finalizarBackup(dump);
                 await this.refreshLista();
             } catch (e) {
                 await $wire.failBackup((e && e.message) ? e.message : 'Erro inesperado ao gerar backup.');
+            } finally {
+                this.pararCronometro();
             }
         },
         async runRestore(fromClick) {
             if (fromClick !== true) return;
             if ($wire.running || $wire.progressActive) return;
             try {
-                await $wire.atualizarProgresso(8, 'Iniciando restauração…', 'Validando confirmação e arquivo', 'preparar');
+                await this.etapa(8, 'Iniciando restauração…', 'Validando confirmação, arquivo e espaço em disco', 'preparar');
                 const prep = await $wire.prepararRestore();
                 if (! prep || ! prep.ok) return;
 
-                await $wire.atualizarProgresso(30, 'Restaurando banco…', 'Backup de segurança + importação do dump', 'exportar');
+                await this.etapa(20, 'Gerando backup de segurança…', 'Cópia local do banco atual, validada antes de importar', 'seguranca');
+                const safety = await $wire.gerarBackupSeguranca();
+                if (! safety || ! safety.ok) return;
+
+                await this.etapa(45, 'Importando dump…', 'Restaurando o banco a partir do arquivo selecionado. Arquivos grandes podem levar vários minutos.', 'importar');
                 const result = await $wire.executarRestore(prep.path || '');
                 if (! result || ! result.ok) return;
 
-                await $wire.atualizarProgresso(90, 'Finalizando…', 'Atualizando status e lista', 'finalizar');
+                await this.etapa(90, 'Finalizando…', 'Atualizando status e lista', 'finalizar');
                 await $wire.finalizarRestore(result);
                 await this.refreshLista();
             } catch (e) {
                 await $wire.failRestore((e && e.message) ? e.message : 'Erro inesperado ao restaurar backup.');
+            } finally {
+                this.pararCronometro();
             }
         }
     }"
@@ -211,7 +238,7 @@
                     <span class="erp-backup__stat-label">Último backup</span>
                     <span class="erp-backup__stat-value">{{ $this->ultimoEm !== '' ? $this->ultimoEm : '—' }}</span>
                 </div>
-                <div class="erp-backup__stat">
+                <div class="erp-backup__stat" title="{{ $this->ultimoDetalhe }}">
                     <span class="erp-backup__stat-label">Status local</span>
                     <span @class([
                         'erp-backup__chip',
@@ -259,6 +286,15 @@
                     </span>
                 </div>
             </div>
+
+            @if ($this->ultimoStatus === 'failed' && $this->ultimoDetalhe !== '' && ! $this->progressActive && ! filled($this->feedbackMsg))
+                <div class="erp-backup__feedback erp-backup__feedback--erro" role="alert" style="margin-top: 12px;">
+                    <div class="erp-backup__feedback-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                    </div>
+                    <p class="erp-backup__feedback-text"><strong>Falha no último backup local:</strong> {{ $this->ultimoDetalhe }}</p>
+                </div>
+            @endif
         </section>
 
         <section class="erp-backup__card">
@@ -492,14 +528,23 @@
                     </div>
                     <div class="erp-backup__progress-meta">
                         <span>{{ $this->progressPct }}%</span>
+                        <span x-show="decorrido" x-text="' · ' + decorrido + ' nesta etapa'"></span>
                     </div>
                 </div>
 
                 <ol class="erp-backup__steps">
                     @if ($this->progressMode === 'restore')
-                        <li @class(['is-done' => in_array($this->progressStep, ['exportar', 'finalizar'], true), 'is-active' => $this->progressStep === 'preparar'])>Preparar</li>
-                        <li @class(['is-done' => $this->progressStep === 'finalizar', 'is-active' => $this->progressStep === 'exportar'])>Importar</li>
-                        <li @class(['is-active' => $this->progressStep === 'finalizar', 'is-done' => $this->progressPct >= 100 && $this->progressStep === 'finalizar'])>Finalizar</li>
+                        @php
+                            $restoreSteps = ['preparar' => 'Preparar', 'seguranca' => 'Backup de segurança', 'importar' => 'Importar', 'finalizar' => 'Finalizar'];
+                            $restoreAtual = array_search($this->progressStep, array_keys($restoreSteps), true);
+                            $restoreAtual = $restoreAtual === false ? -1 : $restoreAtual;
+                        @endphp
+                        @foreach (array_values($restoreSteps) as $i => $stepLabel)
+                            <li @class([
+                                'is-done' => $i < $restoreAtual || ($i === $restoreAtual && $this->progressPct >= 100),
+                                'is-active' => $i === $restoreAtual && $this->progressPct < 100,
+                            ])>{{ $stepLabel }}</li>
+                        @endforeach
                     @else
                         <li @class(['is-done' => in_array($this->progressStep, ['exportar', 'finalizar'], true), 'is-active' => $this->progressStep === 'preparar'])>Preparar</li>
                         <li @class(['is-done' => $this->progressStep === 'finalizar', 'is-active' => $this->progressStep === 'exportar'])>Exportar</li>

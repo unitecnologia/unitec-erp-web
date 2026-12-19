@@ -46,6 +46,16 @@ class NotaFornecedorResource extends Resource
                     ->view('filament.components.erp.notas-fornecedores.columns.select')
                     ->alignCenter()
                     ->disabledClick(),
+                ViewColumn::make('status')
+                    ->label('Situação')
+                    ->view('filament.components.erp.notas-fornecedores.columns.status')
+                    ->alignCenter()
+                    ->disabledClick(),
+                ViewColumn::make('total')
+                    ->label('Total')
+                    ->view('filament.components.erp.nfe.columns.total')
+                    ->alignEnd()
+                    ->disabledClick(),
                 TextColumn::make('nome')
                     ->label('Fornecedor')
                     ->grow()
@@ -86,16 +96,6 @@ class NotaFornecedorResource extends Resource
                     ->alignCenter()
                     ->weight(FontWeight::SemiBold)
                     ->formatStateUsing(fn (?string $state): string => self::formatNsu($state)),
-                ViewColumn::make('status')
-                    ->label('Situação')
-                    ->view('filament.components.erp.notas-fornecedores.columns.status')
-                    ->alignCenter()
-                    ->disabledClick(),
-                ViewColumn::make('total')
-                    ->label('Total')
-                    ->view('filament.components.erp.nfe.columns.total')
-                    ->alignEnd()
-                    ->disabledClick(),
             ])
             ->defaultSort('data_entrada', 'desc')
             ->striped()

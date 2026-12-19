@@ -2,6 +2,7 @@
 
 namespace App\Support\Erp\NotaFornecedor;
 
+use App\Models\CompraItem;
 use App\Models\NotaFornecedor;
 use App\Models\NotaFornecedorItem;
 use Illuminate\Support\Facades\DB;
@@ -37,17 +38,39 @@ final class NotaFornecedorItensSyncService
         return DB::transaction(function () use ($nota, $parsed): array {
             $synced = 0;
             $inconsistencias = 0;
-            $seenNItems = [];
+            $seenSet = [];
+            $now = now();
+
+            $existentesPorNItem = NotaFornecedorItem::query()
+                ->where('nota_fornecedor_id', $nota->id)
+                ->get()
+                ->keyBy(static fn (NotaFornecedorItem $item): int => (int) $item->n_item);
+
+            $idsExistentes = $existentesPorNItem
+                ->pluck('id')
+                ->map(static fn ($id): int => (int) $id)
+                ->all();
+
+            $vinculadosSet = $idsExistentes !== []
+                ? array_fill_keys(
+                    CompraItem::query()
+                        ->whereIn('nota_fornecedor_item_id', $idsExistentes)
+                        ->distinct()
+                        ->pluck('nota_fornecedor_item_id')
+                        ->map(static fn ($id): int => (int) $id)
+                        ->all(),
+                    true,
+                )
+                : [];
+
+            $novosParaInserir = [];
 
             foreach ($parsed as $row) {
                 $nItem = (int) $row['n_item'];
-                $seenNItems[] = $nItem;
+                $seenSet[$nItem] = true;
 
                 /** @var NotaFornecedorItem|null $existente */
-                $existente = NotaFornecedorItem::query()
-                    ->where('nota_fornecedor_id', $nota->id)
-                    ->where('n_item', $nItem)
-                    ->first();
+                $existente = $existentesPorNItem->get($nItem);
 
                 $cfopXml = $row['cfop'] !== '' ? $row['cfop'] : null;
 
@@ -68,21 +91,23 @@ final class NotaFornecedorItensSyncService
                 $novoSnapshot = $row['fiscal_snapshot'];
 
                 if ($existente === null) {
-                    NotaFornecedorItem::query()->create([
+                    $novosParaInserir[] = [
                         'nota_fornecedor_id' => $nota->id,
                         'n_item' => $nItem,
                         ...$comercial,
-                        'fiscal_snapshot' => $novoSnapshot,
+                        'fiscal_snapshot' => json_encode($novoSnapshot, JSON_UNESCAPED_UNICODE),
                         'fiscal_inconsistente' => false,
                         'fiscal_snapshot_conflito' => null,
                         'fiscal_inconsistente_em' => null,
-                    ]);
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
                     $synced++;
 
                     continue;
                 }
 
-                $vinculado = $existente->estaVinculadoACompra();
+                $vinculado = isset($vinculadosSet[(int) $existente->id]);
                 $snapshotMudou = ! $this->parser->snapshotsIguais(
                     $existente->fiscal_snapshot,
                     $novoSnapshot,
@@ -93,7 +118,7 @@ final class NotaFornecedorItensSyncService
                 if ($vinculado && $snapshotMudou) {
                     $updates['fiscal_inconsistente'] = true;
                     $updates['fiscal_snapshot_conflito'] = $novoSnapshot;
-                    $updates['fiscal_inconsistente_em'] = now();
+                    $updates['fiscal_inconsistente_em'] = $now;
                     // Mantém fiscal_snapshot histórico — não sobrescreve.
                     $inconsistencias++;
 
@@ -112,23 +137,35 @@ final class NotaFornecedorItensSyncService
                     }
                 }
 
-                $existente->forceFill($updates)->save();
+                $existente->forceFill($updates);
+                if ($existente->isDirty()) {
+                    $existente->save();
+                }
                 $synced++;
             }
 
-            $removidos = 0;
-            $orphans = NotaFornecedorItem::query()
-                ->where('nota_fornecedor_id', $nota->id)
-                ->whereNotIn('n_item', $seenNItems)
-                ->get();
+            if ($novosParaInserir !== []) {
+                foreach (array_chunk($novosParaInserir, 200) as $chunk) {
+                    NotaFornecedorItem::query()->insert($chunk);
+                }
+            }
 
-            foreach ($orphans as $orphan) {
-                if ($orphan->estaVinculadoACompra()) {
+            $orphanIds = [];
+            foreach ($existentesPorNItem as $nItem => $itemExistente) {
+                if (isset($seenSet[(int) $nItem])) {
                     continue;
                 }
+                if (isset($vinculadosSet[(int) $itemExistente->id])) {
+                    continue;
+                }
+                $orphanIds[] = (int) $itemExistente->id;
+            }
 
-                $orphan->delete();
-                $removidos++;
+            $removidos = 0;
+            if ($orphanIds !== []) {
+                $removidos = NotaFornecedorItem::query()
+                    ->whereIn('id', $orphanIds)
+                    ->delete();
             }
 
             return [

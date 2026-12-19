@@ -1,15 +1,506 @@
 @if ($this->importarXmlModalOpen)
     @php
-        $item = $this->importarXmlItemIndex !== null
-            ? ($this->importarXmlItens[$this->importarXmlItemIndex] ?? null)
-            : null;
         $temNaoVinculado = collect($this->importarXmlItens)->contains(fn ($row) => ! ($row['vinculado'] ?? false));
+        $xmlGruposList = [];
+        foreach ($this->importarXmlGruposOptions as $gKey => $gLabel) {
+            $xmlGruposList[] = [
+                'value' => is_int($gKey) ? (string) $gLabel : (string) $gKey,
+                'label' => (string) $gLabel,
+            ];
+        }
+        $xmlUnidadesList = [];
+        foreach ($this->importarXmlUnidadesOptions as $uSigla => $uDesc) {
+            $siglaStr = (string) $uSigla;
+            $xmlUnidadesList[] = ['value' => $siglaStr, 'label' => $siglaStr];
+        }
+        $xmlCfopsList = array_values($this->importarXmlCfopOptions);
     @endphp
     <div
-        class="erp-lookup-modal erp-nf-forn-import-xml-modal"
-        wire:keydown.escape.window="requestCloseImportarXmlModal"
+        style="display: contents"
+        x-data="{
+            confirmFechar: false,
+            fechando: false,
+            pesq: { open: false, termo: '', resultados: [], idx: null, itemIndex: null, seq: 0, timer: null },
+            get sel() {
+                const i = $wire.importarXmlItemIndex;
+                if (i === null || i === undefined) {
+                    return null;
+                }
+                return $wire.importarXmlItens[i] ?? null;
+            },
+            get det() {
+                const s = this.sel;
+                if (! s) {
+                    return null;
+                }
+                const ou = (v) => {
+                    const t = String(v ?? '').trim();
+                    return t !== '' ? t : '—';
+                };
+                const tipo = String(s.tipo_icms ?? '');
+                return {
+                    codigo: ou(s.codigo),
+                    descricao: ou(s.descricao),
+                    ncm: ou(s.ncm),
+                    cest: ou(s.cest),
+                    cfopXml: ou(s.cfop_xml),
+                    cfop: ou(s.cfop),
+                    cst: ou(s.cst),
+                    tipoIcms: tipo === 'st' ? 'ST' : (tipo === 'isento' ? 'Isento' : 'Normal'),
+                    temSt: s.tem_st === true,
+                    stTitle: 'Base ST ' + (s.base_icms_st ?? '0,00') + ' / Valor ST ' + (s.valor_icms_st ?? '0,00'),
+                    qtdEmb: String(s.qtd_emb ?? '—'),
+                    qtdTotal: String(s.qtd_total ?? s.qtd_emb ?? '—'),
+                    und: s.und ?? '—',
+                    prc: s.prc_unitario ?? '0,000',
+                    total: s.valor_total ?? '0,00',
+                    vinculado: s.vinculado === true,
+                    produtoCodigo: s.produto_codigo ?? '—',
+                    produtoDescricao: s.produto_descricao ?? s.descricao,
+                };
+            },
+            get temNaoVinculado() {
+                return ($wire.importarXmlItens || []).some((row) => ! (row && row.vinculado));
+            },
+            gridBody() {
+                return document.querySelector('[data-xml-grid-body]');
+            },
+            linhaTr(idx) {
+                const body = this.gridBody();
+                if (! body) {
+                    return null;
+                }
+                const tr = body.rows[idx];
+                if (tr && tr.dataset.xmlRow === String(idx)) {
+                    return tr;
+                }
+                for (const r of body.rows) {
+                    if (r.dataset.xmlRow === String(idx)) {
+                        return r;
+                    }
+                }
+                return null;
+            },
+            destacarLinha(idx) {
+                const body = this.gridBody();
+                if (body) {
+                    for (const r of body.rows) {
+                        r.classList.toggle('erp-nf-forn-import-xml-modal__row--selected', idx !== null && idx !== undefined && r.dataset.xmlRow === String(idx));
+                    }
+                }
+            },
+            marcarLinha(idx) {
+                this.destacarLinha(idx);
+                $wire.$set('importarXmlItemIndex', idx, false);
+            },
+            selecionarLinha(ev) {
+                if (ev.target.closest('input, button, select, textarea, .erp-nf-xml-combo, .erp-nf-cfop-combo')) {
+                    return;
+                }
+                const tr = ev.target.closest('tr[data-xml-row]');
+                if (! tr) {
+                    return;
+                }
+                this.marcarLinha(Number(tr.dataset.xmlRow));
+            },
+            atualizarTrigger(btn, valor, vazio) {
+                if (! btn) {
+                    return;
+                }
+                btn.dataset.value = valor;
+                const span = btn.querySelector('.erp-nf-xml-combo__value, .erp-nf-cfop-combo__value');
+                if (span) {
+                    span.textContent = valor !== '' ? valor : vazio;
+                }
+            },
+            normCfop(valor) {
+                let c = String(valor ?? '').replace(/\D/g, '');
+                if (c.length > 4) {
+                    c = c.slice(-4);
+                }
+                return c;
+            },
+            isCfopEntrada(c) {
+                return c.length === 4 && ['1', '2', '3'].includes(c[0]);
+            },
+            textoDescricao(item) {
+                const sis = String(item.produto_descricao ?? '').trim();
+                const xml = String(item.descricao ?? '').trim();
+                const exibir = sis !== '' ? sis : xml;
+                return {
+                    texto: exibir !== '' ? exibir : '—',
+                    title: sis !== '' && xml !== '' && sis !== xml ? 'Sistema: ' + sis + ' | XML: ' + xml : exibir,
+                };
+            },
+            renderLinha(idx) {
+                const tr = this.linhaTr(idx);
+                const item = $wire.importarXmlItens[idx];
+                if (! tr || ! item) {
+                    return;
+                }
+                const vinculado = !! item.vinculado;
+                tr.classList.toggle('erp-nf-forn-import-xml-modal__row--unlinked', ! vinculado);
+                const codEl = tr.querySelector('[data-xml-codigo]');
+                if (codEl) {
+                    const sis = String(item.produto_codigo ?? '').trim();
+                    const forn = String(item.codigo ?? '').trim();
+                    codEl.textContent = sis !== '' ? sis : '—';
+                    codEl.title = sis !== ''
+                        ? 'Código do sistema'
+                        : (forn !== '' && forn !== '—' ? 'Aguardando vínculo — código do fornecedor: ' + forn : 'Sem código do sistema');
+                }
+                const descEl = tr.querySelector('[data-xml-desc]');
+                if (descEl) {
+                    const d = this.textoDescricao(item);
+                    descEl.textContent = d.texto;
+                    descEl.title = d.title;
+                    descEl.classList.toggle('erp-nf-forn-import-xml-modal__desc', ! vinculado);
+                }
+                for (const campo of ['grupo', 'und']) {
+                    const btn = tr.querySelector('[data-combo-type=' + campo + ']');
+                    this.atualizarTrigger(btn, String(item[campo] ?? '').trim(), (btn && btn.dataset.emptyLabel) || '—');
+                }
+                this.atualizarTrigger(tr.querySelector('[data-combo-type=cfop]'), this.normCfop(item.cfop), '—');
+            },
+            aplicarLinhas(indices) {
+                for (const idx of (indices || [])) {
+                    this.renderLinha(Number(idx));
+                }
+                this.destacarLinha($wire.importarXmlItemIndex);
+            },
+            mostrarAviso(titulo, mensagem, tom) {
+                $wire.$set('importarXmlAvisoTitulo', titulo, false);
+                $wire.$set('importarXmlAvisoMensagem', mensagem, false);
+                $wire.$set('importarXmlAvisoTone', ['info', 'warning', 'success', 'error'].includes(tom) ? tom : 'info', false);
+                $wire.$set('importarXmlAvisoOpen', true, false);
+            },
+            fecharAviso() {
+                $wire.$set('importarXmlAvisoOpen', false, false);
+                $wire.$set('importarXmlAvisoTitulo', '', false);
+                $wire.$set('importarXmlAvisoMensagem', '', false);
+                $wire.$set('importarXmlAvisoTone', 'info', false);
+            },
+            editarDescricao(idx, btn) {
+                const wrap = btn.closest('.erp-nf-forn-import-xml-modal__desc-wrap');
+                const descEl = wrap ? wrap.querySelector('[data-xml-desc]') : null;
+                const item = $wire.importarXmlItens[idx];
+                if (! descEl || ! item || wrap.querySelector('input')) {
+                    return;
+                }
+                this.marcarLinha(idx);
+                const sis = String(item.produto_descricao ?? '').trim();
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.className = 'erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--desc erp-nf-forn-import-xml-modal__desc-input';
+                input.setAttribute('autocomplete', 'one-time-code');
+                input.spellcheck = false;
+                input.dataset.erpNoAutofillBound = '1';
+                input.title = 'Editar descrição';
+                input.value = sis !== '' ? sis : String(item.descricao ?? '').trim();
+                descEl.style.display = 'none';
+                btn.style.display = 'none';
+                wrap.insertBefore(input, descEl);
+                let encerrado = false;
+                const encerrar = (salvar) => {
+                    if (encerrado) {
+                        return;
+                    }
+                    encerrado = true;
+                    const nova = input.value.trim().toLocaleUpperCase('pt-BR');
+                    input.remove();
+                    descEl.style.display = '';
+                    btn.style.display = '';
+                    if (! salvar) {
+                        return;
+                    }
+                    if (nova === '' || nova === '—') {
+                        this.mostrarAviso('Descrição inválida', 'Informe uma descrição para o produto.', 'warning');
+                        return;
+                    }
+                    const atual = $wire.importarXmlItens[idx];
+                    $wire.$set('importarXmlItens.' + idx + '.descricao', nova, false);
+                    if (atual && (atual.vinculado || atual.product_id)) {
+                        $wire.$set('importarXmlItens.' + idx + '.produto_descricao', nova, false);
+                    }
+                    this.renderLinha(idx);
+                };
+                input.addEventListener('click', (e) => e.stopPropagation());
+                input.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' || e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        encerrar(e.key === 'Enter');
+                    }
+                });
+                input.addEventListener('blur', () => encerrar(true));
+                const focarNoFim = () => {
+                    if (encerrado || ! input.isConnected) {
+                        return;
+                    }
+                    input.removeAttribute('readonly');
+                    if (document.activeElement !== input) {
+                        input.focus({ preventScroll: true });
+                    }
+                    const fim = input.value.length;
+                    input.setSelectionRange(fim, fim);
+                    input.scrollLeft = input.scrollWidth;
+                };
+                focarNoFim();
+                requestAnimationFrame(focarNoFim);
+            },
+            aplicarGrupoTodos() {
+                const i = $wire.importarXmlItemIndex;
+                if (i === null || i === undefined || ! $wire.importarXmlItens[i]) {
+                    this.mostrarAviso('Selecione um item da grade', 'Escolha o item com o grupo desejado e clique em Grupo para aplicar a todos.', 'warning');
+                    return;
+                }
+                const grupo = String($wire.importarXmlItens[i].grupo ?? '').trim();
+                if (grupo === '') {
+                    this.mostrarAviso('Informe o grupo no item selecionado', 'Selecione um grupo na coluna Grupo e depois clique em Grupo para replicar.', 'warning');
+                    return;
+                }
+                ($wire.importarXmlItens || []).forEach((row, idx) => {
+                    if (row.grupo !== grupo) {
+                        $wire.$set('importarXmlItens.' + idx + '.grupo', grupo, false);
+                    }
+                });
+                document.querySelectorAll('[data-xml-grid-body] [data-combo-type=grupo]').forEach((b) => this.atualizarTrigger(b, grupo, b.dataset.emptyLabel || '—'));
+                this.mostrarAviso('Grupo aplicado a todos os itens', grupo, 'success');
+            },
+            aplicarCfopTodos(origem) {
+                const itens = $wire.importarXmlItens || [];
+                let cfop = '';
+                if (origem === 'item') {
+                    const i = $wire.importarXmlItemIndex;
+                    if (i === null || i === undefined || ! itens[i]) {
+                        this.mostrarAviso('Selecione um item da grade', 'Escolha o item com o CFOP desejado e clique em Aplicar CFOP.', 'warning');
+                        return;
+                    }
+                    cfop = this.normCfop(String(itens[i].cfop ?? '').trim());
+                    if (! this.isCfopEntrada(cfop)) {
+                        this.mostrarAviso('CFOP de entrada inválido no item selecionado', 'Informe um CFOP iniciado em 1, 2 ou 3 antes de aplicar a todos.', 'warning');
+                        return;
+                    }
+                } else {
+                    cfop = this.normCfop(String(($wire.importarXmlHeader || {}).cfop ?? '').trim());
+                    if (! this.isCfopEntrada(cfop) || itens.length === 0) {
+                        this.mostrarAviso('Informe um CFOP de entrada', 'Escolha um CFOP na lista e depois aplique a todos.', 'warning');
+                        return;
+                    }
+                }
+                itens.forEach((row, idx) => {
+                    if (row.cfop !== cfop) {
+                        $wire.$set('importarXmlItens.' + idx + '.cfop', cfop, false);
+                    }
+                });
+                $wire.$set('importarXmlHeader.cfop', cfop, false);
+                document.querySelectorAll('[data-xml-grid-body] [data-combo-type=cfop]').forEach((b) => this.atualizarTrigger(b, cfop, '—'));
+                this.atualizarTrigger(document.querySelector('[data-xml-cfop-header]'), cfop, '—');
+                this.mostrarAviso('CFOP aplicado a todos os itens', cfop, 'success');
+            },
+            trocarAba(aba) {
+                $wire.$set('importarXmlTab', aba === 'totais' ? 'totais' : 'detalhes', false);
+            },
+            parseBr(valor) {
+                let s = String(valor ?? '').trim();
+                if (s === '') {
+                    return 0;
+                }
+                const numerico = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+                if (! s.includes(',') && numerico.test(s)) {
+                    return Number(s);
+                }
+                s = s.split('.').join('').split(',').join('.');
+                return numerico.test(s) ? Number(s) : 0;
+            },
+            arred(n, casas) {
+                const f = Math.pow(10, casas);
+                const sinal = n < 0 ? -1 : 1;
+                return sinal * Math.round(Math.abs(n) * f + 1e-9) / f;
+            },
+            fmt3(n) {
+                const partes = Math.abs(n).toFixed(3).split('.');
+                const inteiro = partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+                return (n < 0 ? '-' : '') + inteiro + ',' + partes[1];
+            },
+            fmt2(n) {
+                const partes = Math.abs(n).toFixed(2).split('.');
+                const inteiro = partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+                return (n < 0 ? '-' : '') + inteiro + ',' + partes[1];
+            },
+            // Mesma regra de ItemXmlValorComercial::resolver (geração da compra).
+            totalLinhaXml(item, emb, unid) {
+                const vUnCom = Number(item.v_un_com);
+                const qCom = Number(item.q_com);
+                if (! (vUnCom > 0) || ! (qCom > 0)) {
+                    return null;
+                }
+                const vProd = this.parseBr(item.v_prod ?? item.valor_total);
+                const qComExibida = this.arred(qCom, 3);
+                const totalOriginal = vProd > 0 ? this.arred(vProd, 2) : this.arred(qCom * vUnCom, 2);
+                if (Math.abs(emb - qComExibida) < 0.0005 || Math.abs(this.arred(emb * unid, 3) - qComExibida) < 0.0005) {
+                    return totalOriginal;
+                }
+                return emb > 0 ? this.arred(emb * vUnCom, 2) : 0;
+            },
+            recalcLinha(el) {
+                if (! (el instanceof HTMLInputElement) || ! el.hasAttribute('data-xml-qtd')) {
+                    return;
+                }
+                const tr = el.closest('tr[data-xml-row]');
+                if (! tr) {
+                    return;
+                }
+                const i = Number(tr.dataset.xmlRow);
+                const item = $wire.importarXmlItens[i];
+                if (! item) {
+                    return;
+                }
+                const embEl = tr.querySelector('[data-xml-qtd=emb]');
+                const unidEl = tr.querySelector('[data-xml-qtd=unid]');
+                const totalEl = tr.querySelector('[data-xml-qtd=total]');
+                let emb = this.arred(this.parseBr(embEl ? embEl.value : item.qtd_emb), 3);
+                let unid = this.arred(this.parseBr(unidEl ? unidEl.value : item.qtd_unid), 3);
+                let preco = this.arred(this.parseBr(item.prc_unitario), 4);
+                if (emb < 0) {
+                    emb = 0;
+                }
+                if (unid <= 0) {
+                    unid = 1;
+                }
+                if (preco < 0) {
+                    preco = 0;
+                }
+                const valores = {
+                    qtd_emb: this.fmt3(emb),
+                    qtd_unid: this.fmt3(unid),
+                    qtd_total: this.fmt3(this.arred(emb * unid, 3)),
+                    prc_unitario: this.fmt3(preco),
+                };
+                const totalLinha = this.totalLinhaXml(item, emb, unid);
+                if (totalLinha !== null) {
+                    valores.valor_total = this.fmt2(totalLinha);
+                }
+                if (embEl) {
+                    embEl.value = valores.qtd_emb;
+                }
+                if (unidEl) {
+                    unidEl.value = valores.qtd_unid;
+                }
+                if (totalEl) {
+                    totalEl.value = valores.qtd_total;
+                }
+                for (const campo in valores) {
+                    if (item[campo] !== valores[campo]) {
+                        $wire.$set('importarXmlItens.' + i + '.' + campo, valores[campo], false);
+                    }
+                }
+            },
+            abrirPesquisa() {
+                const i = $wire.importarXmlItemIndex;
+                if (i === null || i === undefined) {
+                    this.mostrarAviso('Selecione um item da grade', 'Clique no item antes de pesquisar o produto.', 'warning');
+                    return;
+                }
+                const item = $wire.importarXmlItens[i] || {};
+                this.pesq.itemIndex = i;
+                this.pesq.termo = String(item.descricao ?? item.codigo ?? '').trim();
+                this.pesq.resultados = [];
+                this.pesq.idx = null;
+                this.pesq.open = true;
+                this.buscarPesquisa();
+                this.$nextTick(() => {
+                    const input = document.querySelector('[data-xml-pesq-input]');
+                    if (input) {
+                        input.removeAttribute('readonly');
+                        input.focus();
+                        input.select();
+                    }
+                });
+            },
+            agendarPesquisa() {
+                clearTimeout(this.pesq.timer);
+                this.pesq.timer = setTimeout(() => this.buscarPesquisa(), 250);
+            },
+            async buscarPesquisa() {
+                clearTimeout(this.pesq.timer);
+                const termo = String(this.pesq.termo ?? '').trim();
+                const seq = ++this.pesq.seq;
+                if (termo.length < 2) {
+                    this.pesq.resultados = [];
+                    this.pesq.idx = null;
+                    return;
+                }
+                const resultados = await $wire.buscarProdutosPesquisaXml(termo);
+                if (seq !== this.pesq.seq || ! this.pesq.open) {
+                    return;
+                }
+                this.pesq.resultados = Array.isArray(resultados) ? resultados : [];
+                this.pesq.idx = this.pesq.resultados.length ? 0 : null;
+            },
+            fecharPesquisa() {
+                clearTimeout(this.pesq.timer);
+                this.pesq.seq++;
+                this.pesq.open = false;
+                this.pesq.termo = '';
+                this.pesq.resultados = [];
+                this.pesq.idx = null;
+                this.pesq.itemIndex = null;
+            },
+            async confirmarPesquisa() {
+                const produto = this.pesq.idx !== null ? this.pesq.resultados[this.pesq.idx] : null;
+                if (! produto) {
+                    this.mostrarAviso('Selecione um produto na lista.', '', 'warning');
+                    return;
+                }
+                const ok = await $wire.vincularProdutoPesquisaXml(produto.id, this.pesq.itemIndex);
+                if (ok) {
+                    this.fecharPesquisa();
+                }
+            },
+            pedirFechar() {
+                if (this.fechando) {
+                    return;
+                }
+                if (this.pesq.open) {
+                    this.fecharPesquisa();
+                    return;
+                }
+                if (this.confirmFechar) {
+                    this.confirmFechar = false;
+                    return;
+                }
+                if ($wire.importarXmlAvisoOpen) {
+                    this.fecharAviso();
+                    return;
+                }
+                if ($wire.importarXmlImportProgressOpen || $wire.importarXmlCadastroProgressOpen || $wire.overlayProductOpen) {
+                    return;
+                }
+                if ($wire.importarXmlEmpresaConfirmOpen || $wire.importarXmlPesquisarOpen || $wire.importarXmlFecharConfirmOpen) {
+                    $wire.requestCloseImportarXmlModal();
+                    return;
+                }
+                if (($wire.importarXmlItens || []).length > 0 && $wire.importarXmlNotaId) {
+                    this.confirmFechar = true;
+                    return;
+                }
+                this.fecharAgora();
+            },
+            fecharAgora() {
+                this.confirmFechar = false;
+                this.fechando = true;
+                $wire.closeImportarXmlModal().catch(() => { this.fechando = false; });
+            },
+        }"
+        @keydown.escape.window="pedirFechar()"
+        @erp-nf-xml-linhas.window="aplicarLinhas($event.detail.indices)"
     >
-        <div class="erp-lookup-modal__backdrop" wire:click="requestCloseImportarXmlModal"></div>
+    <div
+        class="erp-lookup-modal erp-nf-forn-import-xml-modal"
+        x-show="! fechando"
+    >
+        <div class="erp-lookup-modal__backdrop" @click="pedirFechar()"></div>
 
         <div
             class="erp-lookup-modal__window erp-nf-forn-import-xml-modal__window"
@@ -25,7 +516,7 @@
                 <button
                     type="button"
                     class="erp-lookup-modal__close"
-                    wire:click="requestCloseImportarXmlModal"
+                    @click="pedirFechar()"
                     title="Fechar"
                 >✕</button>
             </div>
@@ -46,7 +537,7 @@
                                     @disabled($this->importarXmlImportProgressOpen || $this->importarXmlCadastroProgressOpen)
                                 >
                             </label>
-                            <button type="button" class="erp-nf-forn-import-xml-modal__tool-btn erp-nf-forn-import-xml-modal__tool-btn--ok" wire:click="finalizarImportarXml" wire:loading.attr="disabled" wire:target="finalizarImportarXml" @disabled($temNaoVinculado || $this->importarXmlImportProgressOpen || $this->importarXmlCadastroProgressOpen)>
+                            <button type="button" class="erp-nf-forn-import-xml-modal__tool-btn erp-nf-forn-import-xml-modal__tool-btn--ok" wire:click="finalizarImportarXml" wire:loading.attr="disabled" wire:target="finalizarImportarXml" @disabled($temNaoVinculado || $this->importarXmlImportProgressOpen || $this->importarXmlCadastroProgressOpen) :disabled="temNaoVinculado || $wire.importarXmlImportProgressOpen || $wire.importarXmlCadastroProgressOpen">
                                 <span class="erp-nf-forn-import-xml-modal__tool-icon">✓</span>
                                 <span>Finalizar</span>
                             </button>
@@ -75,13 +566,12 @@
                                         @include('filament.components.erp.notas-fornecedores.cfop-combo', [
                                             'value' => $this->importarXmlHeader['cfop'] ?? '',
                                             'itemIndex' => null,
-                                            'options' => $this->importarXmlCfopOptions,
                                         ])
                                     </label>
                                     <button
                                         type="button"
                                         class="erp-nf-forn-import-xml-modal__cfop-apply"
-                                        wire:click="aplicarCfopHeaderEmTodosXml"
+                                        @click="aplicarCfopTodos('header')"
                                         title="Aplicar o CFOP do cabeçalho a todos os itens"
                                     >Aplicar a todos</button>
                                 </div>
@@ -119,17 +609,16 @@
                     </div>
                 </section>
 
-                @if ($temNaoVinculado)
-                    <p class="erp-nf-forn-import-xml-modal__alert">
-                        ATENÇÃO — Verifique se os produtos em vermelho estão vinculados corretamente
-                    </p>
-                @endif
+                <p class="erp-nf-forn-import-xml-modal__alert" x-show="temNaoVinculado" @style(['display: none' => ! $temNaoVinculado])>
+                    ATENÇÃO — Verifique se os produtos em vermelho estão vinculados corretamente
+                </p>
 
                 <section class="erp-nf-forn-import-xml-modal__panel erp-nf-forn-import-xml-modal__panel--itens">
                     <div class="erp-nf-forn-import-xml-modal__main">
                         <div
                             class="erp-nf-forn-import-xml-modal__grid-wrap"
                             x-data
+                            @focusout="recalcLinha($event.target)"
                             @keydown.enter="
                                 const el = $event.target;
                                 if (
@@ -188,10 +677,10 @@
                                         <th>ST</th>
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody data-xml-grid-body @click="selecionarLinha($event)">
                                     @forelse ($this->importarXmlItens as $index => $row)
                                         <tr
-                                            wire:click="selectImportarXmlItem({{ $index }})"
+                                            data-xml-row="{{ $index }}"
                                             @class([
                                                 'erp-nf-forn-import-xml-modal__row',
                                                 'erp-nf-forn-import-xml-modal__row--selected' => $this->importarXmlItemIndex !== null && $this->importarXmlItemIndex === $index,
@@ -205,6 +694,7 @@
                                                     $codigoFornecedor = trim((string) ($row['codigo'] ?? ''));
                                                 @endphp
                                                 <div
+                                                    data-xml-codigo
                                                     class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--codigo erp-nf-forn-import-xml-modal__cell-input--readonly"
                                                     title="{{ $codigoSistema !== ''
                                                         ? 'Código do sistema'
@@ -213,31 +703,15 @@
                                                             : 'Sem código do sistema') }}"
                                                 >{{ $codigoSistema !== '' ? $codigoSistema : '—' }}</div>
                                             </td>
-                                            <td wire:click.stop>
+                                            <td>
                                                 @php
                                                     $descricaoSistema = trim((string) ($row['produto_descricao'] ?? ''));
                                                     $descricaoXml = trim((string) ($row['descricao'] ?? ''));
                                                     $descricaoExibir = $descricaoSistema !== '' ? $descricaoSistema : $descricaoXml;
-                                                    $editandoDescricao = $this->importarXmlDescricaoEditIndex === $index;
                                                 @endphp
                                                 <div class="erp-nf-forn-import-xml-modal__desc-wrap">
-                                                    @if ($editandoDescricao)
-                                                        <input
-                                                            type="text"
-                                                            wire:model="importarXmlDescricaoEditValor"
-                                                            class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--desc erp-nf-forn-import-xml-modal__desc-input"
-                                                            autocomplete="off"
-                                                            title="Editar descrição"
-                                                            x-data="{ cancelling: false }"
-                                                            x-init="$nextTick(() => { $el.focus(); $el.select(); })"
-                                                            @click.stop
-                                                            @focus="$event.target.select()"
-                                                            @keydown.enter.prevent="$wire.salvarDescricaoItemXml({{ $index }})"
-                                                            @keydown.escape.prevent="cancelling = true; $wire.cancelarEdicaoDescricaoXml()"
-                                                            @blur="if (!cancelling) { $wire.salvarDescricaoItemXml({{ $index }}) }"
-                                                        >
-                                                    @else
                                                         <div
+                                                            data-xml-desc
                                                             @class([
                                                                 'erp-nf-forn-import-xml-modal__cell-input',
                                                                 'erp-nf-forn-import-xml-modal__cell-input--desc',
@@ -247,19 +721,17 @@
                                                             title="{{ $descricaoSistema !== '' && $descricaoXml !== '' && $descricaoSistema !== $descricaoXml
                                                                 ? 'Sistema: '.$descricaoSistema.' | XML: '.$descricaoXml
                                                                 : $descricaoExibir }}"
-                                                            wire:click="selectImportarXmlItem({{ $index }})"
                                                         >{{ $descricaoExibir !== '' ? $descricaoExibir : '—' }}</div>
                                                         <button
                                                             type="button"
                                                             class="erp-nf-forn-import-xml-modal__desc-edit"
                                                             title="Editar descrição"
-                                                            wire:click.stop="iniciarEdicaoDescricaoXml({{ $index }})"
+                                                            @click.stop="editarDescricao({{ $index }}, $el)"
                                                         >
                                                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                                                                 <path d="M2.695 14.763l-1.262 3.154a.5.5 0 00.65.65l3.155-1.262a4 4 0 001.343-.885L17.5 5.5a2.121 2.121 0 00-3-3L3.58 13.42a4 4 0 00-.885 1.343z" />
                                                             </svg>
                                                         </button>
-                                                    @endif
                                                 </div>
                                             </td>
                                             <td>
@@ -267,7 +739,6 @@
                                                     'value' => $row['grupo'] ?? '',
                                                     'itemIndex' => $index,
                                                     'field' => 'grupo',
-                                                    'options' => $this->importarXmlGruposOptions,
                                                     'title' => 'Grupo do produto',
                                                     'panelWidth' => 220,
                                                     'center' => false,
@@ -276,10 +747,10 @@
                                             <td>
                                                 <input
                                                     type="text"
-                                                    wire:model.blur="importarXmlItens.{{ $index }}.qtd_emb"
-                                                    wire:blur="recalcularLinhaItemXml({{ $index }})"
+                                                    wire:model="importarXmlItens.{{ $index }}.qtd_emb"
                                                     wire:click.stop
                                                     data-erp-xml-enter
+                                                    data-xml-qtd="emb"
                                                     class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--num"
                                                     autocomplete="off"
                                                     title="Quantidade do XML (qCom)"
@@ -291,10 +762,10 @@
                                             <td>
                                                 <input
                                                     type="text"
-                                                    wire:model.blur="importarXmlItens.{{ $index }}.qtd_unid"
-                                                    wire:blur="recalcularLinhaItemXml({{ $index }})"
+                                                    wire:model="importarXmlItens.{{ $index }}.qtd_unid"
                                                     wire:click.stop
                                                     data-erp-xml-enter
+                                                    data-xml-qtd="unid"
                                                     class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--num"
                                                     autocomplete="off"
                                                     title="Fator: unidades de estoque por embalagem"
@@ -306,9 +777,10 @@
                                             <td>
                                                 <input
                                                     type="text"
-                                                    wire:model.blur="importarXmlItens.{{ $index }}.qtd_total"
+                                                    wire:model="importarXmlItens.{{ $index }}.qtd_total"
                                                     wire:click.stop
                                                     data-erp-xml-enter
+                                                    data-xml-qtd="total"
                                                     class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--num"
                                                     autocomplete="off"
                                                     title="Total estoque = Qtd. Emb. × Qtd. Unid."
@@ -324,9 +796,6 @@
                                                     'value' => $row['und'] ?? '',
                                                     'itemIndex' => $index,
                                                     'field' => 'und',
-                                                    'options' => collect($this->importarXmlUnidadesOptions)
-                                                        ->mapWithKeys(fn ($descricao, $sigla) => [(string) $sigla => (string) $sigla])
-                                                        ->all(),
                                                     'title' => 'Unidade do cadastro (pode alterar)',
                                                     'panelWidth' => 104,
                                                     'enterNav' => true,
@@ -352,7 +821,6 @@
                                                 @include('filament.components.erp.notas-fornecedores.cfop-combo', [
                                                     'value' => $row['cfop'] ?? '',
                                                     'itemIndex' => $index,
-                                                    'options' => $this->importarXmlCfopOptions,
                                                     'compact' => true,
                                                 ])
                                             </td>
@@ -389,7 +857,7 @@
                             >Cadastrar Todos</button>
                             <button
                                 type="button"
-                                wire:click="openPesquisarProdutoXml"
+                                @click="abrirPesquisa()"
                                 title="Pesquisar produto cadastrado para vincular ao item"
                             >Pesquisar</button>
                             <button
@@ -404,12 +872,12 @@
                             >Desv. Todos</button>
                             <button
                                 type="button"
-                                wire:click="aplicarGrupoXmlSelecionado"
+                                @click="aplicarGrupoTodos()"
                                 title="Aplicar o grupo do item selecionado a todos os itens"
                             >Grupo</button>
                             <button
                                 type="button"
-                                wire:click="aplicarCfopXmlSelecionado"
+                                @click="aplicarCfopTodos('item')"
                                 title="Aplicar o CFOP do item selecionado a todos os itens"
                             >CFOP</button>
                         </aside>
@@ -419,12 +887,11 @@
                 <section class="erp-nf-forn-import-xml-modal__panel erp-nf-forn-import-xml-modal__panel--vinculo">
                     <span class="erp-nf-forn-import-xml-modal__vinculo-label">Produto Vinculado</span>
                     <div class="erp-nf-forn-import-xml-modal__vinculo-box">
-                        @if ($item && ($item['vinculado'] ?? false))
-                            <strong>{{ $item['produto_codigo'] ?? '—' }}</strong>
-                            — {{ $item['produto_descricao'] ?? $item['descricao'] }}
-                        @else
-                            <em>Nenhum produto vinculado — cadastre ou pesquise para vincular ao fornecedor.</em>
-                        @endif
+                        <span x-show="det && det.vinculado" x-cloak>
+                            <strong x-text="det ? det.produtoCodigo : ''"></strong>
+                            — <span x-text="det ? det.produtoDescricao : ''"></span>
+                        </span>
+                        <em x-show="! (det && det.vinculado)">Nenhum produto vinculado — cadastre ou pesquise para vincular ao fornecedor.</em>
                     </div>
                 </section>
 
@@ -432,18 +899,20 @@
                     <div class="erp-nf-forn-import-xml-modal__tabs">
                         <button
                             type="button"
-                            wire:click="setImportarXmlTab('detalhes')"
-                            @class(['erp-nf-forn-import-xml-modal__tab', 'erp-nf-forn-import-xml-modal__tab--active' => $this->importarXmlTab === 'detalhes'])
+                            @click="trocarAba('detalhes')"
+                            class="erp-nf-forn-import-xml-modal__tab"
+                            :class="{ 'erp-nf-forn-import-xml-modal__tab--active': $wire.importarXmlTab !== 'totais' }"
                         >Detalhes Itens - Fornecedor</button>
                         <button
                             type="button"
-                            wire:click="setImportarXmlTab('totais')"
-                            @class(['erp-nf-forn-import-xml-modal__tab', 'erp-nf-forn-import-xml-modal__tab--active' => $this->importarXmlTab === 'totais'])
+                            @click="trocarAba('totais')"
+                            class="erp-nf-forn-import-xml-modal__tab"
+                            :class="{ 'erp-nf-forn-import-xml-modal__tab--active': $wire.importarXmlTab === 'totais' }"
                         >Totais</button>
                     </div>
 
                     <div class="erp-nf-forn-import-xml-modal__tab-body">
-                        @if ($this->importarXmlTab === 'totais')
+                        <div x-show="$wire.importarXmlTab === 'totais'" @style(['display: none' => $this->importarXmlTab !== 'totais'])>
                             @php
                                 $totaisCampos = [
                                     ['key' => 'subtotal', 'label' => 'SubTotal'],
@@ -483,23 +952,9 @@
                                     </label>
                                 @endforeach
                             </div>
-                        @elseif ($item)
-                            @php
-                                $detCodigoXml = trim((string) ($item['codigo'] ?? ''));
-                                $detDescXml = trim((string) ($item['descricao'] ?? ''));
-                                $detCfopXml = trim((string) ($item['cfop_xml'] ?? ''));
-                                $detCfopEntrada = trim((string) ($item['cfop'] ?? ''));
-                                $detQtdEmb = (string) ($item['qtd_emb'] ?? '—');
-                                $detQtdTotal = (string) ($item['qtd_total'] ?? $detQtdEmb);
-                                $detTotal = (string) ($item['valor_total'] ?? '0,00');
-                                $detTipoIcms = match ((string) ($item['tipo_icms'] ?? '')) {
-                                    'st' => 'ST',
-                                    'isento' => 'Isento',
-                                    default => 'Normal',
-                                };
-                                $detCest = trim((string) ($item['cest'] ?? ''));
-                            @endphp
-                            <div class="erp-nf-forn-import-xml-modal__detalhe-wrap">
+                        </div>
+                        <div x-show="$wire.importarXmlTab !== 'totais'" @style(['display: none' => $this->importarXmlTab === 'totais'])>
+                            <div class="erp-nf-forn-import-xml-modal__detalhe-wrap" x-show="det" x-cloak>
                                 <table class="erp-nf-forn-import-xml-modal__detalhe-grid">
                                     <thead>
                                         <tr>
@@ -522,73 +977,253 @@
                                     <tbody>
                                         <tr>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly">{{ $detCodigoXml !== '' ? $detCodigoXml : '—' }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly" x-text="det?.codigo"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--desc" title="{{ $detDescXml }}">{{ $detDescXml !== '' ? $detDescXml : '—' }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--desc" :title="det?.descricao" x-text="det?.descricao"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center">{{ ($item['ncm'] ?? '') !== '' ? $item['ncm'] : '—' }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center" x-text="det?.ncm"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center">{{ $detCest !== '' ? $detCest : '—' }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center" x-text="det?.cest"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center">{{ $detCfopXml !== '' ? $detCfopXml : '—' }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center" x-text="det?.cfopXml"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center">{{ $detCfopEntrada !== '' ? $detCfopEntrada : '—' }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center" x-text="det?.cfop"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center">{{ ($item['cst'] ?? '') !== '' ? $item['cst'] : '—' }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center" x-text="det?.cst"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center" title="Classificação ICMS do XML">{{ $detTipoIcms }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center" title="Classificação ICMS do XML" x-text="det?.tipoIcms"></div>
                                             </td>
                                             <td>
-                                                @if (($item['tem_st'] ?? false) === true)
-                                                    <span class="erp-nf-forn-import-xml-modal__st-chip" title="Base ST {{ $item['base_icms_st'] ?? '0,00' }} / Valor ST {{ $item['valor_icms_st'] ?? '0,00' }}">ST</span>
-                                                @else
-                                                    <span class="erp-nf-forn-import-xml-modal__st-chip erp-nf-forn-import-xml-modal__st-chip--off">—</span>
-                                                @endif
+                                                <span class="erp-nf-forn-import-xml-modal__st-chip" x-show="det?.temSt" :title="det?.stTitle">ST</span>
+                                                <span class="erp-nf-forn-import-xml-modal__st-chip erp-nf-forn-import-xml-modal__st-chip--off" x-show="! det?.temSt">—</span>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--num">{{ $detQtdEmb }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--num" x-text="det?.qtdEmb"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--num">{{ $detQtdTotal }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--num" x-text="det?.qtdTotal"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center">{{ $item['und'] ?? '—' }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--center" x-text="det?.und"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--num">{{ $item['prc_unitario'] ?? '0,000' }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--num" x-text="det?.prc"></div>
                                             </td>
                                             <td>
-                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--num">{{ $detTotal }}</div>
+                                                <div class="erp-nf-forn-import-xml-modal__cell-input erp-nf-forn-import-xml-modal__cell-input--readonly erp-nf-forn-import-xml-modal__cell-input--num" x-text="det?.total"></div>
                                             </td>
                                         </tr>
                                     </tbody>
                                 </table>
                             </div>
-                        @else
-                            <p class="erp-nf-forn-import-xml-modal__detalhe-empty">Selecione um item na grade acima para ver os detalhes.</p>
-                        @endif
+                            <p class="erp-nf-forn-import-xml-modal__detalhe-empty" x-show="! det">Selecione um item na grade acima para ver os detalhes.</p>
+                        </div>
                     </div>
                 </section>
             </div>
         </div>
+
+        <div
+            x-data="{
+                open: false,
+                comboType: '',
+                itemIndex: null,
+                currentValue: '',
+                emptyLabel: '—',
+                activeBtn: null,
+                panelStyle: {},
+                grupos: @js($xmlGruposList),
+                unidades: @js($xmlUnidadesList),
+                cfops: @js($xmlCfopsList),
+                options: [],
+                close() {
+                    this.open = false;
+                    this.activeBtn = null;
+                },
+                openFor(btn) {
+                    if (! btn) {
+                        return;
+                    }
+                    if (this.open && this.activeBtn === btn) {
+                        this.close();
+                        return;
+                    }
+
+                    const type = btn.dataset.comboType || '';
+                    const rawIdx = btn.dataset.itemIndex;
+                    const idx = rawIdx === '' || rawIdx === undefined ? null : Number(rawIdx);
+                    const val = (btn.dataset.value || '').trim();
+                    const emptyLbl = btn.dataset.emptyLabel || '—';
+                    const minWidth = type === 'cfop' ? 76 : (Number(btn.dataset.panelWidth || 180) || 180);
+
+                    this.comboType = type;
+                    this.itemIndex = idx;
+                    this.currentValue = val;
+                    this.emptyLabel = emptyLbl;
+                    this.activeBtn = btn;
+
+                    if (type === 'cfop') {
+                        this.options = this.cfops;
+                    } else {
+                        const base = type === 'und' ? this.unidades : this.grupos;
+                        if (val !== '' && ! base.some((o) => o.value === val)) {
+                            this.options = [{ value: val, label: val }, ...base];
+                        } else {
+                            this.options = base;
+                        }
+                    }
+
+                    this.open = true;
+
+                    this.$nextTick(() => {
+                        const panel = type === 'cfop' ? this.$refs.cfopPanel : this.$refs.selectPanel;
+                        if (! panel) {
+                            return;
+                        }
+
+                        const r = btn.getBoundingClientRect();
+                        const width = type === 'cfop' ? 76 : Math.max(minWidth, Math.round(r.width));
+                        const maxH = type === 'cfop' ? 184 : 280;
+                        let left = r.left;
+                        let top = r.bottom + 1;
+                        const panelHeight = Math.min(maxH, panel.scrollHeight || maxH);
+
+                        if (left + width > window.innerWidth - 8) {
+                            left = Math.max(8, window.innerWidth - width - 8);
+                        }
+
+                        if (top + panelHeight > window.innerHeight - 8) {
+                            top = Math.max(8, r.top - panelHeight - 1);
+                        }
+
+                        this.panelStyle = {
+                            position: 'fixed',
+                            top: top + 'px',
+                            left: left + 'px',
+                            width: width + 'px',
+                            zIndex: 700,
+                        };
+
+                        const selected = panel.querySelector('[data-selected]');
+                        selected?.scrollIntoView({ block: 'nearest' });
+                    });
+                },
+                pickSelect(valor) {
+                    const field = this.comboType;
+                    const idx = this.itemIndex;
+                    const btn = this.activeBtn;
+                    this.close();
+                    if (idx === null || (field !== 'grupo' && field !== 'und') || ! $wire.importarXmlItens[idx]) {
+                        return;
+                    }
+                    const v = String(valor).trim();
+                    $wire.$set('importarXmlItens.' + idx + '.' + field, v, false);
+                    this.atualizarTrigger(btn, v, (btn && btn.dataset.emptyLabel) || '—');
+                },
+                pickCfop(codigo) {
+                    const idx = this.itemIndex;
+                    const btn = this.activeBtn;
+                    this.close();
+                    const c = this.normCfop(codigo);
+                    if (! this.isCfopEntrada(c)) {
+                        return;
+                    }
+                    const header = document.querySelector('[data-xml-cfop-header]');
+                    if (idx === null) {
+                        $wire.$set('importarXmlHeader.cfop', c, false);
+                        this.atualizarTrigger(header, c, '—');
+                        return;
+                    }
+                    if (! $wire.importarXmlItens[idx]) {
+                        return;
+                    }
+                    const headerAtual = ($wire.importarXmlHeader || {}).cfop ?? '';
+                    $wire.$set('importarXmlItens.' + idx + '.cfop', c, false);
+                    this.atualizarTrigger(btn, c, '—');
+                    this.marcarLinha(idx);
+                    if (idx === 0 || headerAtual === '—') {
+                        $wire.$set('importarXmlHeader.cfop', c, false);
+                        this.atualizarTrigger(header, c, '—');
+                    }
+                },
+            }"
+            @erp-nf-xml-open-combo.window="openFor($event.detail.btn)"
+            @keydown.escape.window="if (open) close()"
+            @click.window="if (open) close()"
+        >
+            <div
+                x-ref="selectPanel"
+                x-show="open && comboType !== 'cfop'"
+                x-cloak
+                class="erp-nf-xml-combo__panel"
+                :style="panelStyle"
+                @click.stop
+            >
+                <button
+                    type="button"
+                    class="erp-nf-xml-combo__option"
+                    :class="{ 'is-selected': currentValue === '' }"
+                    :data-selected="currentValue === '' ? '' : null"
+                    @click="pickSelect('')"
+                    x-text="emptyLabel"
+                ></button>
+                <template x-for="opt in options" :key="opt.value">
+                    <button
+                        type="button"
+                        class="erp-nf-xml-combo__option"
+                        :class="{ 'is-selected': opt.value === currentValue }"
+                        :data-selected="opt.value === currentValue ? '' : null"
+                        :title="opt.label"
+                        @click="pickSelect(opt.value)"
+                        x-text="opt.label"
+                    ></button>
+                </template>
+            </div>
+
+            <div
+                x-ref="cfopPanel"
+                x-show="open && comboType === 'cfop'"
+                x-cloak
+                class="erp-nf-cfop-combo__panel"
+                :style="panelStyle"
+                @click.stop
+            >
+                <div class="erp-nf-cfop-combo__head">CÓDIGO</div>
+                <div class="erp-nf-cfop-combo__list" role="listbox" aria-label="CFOP de entrada">
+                    <template x-for="codigo in options" :key="codigo">
+                        <button
+                            type="button"
+                            class="erp-nf-cfop-combo__option"
+                            :class="{ 'is-selected': codigo === currentValue }"
+                            :data-selected="codigo === currentValue ? '' : null"
+                            :aria-selected="codigo === currentValue ? 'true' : null"
+                            role="option"
+                            @click="pickCfop(codigo)"
+                            x-text="codigo"
+                        ></button>
+                    </template>
+                    <div x-show="options.length === 0" class="erp-nf-cfop-combo__empty">Sem CFOP de entrada</div>
+                </div>
+            </div>
+        </div>
     </div>
 
-    @if ($this->importarXmlFecharConfirmOpen)
         <div
             class="erp-nf-forn-import-xml-aviso is-visible erp-nf-forn-import-xml-aviso--warning"
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="erp-nf-forn-import-xml-fechar-title"
-            wire:keydown.escape.window="cancelCloseImportarXmlModal"
+            x-show="(confirmFechar || $wire.importarXmlFecharConfirmOpen) && ! fechando"
+            @style(['display: none' => ! $this->importarXmlFecharConfirmOpen])
         >
-            <div class="erp-nf-forn-import-xml-aviso__backdrop" wire:click="cancelCloseImportarXmlModal"></div>
+            <div class="erp-nf-forn-import-xml-aviso__backdrop" @click="confirmFechar = false; $wire.$set('importarXmlFecharConfirmOpen', false, false)"></div>
             <div class="erp-nf-forn-import-xml-aviso__panel">
                 <div class="erp-nf-forn-import-xml-aviso__icon" aria-hidden="true">!</div>
                 <h2 id="erp-nf-forn-import-xml-fechar-title" class="erp-nf-forn-import-xml-aviso__title">
@@ -599,16 +1234,15 @@
                     (vínculos já gravados no cadastro permanecem).
                 </div>
                 <div class="erp-nf-forn-import-xml-aviso__actions">
-                    <button type="button" class="erp-nf-forn-import-xml-aviso__btn erp-nf-forn-import-xml-aviso__btn--ghost" wire:click="cancelCloseImportarXmlModal">
+                    <button type="button" class="erp-nf-forn-import-xml-aviso__btn erp-nf-forn-import-xml-aviso__btn--ghost" @click="confirmFechar = false; $wire.$set('importarXmlFecharConfirmOpen', false, false)">
                         Continuar editando
                     </button>
-                    <button type="button" class="erp-nf-forn-import-xml-aviso__btn" wire:click="closeImportarXmlModal">
+                    <button type="button" class="erp-nf-forn-import-xml-aviso__btn" @click="fecharAgora()">
                         Fechar mesmo assim
                     </button>
                 </div>
             </div>
         </div>
-    @endif
 
     @if ($this->importarXmlEmpresaConfirmOpen)
         <div
@@ -655,23 +1289,23 @@
         </div>
     @endif
 
-    @if ($this->importarXmlPesquisarOpen)
-        <div class="erp-lookup-modal erp-nf-forn-import-xml-pesquisar" wire:keydown.escape.window="closePesquisarProdutoXml">
-            <div class="erp-lookup-modal__backdrop" wire:click="closePesquisarProdutoXml"></div>
+        <div class="erp-lookup-modal erp-nf-forn-import-xml-pesquisar" x-show="pesq.open" style="display: none" wire:ignore>
+            <div class="erp-lookup-modal__backdrop" @click="fecharPesquisa()"></div>
             <div class="erp-lookup-modal__window erp-nf-forn-import-xml-pesquisar__window" role="dialog" aria-modal="true">
                 <div class="erp-lookup-modal__titlebar">
                     <span>Pesquisar produto</span>
-                    <button type="button" class="erp-lookup-modal__close" wire:click="closePesquisarProdutoXml" title="Fechar">✕</button>
+                    <button type="button" class="erp-lookup-modal__close" @click="fecharPesquisa()" title="Fechar">✕</button>
                 </div>
                 <div class="erp-lookup-modal__body erp-nf-forn-import-xml-pesquisar__body">
                     <label class="erp-nf-forn-import-xml-pesquisar__search">
                         <span>Buscar por código, descrição, referência ou barras</span>
                         <input
                             type="text"
-                            wire:model.live.debounce.200ms="importarXmlPesquisarTermo"
-                            wire:keydown.enter.prevent="confirmPesquisarProdutoXml"
+                            data-xml-pesq-input
+                            x-model="pesq.termo"
+                            @input="agendarPesquisa()"
+                            @keydown.enter.prevent="confirmarPesquisa()"
                             autocomplete="off"
-                            autofocus
                         >
                     </label>
                     <div class="erp-nf-forn-import-xml-pesquisar__grid-wrap">
@@ -687,37 +1321,33 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                @forelse ($this->importarXmlPesquisarResultados as $pIndex => $produto)
+                                <template x-for="(produto, pIndex) in pesq.resultados" :key="produto.id">
                                     <tr
-                                        wire:click="selectPesquisarProdutoXml({{ $pIndex }})"
-                                        wire:dblclick="confirmPesquisarProdutoXml"
-                                        @class([
-                                            'erp-nf-forn-import-xml-pesquisar__row--selected' => $this->importarXmlPesquisarIndex === $pIndex,
-                                        ])
+                                        @click="pesq.idx = pIndex"
+                                        @dblclick="pesq.idx = pIndex; confirmarPesquisa()"
+                                        :class="{ 'erp-nf-forn-import-xml-pesquisar__row--selected': pesq.idx === pIndex }"
                                     >
-                                        <td>{{ $produto['codigo'] }}</td>
-                                        <td>{{ $produto['descricao'] }}</td>
-                                        <td>{{ $produto['referencia'] }}</td>
-                                        <td>{{ $produto['grupo'] !== '' ? $produto['grupo'] : '—' }}</td>
-                                        <td class="erp-nf-forn-import-xml-modal__num">{{ $produto['preco_venda'] }}</td>
-                                        <td class="erp-nf-forn-import-xml-modal__num">{{ $produto['estoque'] }}</td>
+                                        <td x-text="produto.codigo"></td>
+                                        <td x-text="produto.descricao"></td>
+                                        <td x-text="produto.referencia"></td>
+                                        <td x-text="produto.grupo !== '' ? produto.grupo : '—'"></td>
+                                        <td class="erp-nf-forn-import-xml-modal__num" x-text="produto.preco_venda"></td>
+                                        <td class="erp-nf-forn-import-xml-modal__num" x-text="produto.estoque"></td>
                                     </tr>
-                                @empty
-                                    <tr>
-                                        <td colspan="6">Digite ao menos 2 caracteres para pesquisar.</td>
-                                    </tr>
-                                @endforelse
+                                </template>
+                                <tr x-show="pesq.resultados.length === 0">
+                                    <td colspan="6">Digite ao menos 2 caracteres para pesquisar.</td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
                     <div class="erp-nf-forn-import-xml-pesquisar__actions">
-                        <button type="button" wire:click="confirmPesquisarProdutoXml">Vincular</button>
-                        <button type="button" wire:click="closePesquisarProdutoXml">Cancelar</button>
+                        <button type="button" @click="confirmarPesquisa()">Vincular</button>
+                        <button type="button" @click="fecharPesquisa()">Cancelar</button>
                     </div>
                 </div>
             </div>
         </div>
-    @endif
 
     @php
         $importProgressOpen = $this->importarXmlImportProgressOpen || $this->importarXmlCadastroProgressOpen;
@@ -814,29 +1444,26 @@
         </div>
     @endif
 
-    @if ($this->importarXmlAvisoOpen)
         <div
-            class="erp-nf-forn-import-xml-aviso is-visible erp-nf-forn-import-xml-aviso--{{ $this->importarXmlAvisoTone }}"
+            class="erp-nf-forn-import-xml-aviso is-visible"
+            :class="'erp-nf-forn-import-xml-aviso--' + ($wire.importarXmlAvisoTone || 'info')"
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="erp-nf-forn-import-xml-aviso-title"
-            wire:keydown.escape.window="closeImportarXmlAviso"
+            x-show="$wire.importarXmlAvisoOpen"
+            @style(['display: none' => ! $this->importarXmlAvisoOpen])
         >
-            <div class="erp-nf-forn-import-xml-aviso__backdrop" wire:click="closeImportarXmlAviso"></div>
+            <div class="erp-nf-forn-import-xml-aviso__backdrop" @click="fecharAviso()"></div>
             <div class="erp-nf-forn-import-xml-aviso__panel">
                 <div class="erp-nf-forn-import-xml-aviso__icon" aria-hidden="true">i</div>
-                <h2 id="erp-nf-forn-import-xml-aviso-title" class="erp-nf-forn-import-xml-aviso__title">
-                    {{ $this->importarXmlAvisoTitulo }}
-                </h2>
-                <div class="erp-nf-forn-import-xml-aviso__text">
-                    {!! nl2br(e($this->importarXmlAvisoMensagem)) !!}
-                </div>
+                <h2 id="erp-nf-forn-import-xml-aviso-title" class="erp-nf-forn-import-xml-aviso__title" x-text="$wire.importarXmlAvisoTitulo"></h2>
+                <div class="erp-nf-forn-import-xml-aviso__text" style="white-space: pre-line" x-text="$wire.importarXmlAvisoMensagem"></div>
                 <button
                     type="button"
                     class="erp-nf-forn-import-xml-aviso__btn"
-                    wire:click="closeImportarXmlAviso"
+                    @click="fecharAviso()"
                 >Entendido</button>
             </div>
         </div>
-    @endif
+    </div>
 @endif

@@ -171,7 +171,7 @@ final class ErpOperacaoAuditoria
     public static function camposConfigFiscais(): array
     {
         return [
-            'uf', 'ambiente', 'numero_nfe', 'serie_nfe', 'aguardar', 'intervalo', 'tentativas',
+            'uf', 'ambiente', 'numero_nfe', 'serie_nfe', 'aguardar',
             'id_token', 'token', 'versao_qrcode', 'dfe_ultimo_nsu',
             'nfse_provedor', 'nfse_ambiente', 'nfse_serie_dps', 'nfse_proximo_dps',
             'nfse_serie_rps', 'nfse_proximo_rps', 'nfse_tipo_rps', 'nfse_aliquota_iss',
@@ -189,7 +189,7 @@ final class ErpOperacaoAuditoria
         return [
             'nome', 'empresa_id', 'ativo', 'eh_caixa', 'ip', 'porta', 'modelo',
             'numero_loja', 'numero_logico_terminal', 'serie_nfce', 'usa_tef',
-            'categoria_licenca', 'velocidade', 'exibe_f5',
+            'categoria_licenca', 'velocidade', 'exibe_f5', 'pdv_habilitado',
         ];
     }
 

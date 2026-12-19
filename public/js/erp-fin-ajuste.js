@@ -15,8 +15,41 @@
     /** Valores digitados (sobrevivem ao morph do Livewire). */
     /** @type {Record<number, string>} */
     const payTypedValues = Object.create(null);
+    /** Valor pintado pelo sistema (atalho, desconto automático, rebalance); some ao digitar. */
+    /** @type {Record<number, number>} */
+    const payAutoValues = Object.create(null);
     /** @type {number|null} */
     let lastRebalanceTotal = null;
+    /** Abertura do F7 (data-erp-pdv-fin-sessao) dona da memória acima. */
+    /** @type {string|null} */
+    let paySessao = null;
+
+    function resetPayState() {
+        Object.keys(payManualFlags).forEach((k) => {
+            delete payManualFlags[k];
+        });
+        Object.keys(payTypedValues).forEach((k) => {
+            delete payTypedValues[k];
+        });
+        Object.keys(payAutoValues).forEach((k) => {
+            delete payAutoValues[k];
+        });
+        lastRebalanceTotal = null;
+    }
+
+    /**
+     * Nova abertura do F7 nunca herda valores/flags da anterior.
+     * Sem o atributo (Tela de Vendas / OS reusam o markup) a memória segue como antes.
+     */
+    function ensurePaySessao() {
+        const sessao = finRoot()?.getAttribute?.('data-erp-pdv-fin-sessao');
+        if (! sessao || sessao === paySessao) {
+            return;
+        }
+
+        resetPayState();
+        paySessao = sessao;
+    }
 
     function parseMoney(raw) {
         if (typeof global.erpFvParseMoneyBr === 'function') {
@@ -167,7 +200,9 @@
             return;
         }
 
+        ensurePaySessao();
         payManualFlags[index] = true;
+        delete payAutoValues[index];
         const input = document.getElementById('erp-pdv-finalizar-valor-' + index);
         if (input) {
             input.dataset.erpPdvPayManual = '1';
@@ -181,16 +216,40 @@
             return;
         }
 
+        ensurePaySessao();
         delete payManualFlags[index];
         delete payTypedValues[index];
         const input = document.getElementById('erp-pdv-finalizar-valor-' + index);
         if (input) {
             delete input.dataset.erpPdvPayManual;
             input.dataset.erpPdvPayAuto = '1';
+            payAutoValues[index] = parseMoney(input.value);
+        } else {
+            delete payAutoValues[index];
         }
     }
 
+    /**
+     * Ainda é o valor que o sistema pintou (sem digitação)? Crédito do cliente fica de fora:
+     * é limitado ao saldo e não pode crescer com o total.
+     */
+    function isPayAutoIntacto(el, index) {
+        ensurePaySessao();
+        if (index < 0 || payManualFlags[index] === true
+            || ! Object.prototype.hasOwnProperty.call(payAutoValues, index)) {
+            return false;
+        }
+
+        const row = document.getElementById('erp-pdv-finalizar-row-' + index);
+        if (row?.getAttribute?.('data-icone') === 'voucher') {
+            return false;
+        }
+
+        return Math.abs(parseMoney(el?.value) - payAutoValues[index]) < 0.005;
+    }
+
     function isPayManual(el, index) {
+        ensurePaySessao();
         const idx = index >= 0 ? index : indexFromPagamentoInput(el);
 
         return payManualFlags[idx] === true || el?.dataset?.erpPdvPayManual === '1';
@@ -211,9 +270,14 @@
             return null;
         }
 
-        // Atualiza snapshot digitado com o valor atual (pode estar à frente do último input event).
-        payTypedValues[index] = String(active.value || '');
-        payManualFlags[index] = true;
+        ensurePaySessao();
+        // Foco num valor automático (ex.: atalho A) não é digitação: segue acompanhando o total.
+        const auto = isPayAutoIntacto(active, index);
+        if (! auto) {
+            // Atualiza snapshot digitado com o valor atual (pode estar à frente do último input event).
+            payTypedValues[index] = String(active.value || '');
+            payManualFlags[index] = true;
+        }
 
         let start = 0;
         let end = 0;
@@ -225,14 +289,26 @@
             end = start;
         }
 
-        return { index, value: payTypedValues[index], start, end };
+        return {
+            index,
+            value: auto ? String(active.value || '') : payTypedValues[index],
+            start,
+            end,
+            sessao: paySessao,
+            auto,
+        };
     }
 
     /**
-     * @param {{ index: number, value: string, start: number, end: number }|null} snap
+     * @param {{ index: number, value: string, start: number, end: number, sessao: string|null, auto?: boolean }|null} snap
      */
     function restoreFocusedPagamento(snap) {
         if (! snap || snap.index < 0) {
+            return;
+        }
+
+        ensurePaySessao();
+        if (snap.sessao !== paySessao) {
             return;
         }
 
@@ -241,17 +317,20 @@
             return;
         }
 
-        const kept = Object.prototype.hasOwnProperty.call(payTypedValues, snap.index)
-            ? payTypedValues[snap.index]
-            : snap.value;
+        // Automático: só devolve foco/caret; o valor é o do servidor/rebalance.
+        if (! snap.auto) {
+            const kept = Object.prototype.hasOwnProperty.call(payTypedValues, snap.index)
+                ? payTypedValues[snap.index]
+                : snap.value;
 
-        if (String(input.value || '') !== String(kept || '')) {
-            input.value = kept;
-            delete input.dataset.erpMaskSynced;
+            if (String(input.value || '') !== String(kept || '')) {
+                input.value = kept;
+                delete input.dataset.erpMaskSynced;
+            }
+
+            input.dataset.erpPdvPayManual = '1';
+            delete input.dataset.erpPdvPayAuto;
         }
-
-        input.dataset.erpPdvPayManual = '1';
-        delete input.dataset.erpPdvPayAuto;
 
         try {
             if (document.activeElement !== input) {
@@ -276,6 +355,7 @@
     }
 
     function restorePayManualFlags(root) {
+        ensurePaySessao();
         pagamentoInputs(root).forEach((el) => {
             const index = indexFromPagamentoInput(el);
             if (payManualFlags[index] !== true) {
@@ -401,10 +481,15 @@
             return;
         }
 
+        const sessaoAgendada = finRoot()?.getAttribute?.('data-erp-pdv-fin-sessao') || null;
+
         const run = () => {
             flushAjusteTimer = null;
             const root = finRoot();
             if (root?.closest?.('.erp-fv-fin')) {
+                return;
+            }
+            if ((root?.getAttribute?.('data-erp-pdv-fin-sessao') || null) !== sessaoAgendada) {
                 return;
             }
             const component = finLivewireComponent(root);
@@ -451,12 +536,15 @@
         }
 
         const force = opts?.force === true;
+        const focado = document.activeElement === input;
+        // Valor automático intacto acompanha o total mesmo com foco (não há digitação em andamento).
+        const acompanhar = ! force && isPayAutoIntacto(input, index);
         // Não apagar digitação em andamento (troco / parcial).
-        if (! force && document.activeElement === input) {
+        if (! force && ! acompanhar && focado) {
             markPayManual(index);
             return;
         }
-        if (! force && isPayManual(input, index)) {
+        if (! force && ! acompanhar && isPayManual(input, index)) {
             return;
         }
 
@@ -469,6 +557,14 @@
         delete input.dataset.erpMaskSynced;
         window.ErpMasks?.apply?.(input, { sync: false, thousands: true });
         syncPagamentoLivewire(input, input.value || texto);
+        payAutoValues[index] = parseMoney(input.value);
+        if (acompanhar && focado) {
+            try {
+                input.select();
+            } catch (_) {
+                // ignore
+            }
+        }
 
         const row = document.getElementById('erp-pdv-finalizar-row-' + index);
         row?.classList.toggle('erp-pdv-finalizar__pay-row--filled', valorNum > 0.009);
@@ -507,13 +603,18 @@
             return;
         }
 
-        // Uma finalizadora automática:
+        // Uma finalizadora não manual:
+        // - pintada pelo sistema e intacta (atalho A, desconto automático) → acompanha o novo total
         // - valor ≈ total → ok acompanhar
         // - valor < total → parcial (misto): NÃO expandir (libera as outras formas)
         // - valor > total → troco: não puxar de volta
         // - input focado → não mexer (digitação em andamento)
         if (comValor.length === 1 && ! comValor[0].manual) {
             const only = comValor[0];
+            if (isPayAutoIntacto(only.el, only.index)) {
+                paintPagamentoValor(only.index, total);
+                return;
+            }
             if (document.activeElement === only.el) {
                 markPayManual(only.index);
                 return;
@@ -610,13 +711,20 @@
             return String(el.value || '0,00');
         });
 
-        return {
+        const payload = {
             desconto_pct: read('desconto-pct'),
             desconto_valor: read('desconto-valor'),
             acrescimo_pct: read('acrescimo-pct'),
             acrescimo_valor: read('acrescimo-valor'),
             pagamentos,
         };
+
+        const sessao = root.getAttribute('data-erp-pdv-fin-sessao');
+        if (sessao) {
+            payload.sessao = sessao;
+        }
+
+        return payload;
     };
 
     /**
@@ -797,18 +905,53 @@
     global.erpFinIsClosingNumericInput = isClosingNumericInput;
     global.erpFinSanitizeNumericText = sanitizeClosingNumericText;
 
+    /**
+     * Índice da única finalizadora com valor, se ela ainda é automática (sem digitação); senão null.
+     * Base da troca de forma com uma tecla (P → C → A).
+     */
+    global.erpPdvPagamentoAutoUnico = function () {
+        const root = finRoot();
+        if (! root || root.closest?.('.erp-fv-fin')) {
+            return null;
+        }
+
+        const comValor = pagamentoInputs(root).filter((el) => parseMoney(el.value) > 0.009);
+        if (comValor.length !== 1) {
+            return null;
+        }
+
+        const index = indexFromPagamentoInput(comValor[0]);
+
+        return isPayAutoIntacto(comValor[0], index) ? index : null;
+    };
+
+    /**
+     * Servidor transferiu o valor para outra forma: zera a origem na tela (segue automática).
+     * Só no F7 que pediu a troca; resposta de outra abertura não toca no campo.
+     */
+    global.erpPdvZerarPagamentoAuto = function (index, sessao) {
+        const atual = finRoot()?.getAttribute?.('data-erp-pdv-fin-sessao') || null;
+        if (! sessao || atual !== sessao) {
+            return;
+        }
+
+        const idx = Number(index);
+        if (Number.isInteger(idx) && idx >= 0) {
+            paintPagamentoValor(idx, 0, { force: true });
+        }
+    };
+
     global.erpPdvMarkPayAuto = markPayAuto;
     global.erpPdvMarkPayManual = markPayManual;
     global.erpPdvIsPayManual = isPayManual;
     global.erpPdvRestorePayManualFlags = restorePayManualFlags;
     global.erpPdvResetPayManualState = function () {
-        Object.keys(payManualFlags).forEach((k) => {
-            delete payManualFlags[k];
-        });
-        Object.keys(payTypedValues).forEach((k) => {
-            delete payTypedValues[k];
-        });
-        lastRebalanceTotal = null;
+        if (flushAjusteTimer) {
+            clearTimeout(flushAjusteTimer);
+            flushAjusteTimer = null;
+        }
+        resetPayState();
+        paySessao = null;
     };
 
     if (! global.__erpPdvFinAjusteBound) {
@@ -875,6 +1018,7 @@
             const el = event.target;
             if (isPagamentoValorInput(el)) {
                 const index = indexFromPagamentoInput(el);
+                ensurePaySessao();
                 payTypedValues[index] = String(el.value || '');
                 markPayManual(index);
                 // Sem sync Livewire a cada tecla: commit no blur (wire:model.blur + máscara).

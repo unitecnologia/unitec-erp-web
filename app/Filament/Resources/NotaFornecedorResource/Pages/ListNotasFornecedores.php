@@ -1436,6 +1436,7 @@ class ListNotasFornecedores extends ListRecords
                 View::make('filament.components.erp.notas-fornecedores.footer-total'),
                 View::make('filament.components.erp.notas-fornecedores.action-bar'),
                 View::make('filament.components.erp.notas-fornecedores.fiscal-progress'),
+                View::make('filament.components.erp.notas-fornecedores.ler-xml-progress'),
                 View::make('filament.components.erp.notas-fornecedores.fiscal-overlay'),
                 View::make('filament.components.erp.notas-fornecedores.consulta-chave-modal'),
                 View::make('filament.components.erp.notas-fornecedores.danfe-modal'),

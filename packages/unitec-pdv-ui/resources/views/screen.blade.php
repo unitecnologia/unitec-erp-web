@@ -100,16 +100,11 @@
 @include('filament.components.erp.boleto-pos-documento')
 
 {{-- Cadastros: ERP usa iframe Filament; offline pode injetar corpo local via slots/flags. --}}
-@if ($this->overlayProductOpen ?? false)
-    @if (! empty($this->productOverlayUrl ?? null))
-        @include('pdvui::overlays.iframe', [
-            'title' => 'Produtos',
-            'iframeUrl' => $this->productOverlayUrl,
-            'type' => 'product',
-        ])
-    @elseif (view()->exists('livewire.pdv.cad-produto-body'))
-        @include('livewire.pdv.cad-produto-body')
-    @endif
+{{-- Produtos no ERP: erp-pdv.js monta o iframe no clique e o destrói ao fechar (sem remorph do PDV). --}}
+@if (! empty($this->productOverlayUrl ?? null))
+    <div data-erp-pdv-product-overlay-host data-url="{{ $this->productOverlayUrl }}" wire:ignore></div>
+@elseif (($this->overlayProductOpen ?? false) && view()->exists('livewire.pdv.cad-produto-body'))
+    @include('livewire.pdv.cad-produto-body')
 @endif
 
 @if (($this->personOverlayMode ?? 'list') === 'create' && ($this->overlayPersonOpen ?? false))

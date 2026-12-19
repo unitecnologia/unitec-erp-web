@@ -22,6 +22,70 @@ let erpPdvFinalizarSubmitting = false;
 let pdvCtrlLatch = false;
 window.__erpPdvCtrlLatch = false;
 
+const ERP_PDV_CODIGO_TIPOS = [
+    { key: 'barras', label: 'BARRAS' },
+    { key: 'referencia', label: 'REFERÊNCIA' },
+    { key: 'interno', label: 'CÓDIGO INTERNO' },
+];
+
+/** Tipo de código ativo na sessão atual do PDV (sempre inicia em 'barras' ao abrir o PDV). */
+let erpPdvTipoCodigo = 'barras';
+
+function getPdvTipoCodigo() {
+    return erpPdvTipoCodigo;
+}
+window.getPdvTipoCodigo = getPdvTipoCodigo;
+
+function syncPdvTipoCodigoLabel() {
+    const labelEl = document.getElementById('erp-pdv-codigo-tipo-label');
+    const current = ERP_PDV_CODIGO_TIPOS.find((item) => item.key === erpPdvTipoCodigo) || ERP_PDV_CODIGO_TIPOS[0];
+
+    if (labelEl) {
+        labelEl.textContent = current.label;
+    }
+}
+
+/** Insert e o botão de alternância: mesmos bloqueios (caixa fechado, modal/overlay, leitura de balança, passo Qtde/Preço). */
+function pdvPodeAlternarTipoCodigo() {
+    const pdv = document.querySelector('.erp-pdv');
+
+    if (! pdv || pdv.dataset.caixaAberto !== '1') {
+        return false;
+    }
+
+    if (pdvHasBlockingUi(pdv) || pdv.classList.contains('is-reading-scale')) {
+        return false;
+    }
+
+    return pdv.querySelector('.erp-pdv__totals .erp-pdv__total-box--active') === null;
+}
+
+window.cyclePdvTipoCodigo = function cyclePdvTipoCodigo() {
+    if (! pdvPodeAlternarTipoCodigo()) {
+        return erpPdvTipoCodigo;
+    }
+
+    const idx = ERP_PDV_CODIGO_TIPOS.findIndex((item) => item.key === erpPdvTipoCodigo);
+    const next = ERP_PDV_CODIGO_TIPOS[(idx + 1) % ERP_PDV_CODIGO_TIPOS.length];
+    erpPdvTipoCodigo = next.key;
+
+    syncPdvTipoCodigoLabel();
+
+    // Sem round-trip: o valor segue na próxima requisição do PDV (cada código da fila também leva o seu tipo).
+    const component = getErpPdvComponent();
+    if (component && typeof component.$set === 'function') {
+        try {
+            component.$set('pdvTipoCodigo', erpPdvTipoCodigo, false);
+        } catch (e) {
+            // O tipo também é enviado com cada código.
+        }
+    }
+
+    focusPdvSearchField();
+
+    return erpPdvTipoCodigo;
+};
+
 /** @type {Record<string, [string, ...unknown[]]>} */
 const ERP_PDV_FN_SHORTCUTS = {
     F1: ['openPdvModal', 'options'],
@@ -87,6 +151,10 @@ function bindErpPdvLivewireEvents() {
             return;
         }
 
+        if (payload?.modal === 'finalizar') {
+            window.erpPdvResetPayManualState?.();
+        }
+
         window.setTimeout(() => {
             if (payload?.modal === 'excluir_item') {
                 document.getElementById('erp-pdv-excluir-sim')?.focus();
@@ -94,7 +162,6 @@ function bindErpPdvLivewireEvents() {
                 document.getElementById('erp-pdv-remover-itens-search')?.focus()
                     || document.getElementById('erp-pdv-remover-itens-sim')?.focus();
             } else if (payload?.modal === 'finalizar') {
-                window.erpPdvResetPayManualState?.();
                 focusPdvFinalizarPagamento(0);
             } else if (payload?.modal === 'vendedor_venda') {
                 bindPdvVendedorVendaModal();
@@ -109,6 +176,21 @@ function bindErpPdvLivewireEvents() {
 
     window.Livewire.on('erp-pdv-sair-closed', () => {
         hidePdvSairOverlay();
+    });
+
+    // F7 concluído/fechado: a próxima venda não herda valores nem flags manuais.
+    window.Livewire.on('erp-pdv-finalizar-fechado', () => {
+        window.erpPdvResetPayManualState?.();
+    });
+
+    // Confirmação ignorada pelo servidor: destrava F10 só se era do F7 em tela; F7 de outra venda fica intacto.
+    window.Livewire.on('erp-pdv-finalizar-sessao-rejeitada', (payload) => {
+        const atual = pdvFinalizarSessaoAtual();
+        if (atual !== null && atual !== payload?.sessao) {
+            return;
+        }
+        erpPdvFinalizarSubmitting = false;
+        hidePdvFiscalTransmitProgress();
     });
 
     window.Livewire.on('erp-pdv-caixa-opened', () => {
@@ -279,6 +361,26 @@ function bindErpPdvLivewireEvents() {
         window.setTimeout(() => {
             document.querySelector('.erp-pdv-finalizar__operacao-btn')?.focus();
         }, 50);
+    });
+
+    window.Livewire.hook('commit', ({ component, commit, respond, fail }) => {
+        // respond roda no sucesso e na falha, antes de processar a resposta:
+        // o servidor já gravou a sessão e um erro no morph não deixa o contador preso.
+        if (pdvEhComponentePagina(component)) {
+            pdvPaginaCommitsPendentes++;
+            respond(() => {
+                pdvPaginaCommitsPendentes = Math.max(0, pdvPaginaCommitsPendentes - 1);
+
+                if (pdvPaginaCommitsPendentes === 0) {
+                    pdvPaginaOciosaResolvers.splice(0).forEach((resolve) => resolve());
+                }
+            });
+        }
+
+        if (pdvBipFalhaObservador && (commit?.calls || []).some((c) => c.method === 'handlePdvSearchEnter')) {
+            const avisar = pdvBipFalhaObservador;
+            fail(() => avisar());
+        }
     });
 
     window.Livewire.hook('commit', ({ succeed }) => {
@@ -711,6 +813,100 @@ function bindErpPdvLivewireEvents() {
     });
 }
 
+function getPdvProductOverlayHost() {
+    return document.querySelector('[data-erp-pdv-product-overlay-host]');
+}
+
+/**
+ * Sem request próprio: o valor segue no próximo commit do PDV e é aplicado antes
+ * das chamadas (atalhos/bip). Evita abrir/fechar/reabrir fora de ordem e skipRender
+ * em commit mesclado com outra ação.
+ */
+function syncPdvProductOverlayState(open) {
+    try {
+        getErpPdvComponent()?.set('overlayProductOpen', open, false);
+    } catch (_) {
+        // ignore
+    }
+}
+
+/**
+ * Cad. Produto: o iframe começa a carregar no clique (sem esperar o PDV voltar
+ * do servidor) e só existe enquanto o overlay está aberto.
+ */
+function openPdvProductOverlay() {
+    const host = getPdvProductOverlayHost();
+    const url = host?.dataset.url || '';
+
+    if (! host || url === '' || host.querySelector('.erp-pdv-overlay')) {
+        return;
+    }
+
+    const overlay = document.createElement('div');
+    overlay.className = 'erp-pdv-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Produtos');
+    overlay.dataset.erpPdvOverlayType = 'product';
+    overlay.innerHTML = '<div class="erp-pdv-overlay__backdrop" data-erp-pdv-product-close></div>'
+        + '<div class="erp-pdv-overlay__panel">'
+        + '<div class="erp-pdv-overlay__header"><span>Produtos</span>'
+        + '<button type="button" class="erp-pdv-overlay__close" title="Fechar (ESC)" data-erp-pdv-product-close>\u2715</button>'
+        + '</div>'
+        + '<div class="erp-pdv-overlay__loading" hidden>Carregando produtos\u2026</div>'
+        + '</div>';
+
+    const loading = overlay.querySelector('.erp-pdv-overlay__loading');
+    const loadingTimer = window.setTimeout(() => {
+        loading.hidden = false;
+    }, 150);
+
+    const iframe = document.createElement('iframe');
+    iframe.className = 'erp-pdv-overlay__iframe';
+    iframe.title = 'Produtos';
+    iframe.setAttribute('data-erp-pdv-overlay-iframe', '');
+    iframe.addEventListener('load', () => {
+        window.clearTimeout(loadingTimer);
+        loading.remove();
+    }, { once: true });
+    iframe.src = url;
+
+    overlay.querySelector('.erp-pdv-overlay__panel').appendChild(iframe);
+    overlay.addEventListener('click', (event) => {
+        if (event.target instanceof Element && event.target.closest('[data-erp-pdv-product-close]')) {
+            closePdvProductOverlay();
+        }
+    });
+
+    host.appendChild(overlay);
+    syncPdvProductOverlayState(true);
+}
+
+function closePdvProductOverlay() {
+    const overlay = getPdvProductOverlayHost()?.querySelector('.erp-pdv-overlay');
+
+    if (! overlay) {
+        return false;
+    }
+
+    overlay.remove();
+    syncPdvProductOverlayState(false);
+    focusPdvSearchField();
+
+    return true;
+}
+
+document.addEventListener('click', (event) => {
+    const button = event.target instanceof Element ? event.target.closest('[data-erp-pdv-open-product]') : null;
+
+    if (! button || button.disabled) {
+        return;
+    }
+
+    event.preventDefault();
+    openPdvProductOverlay();
+});
+
 window.addEventListener('message', (event) => {
     const component = getErpPdvComponent();
 
@@ -734,6 +930,10 @@ window.addEventListener('message', (event) => {
     }
 
     if (event.data?.type !== 'erp-pdv-overlay-close') {
+        return;
+    }
+
+    if (closePdvProductOverlay()) {
         return;
     }
 
@@ -792,6 +992,9 @@ function initErpPdv() {
 
         return;
     }
+
+    erpPdvTipoCodigo = 'barras';
+    syncPdvTipoCodigoLabel();
 
     bindErpPdvKeys();
     bindPdvIdleMonitor();
@@ -1149,6 +1352,21 @@ let pdvFiscalProgressActive = false;
 
 const PDV_FISCAL_PROGRESS_WATCHDOG_MS = 90000;
 
+const PDV_FISCAL_ELLIPSIS = '\u2026';
+
+/*
+ * O servidor não faz stream de etapas (o stream Livewire corrompia a resposta final). Validação, gravação
+ * da venda, XML e assinatura levam frações de segundo (medido em nfce-tempos.log); o resto é a SEFAZ.
+ * Por isso as etapas locais avançam por tempo e a etapa SEFAZ fica ativa com o tempo decorrido até a
+ * resposta chegar. Autorização ou erro continuam decididos só pela resposta do servidor.
+ */
+const PDV_FISCAL_PROGRESS_TIMELINE_MS = [0, 700, 1300, 1800];
+
+const PDV_FISCAL_PROGRESS_SHOW_SECONDS_FROM = 3;
+
+let pdvFiscalProgressStartedAt = 0;
+let pdvFiscalProgressSeconds = -1;
+
 function bindPdvFiscalTransmitTriggers() {
     if (window.__erpPdvFiscalTransmitTriggersBound) {
         return;
@@ -1376,7 +1594,7 @@ function resetPdvFiscalTransmitProgressUi(overlay) {
     });
 
     if (statusEl && steps[0]) {
-        statusEl.textContent = `${steps[0].textContent.trim()}â€¦`;
+        statusEl.textContent = `${steps[0].textContent.trim()}${PDV_FISCAL_ELLIPSIS}`;
     }
 
     if (barEl) {
@@ -1385,7 +1603,7 @@ function resetPdvFiscalTransmitProgressUi(overlay) {
 }
 
 /**
- * Etapa real reportada pelo servidor (0..4). Sem avanÃ§o por timer.
+ * Marca a etapa 0..4 no overlay (avanço estimado no cliente ou payload do stream, se voltar a existir).
  */
 function setPdvFiscalTransmitProgressStep(stepIndex, label) {
     const overlay = getPdvFiscalTransmitProgressOverlay();
@@ -1416,7 +1634,7 @@ function setPdvFiscalTransmitProgressStep(stepIndex, label) {
     const text = (label && String(label).trim()) || (steps[target] ? steps[target].textContent.trim() : '');
 
     if (statusEl && text) {
-        statusEl.textContent = text.endsWith('â€¦') || text.endsWith('...') ? text : `${text}â€¦`;
+        statusEl.textContent = text.endsWith(PDV_FISCAL_ELLIPSIS) || text.endsWith('...') ? text : `${text}${PDV_FISCAL_ELLIPSIS}`;
     }
 
     if (barEl && steps.length > 0) {
@@ -1530,15 +1748,59 @@ function startPdvFiscalTransmitProgress() {
     overlay.classList.add('is-visible');
     overlay.setAttribute('aria-busy', 'true');
     resetPdvFiscalTransmitProgressUi(overlay);
-    setPdvFiscalTransmitProgressStep(0, 'Validando dados da NFC-e');
+    setPdvFiscalTransmitProgressStep(0);
 
-    // Livewire/SEFAZ podem morrer sem dispatch de hide â€” nÃ£o deixar o operador preso.
+    pdvFiscalProgressStartedAt = Date.now();
+    pdvFiscalProgressSeconds = -1;
+    pdvFiscalProgressTimer = window.setInterval(tickPdvFiscalTransmitProgress, 500);
+
+    // Livewire/SEFAZ podem morrer sem dispatch de hide: não deixar o operador preso.
+    // A venda pode já estar gravada e a NFC-e ainda em transmissão no servidor: não orientar a refazer.
     pdvFiscalProgressWatchdogTimer = window.setTimeout(() => {
         pdvFiscalProgressWatchdogTimer = null;
         forceHidePdvFiscalTransmitProgressStuck(
-            'A transmissÃ£o da NFC-e demorou demais ou a conexÃ£o caiu. Confira em Vendas/NFC-e: se a venda nÃ£o aparecer, tente de novo; se aparecer sem NFC-e, transmita ou use contingÃªncia.'
+            'A transmiss\u00e3o da NFC-e est\u00e1 demorando mais que o normal e pode ainda estar em andamento. '
+            + 'N\u00e3o refa\u00e7a a venda: aguarde e confira em Vendas/NFC-e. Se a venda aparecer sem NFC-e autorizada, '
+            + 'consulte (F4) ou transmita (F5) por l\u00e1.'
         );
     }, PDV_FISCAL_PROGRESS_WATCHDOG_MS);
+}
+
+function tickPdvFiscalTransmitProgress() {
+    if (! pdvFiscalProgressActive) {
+        return;
+    }
+
+    const elapsed = Date.now() - pdvFiscalProgressStartedAt;
+    const last = PDV_FISCAL_PROGRESS_TIMELINE_MS.length - 1;
+    let step = 0;
+
+    PDV_FISCAL_PROGRESS_TIMELINE_MS.forEach((at, index) => {
+        if (elapsed >= at) {
+            step = index;
+        }
+    });
+
+    if (step !== pdvFiscalProgressStepIndex) {
+        setPdvFiscalTransmitProgressStep(step);
+    }
+
+    const seconds = Math.floor(elapsed / 1000);
+
+    if (step !== last || seconds < PDV_FISCAL_PROGRESS_SHOW_SECONDS_FROM || seconds === pdvFiscalProgressSeconds) {
+        return;
+    }
+
+    pdvFiscalProgressSeconds = seconds;
+
+    const overlay = getPdvFiscalTransmitProgressOverlay();
+    const panel = overlay?.querySelector('[data-erp-pdv-fiscal-progress-panel]') ?? overlay;
+    const statusEl = panel?.querySelector('[data-erp-pdv-fiscal-step-status]');
+    const stepEl = panel?.querySelectorAll('[data-erp-pdv-fiscal-step]')[last];
+
+    if (statusEl && stepEl) {
+        statusEl.textContent = `${stepEl.textContent.trim()}${PDV_FISCAL_ELLIPSIS} ${seconds} s`;
+    }
 }
 
 function hidePdvFiscalTransmitProgress() {
@@ -1806,6 +2068,44 @@ window.readPdvScaleWeightAndConfirm = readPdvScaleWeightAndConfirm;
 const pdvScanQueue = [];
 let pdvScanProcessing = false;
 
+/*
+ * Livewire só serializa requisições do mesmo componente: página e PdvHotPath vão em paralelo.
+ * Um bip junto de um F6/delegação da página faria as duas gravarem a sessão do cupom ao mesmo tempo.
+ */
+let pdvPaginaCommitsPendentes = 0;
+const pdvPaginaOciosaResolvers = [];
+
+function pdvEhComponentePagina(component) {
+    const el = component?.el;
+
+    return el instanceof Element
+        && ! el.hasAttribute('data-erp-pdv-hot-path')
+        && el.querySelector('[data-erp-pdv-hot-path]') !== null;
+}
+
+/** Sem prazo: enviar o bip junto de uma requisição da página pode perder o item ou ressuscitar um cancelado. */
+function aguardarPaginaPdvOciosa() {
+    if (pdvPaginaCommitsPendentes === 0) {
+        return Promise.resolve();
+    }
+
+    return new Promise((resolve) => {
+        pdvPaginaOciosaResolvers.push(resolve);
+    });
+}
+
+/** Livewire nunca resolve a promessa de call() quando a requisição falha; sem isso a fila do leitor trava. */
+let pdvBipFalhaObservador = null;
+
+function chamarBipObservado(component, code, tipo) {
+    return new Promise((resolve) => {
+        pdvBipFalhaObservador = () => resolve('falha');
+        component.call('handlePdvSearchEnter', code, tipo).then(() => resolve('ok'), () => resolve('falha'));
+    }).finally(() => {
+        pdvBipFalhaObservador = null;
+    });
+}
+
 window.__erpPdvScanQueueProcessing = function () {
     return pdvScanProcessing;
 };
@@ -1903,21 +2203,44 @@ function expandPdvScanCode(code) {
     return [code];
 }
 
+function hasPdvProdutoNaoEncontradoOpen(pdv = document.querySelector('.erp-pdv')) {
+    if (! pdv) {
+        return false;
+    }
+
+    return pdvQueryVisible(pdv, '[data-erp-pdv-produto-nao-encontrado]') !== null;
+}
+
 window.enqueuePdvScan = function enqueuePdvScan(raw, options = {}) {
     const normalized = normalizePdvScanCode(raw);
 
     if (! normalized) {
         if (options.allowEmpty) {
-            pdvScanQueue.push('');
+            // Com aviso "Produto não encontrado" ativo ou consulta em andamento,
+            // Enter com código vazio não pode abrir o fechamento.
+            if (hasPdvProdutoNaoEncontradoOpen()) {
+                tryFocusPdvSearchField();
+
+                return;
+            }
+
+            if (pdvScanProcessing || pdvScanQueue.length > 0) {
+                return;
+            }
+
+            pdvScanQueue.push({ code: '', tipo: getPdvTipoCodigo() });
             void processPdvScanQueue();
         }
 
         return;
     }
 
+    // Tipo fixado na leitura: trocar com Insert depois não muda códigos já enfileirados.
+    const tipo = getPdvTipoCodigo();
+
     for (const code of expandPdvScanCode(normalized)) {
         if (code) {
-            pdvScanQueue.push(code);
+            pdvScanQueue.push({ code, tipo });
         }
     }
 
@@ -1939,7 +2262,12 @@ async function processPdvScanQueue() {
                 break;
             }
 
-            const code = pdvScanQueue.shift();
+            const { code, tipo } = pdvScanQueue.shift();
+
+            if (code === '' && hasPdvProdutoNaoEncontradoOpen(pdv)) {
+                continue;
+            }
+
             const component = findPdvScanComponent();
 
             if (! component) {
@@ -1947,8 +2275,19 @@ async function processPdvScanQueue() {
             }
 
             try {
+                if (component === findPdvHotPathComponent()) {
+                    await aguardarPaginaPdvOciosa();
+                }
+
                 await flushPdvSearchSelectionSync(component);
-                await component.call('handlePdvSearchEnter', code);
+
+                if (await chamarBipObservado(component, code, tipo) === 'falha') {
+                    // Sem reenvio automático: o servidor pode ter lançado o item antes de falhar.
+                    // A grade volta a mostrar o cupom do servidor para o operador conferir.
+                    playPdvErrorBeep();
+                    findPdvHotPathComponent()?.call('reloadCupomFromSession');
+                }
+
                 syncPdvHotPathChrome();
             } catch (error) {
                 console.error('[PDV scan queue]', code, error);
@@ -2685,6 +3024,22 @@ function bindErpPdvKeys() {
         commitPdvMoneyInput(event.target);
     }, true);
 
+    // Clique na letra da finalizadora: mesma rotina do atalho pelo teclado (troca automática + sessão).
+    document.addEventListener('click', (event) => {
+        const cell = event.target?.closest?.('.erp-pdv-finalizar [data-erp-pdv-fin-atalho]');
+        if (! cell) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+
+        const component = getErpPdvComponent();
+        if (component) {
+            dispatchPdvFinalizarAtalho(component, cell.dataset.erpPdvFinAtalho || '');
+        }
+    });
+
     // Clique nos botões F3–F6: flush do desconto/acréscimo digitado no DOM antes do wire:click.
     document.addEventListener('click', (event) => {
         const btn = event.target?.closest?.('.erp-pdv-finalizar__operacao-btn[data-operacao]');
@@ -2717,8 +3072,13 @@ function bindErpPdvKeys() {
         commitPdvFinalizarValor(document.activeElement);
         commitPdvFinalizarInformacoes(document.activeElement);
 
+        const sessao = pdvFinalizarSessaoAtual();
+
         if (btn.classList.contains('erp-pdv-finalizar__operacao-btn--fiscal')) {
             window.setTimeout(() => {
+                if (! pdvFinalizarConfirmacaoAindaAtiva(sessao)) {
+                    return;
+                }
                 const footer = document.querySelector('.erp-pdv-finalizar__footer-actions');
                 if (footer?.dataset?.pixQr === '1' || footer?.dataset?.supertef === '1') {
                     return;
@@ -2731,7 +3091,7 @@ function bindErpPdvKeys() {
         }
 
         Promise.resolve(flushPdvFinAjusteBeforeConfirm(component))
-            .then(() => component.call('confirmFinalizarComOperacao', btn.dataset.operacao))
+            .then(() => component.call('confirmFinalizarComOperacao', btn.dataset.operacao, sessao))
             .catch(() => {
                 erpPdvFinalizarSubmitting = false;
             });
@@ -3118,21 +3478,207 @@ function commitPdvFinalizarNumericCampo(input) {
     commitPdvFinalizarValor(el);
 }
 
-function dispatchPdvFinalizarAtalho(component, tecla) {
-    commitPdvFinalizarNumericCampo(document.activeElement);
+/**
+ * Letras do F7 em fila: cada troca só roda depois da anterior concluída (resposta ou falha),
+ * lendo a tela já atualizada. Nunca avança por tempo.
+ */
+let erpPdvAtalhoFila = Promise.resolve();
+let erpPdvAtalhoFilaSessao = null;
 
-    const run = () => component.call('selectPagamentoByAtalho', tecla);
-    const flush = typeof window.erpPdvFlushFinAjuste === 'function'
-        ? window.erpPdvFlushFinAjuste(component)
-        : null;
+const PDV_ATALHO_LIMITE_MS = 8000;
 
-    if (flush && typeof flush.then === 'function') {
-        flush.then(run);
+/** Trocas cuja resposta ainda não chegou. */
+const erpPdvAtalhosPendentes = new Map();
 
+/** F7 cuja troca falhou: tela e servidor podem divergir até sincronizar. */
+let erpPdvSincronizacaoPendente = null;
+let erpPdvSincronizacaoAgendada = null;
+
+/** O Livewire não encerra a promessa de call() quando a requisição falha; a falha vem pelo hook commit. */
+let erpPdvFilaObservador = null;
+let erpPdvFilaHookInstalado = false;
+
+const PDV_FILA_METODOS = ['selectPagamentoByAtalho', 'aplicarAjusteFinalizarDoDom'];
+
+function pdvAtalhosPendentesNaSessao(sessao) {
+    return erpPdvAtalhosPendentes.get(sessao) || 0;
+}
+
+function pdvPromiseComLimite(promise, ms) {
+    return Promise.race([
+        Promise.resolve(promise).catch(() => null),
+        new Promise((resolve) => window.setTimeout(resolve, ms)),
+    ]);
+}
+
+function pdvInstalarHookFalhaFila() {
+    if (erpPdvFilaHookInstalado || typeof window.Livewire?.hook !== 'function') {
         return;
     }
 
-    run();
+    erpPdvFilaHookInstalado = true;
+    window.Livewire.hook('commit', ({ commit, fail }) => {
+        const observador = erpPdvFilaObservador;
+
+        if (! observador || ! (commit?.calls || []).some((c) => PDV_FILA_METODOS.includes(c.method))) {
+            return;
+        }
+
+        fail(() => observador.falhou());
+    });
+}
+
+/** Resolve 'ok' quando a operação responde ou 'falha' quando a requisição falha. */
+function pdvExecutarObservado(operacao) {
+    pdvInstalarHookFalhaFila();
+
+    const observador = { falhou: () => {} };
+    erpPdvFilaObservador = observador;
+
+    return new Promise((resolve) => {
+        observador.falhou = () => resolve('falha');
+        Promise.resolve()
+            .then(operacao)
+            .then(() => resolve('ok'), () => resolve('falha'));
+    }).then((resultado) => {
+        if (erpPdvFilaObservador === observador) {
+            erpPdvFilaObservador = null;
+        }
+
+        return resultado;
+    });
+}
+
+/** Fila do F7 atual; F7 reaberto começa vazio (operação presa de outro F7 não bloqueia). */
+function pdvFilaFinalizarDaSessao(sessao) {
+    if (erpPdvAtalhoFilaSessao !== sessao) {
+        erpPdvAtalhoFilaSessao = sessao;
+        erpPdvAtalhoFila = Promise.resolve();
+        erpPdvAtalhosPendentes.clear();
+        erpPdvSincronizacaoAgendada = null;
+    }
+}
+
+function pdvEnfileirarFinalizar(sessao, tarefa) {
+    pdvFilaFinalizarDaSessao(sessao);
+
+    const fila = erpPdvAtalhoFila.then(tarefa).catch(() => null);
+
+    if (erpPdvAtalhoFilaSessao === sessao) {
+        erpPdvAtalhoFila = fila;
+    }
+
+    return fila;
+}
+
+/** Reenvia os valores da tela ao servidor; só libera o F10 se responder. */
+function pdvAgendarSincronizacaoFinalizar(component, sessao) {
+    if (erpPdvSincronizacaoAgendada === sessao) {
+        return;
+    }
+
+    erpPdvSincronizacaoAgendada = sessao;
+
+    pdvEnfileirarFinalizar(sessao, () => {
+        if (pdvFinalizarSessaoAtual() !== sessao || erpPdvSincronizacaoPendente !== sessao) {
+            erpPdvSincronizacaoAgendada = null;
+
+            return null;
+        }
+
+        return pdvExecutarObservado(() => {
+            const payload = typeof window.erpPdvCollectFinAjuste === 'function'
+                ? window.erpPdvCollectFinAjuste()
+                : null;
+
+            if (! payload) {
+                return Promise.reject(new Error('erp-pdv-sem-valores'));
+            }
+
+            return component.call('aplicarAjusteFinalizarDoDom', payload);
+        }).then((resultado) => {
+            if (erpPdvSincronizacaoAgendada === sessao) {
+                erpPdvSincronizacaoAgendada = null;
+            }
+
+            if (resultado === 'ok' && erpPdvSincronizacaoPendente === sessao) {
+                erpPdvSincronizacaoPendente = null;
+            }
+        });
+    });
+}
+
+function dispatchPdvFinalizarAtalho(component, tecla) {
+    const sessaoTecla = pdvFinalizarSessaoAtual();
+
+    pdvFilaFinalizarDaSessao(sessaoTecla);
+    erpPdvAtalhosPendentes.set(sessaoTecla, pdvAtalhosPendentesNaSessao(sessaoTecla) + 1);
+
+    let concluido = false;
+    const concluir = () => {
+        if (concluido) {
+            return;
+        }
+
+        concluido = true;
+        const n = pdvAtalhosPendentesNaSessao(sessaoTecla) - 1;
+
+        if (n > 0) {
+            erpPdvAtalhosPendentes.set(sessaoTecla, n);
+        } else {
+            erpPdvAtalhosPendentes.delete(sessaoTecla);
+        }
+    };
+
+    return pdvEnfileirarFinalizar(sessaoTecla, () => Promise
+        .resolve(executarPdvFinalizarAtalho(component, tecla, sessaoTecla, concluir))
+        .catch(() => null)
+        .finally(concluir));
+}
+
+function executarPdvFinalizarAtalho(component, tecla, sessaoTecla, concluir) {
+    const sessao = pdvFinalizarSessaoAtual();
+
+    // F7 fechado/reaberto enquanto a letra esperava na fila: descarta.
+    if (sessao !== sessaoTecla) {
+        concluir();
+
+        return null;
+    }
+
+    // Antes do commit: confirmar o campo em foco o marca como digitado.
+    const transferirDe = typeof window.erpPdvPagamentoAutoUnico === 'function'
+        ? window.erpPdvPagamentoAutoUnico()
+        : null;
+
+    commitPdvFinalizarNumericCampo(document.activeElement);
+
+    const run = () => component.call('selectPagamentoByAtalho', tecla, transferirDe, sessao);
+
+    return pdvExecutarObservado(() => {
+        const flush = typeof window.erpPdvFlushFinAjuste === 'function'
+            ? window.erpPdvFlushFinAjuste(component)
+            : null;
+
+        return flush && typeof flush.then === 'function' ? flush.then(run) : run();
+    }).then((resultado) => {
+        concluir();
+
+        if (resultado === 'falha') {
+            erpPdvSincronizacaoPendente = sessao;
+            pdvAgendarSincronizacaoFinalizar(component, sessao);
+
+            return null;
+        }
+
+        // Envio da tela + troca responderam: servidor e tela voltaram a coincidir.
+        if (erpPdvSincronizacaoPendente === sessao) {
+            erpPdvSincronizacaoPendente = null;
+        }
+
+        // Libera a próxima só após o redesenho (valores/flags já na tela).
+        return new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
+    });
 }
 
 function applyPdvFinalizarAjusteAndReturnToPay(component) {
@@ -3421,6 +3967,13 @@ function dispatchPdvShortcut(event, component) {
         return true;
     }
 
+    if (event.key === 'Insert') {
+        event.preventDefault();
+        window.cyclePdvTipoCodigo?.();
+
+        return true;
+    }
+
     if (event.key === 'F4' && pdvRoot?.dataset.exibeF4 !== '1') {
         return false;
     }
@@ -3472,6 +4025,11 @@ function handlePdvKeydown(event) {
         if (overlayOpen) {
             if (event.key === 'Escape') {
                 event.preventDefault();
+
+                if (closePdvProductOverlay()) {
+                    return;
+                }
+
                 component.call('handlePdvEscape');
             } else {
                 blockPdvMainFunctionKeys(event);
@@ -3639,12 +4197,66 @@ function findFinalizarOperacaoButton(atalho) {
     return document.querySelector(`.erp-pdv-finalizar__operacao-btn[data-atalho="${atalho}"]`);
 }
 
-function flushPdvFinAjusteBeforeConfirm(component) {
-    if (typeof window.erpPdvFlushFinAjuste === 'function') {
-        return window.erpPdvFlushFinAjuste(component);
+function pdvFinalizarSessaoAtual() {
+    return document.querySelector('.erp-pdv-finalizar')?.getAttribute('data-erp-pdv-fin-sessao') || null;
+}
+
+/** Temporizador agendado num F10 só age se a confirmação daquele mesmo F7 ainda está em andamento. */
+function pdvFinalizarConfirmacaoAindaAtiva(sessao) {
+    return erpPdvFinalizarSubmitting && pdvFinalizarSessaoAtual() === sessao;
+}
+
+function interromperPdvFinalizacao(mensagem, motivo) {
+    erpPdvFinalizarSubmitting = false;
+    hidePdvFiscalTransmitProgress();
+
+    try {
+        if (typeof FilamentNotification !== 'undefined') {
+            new FilamentNotification()
+                .title('Finalização interrompida')
+                .body(mensagem)
+                .warning()
+                .send();
+        }
+    } catch (e) {
+        // aviso é opcional
     }
 
-    return Promise.resolve();
+    return Promise.reject(new Error(motivo));
+}
+
+function flushPdvFinAjusteBeforeConfirm(component) {
+    const sessao = pdvFinalizarSessaoAtual();
+
+    pdvFilaFinalizarDaSessao(sessao);
+
+    // Letra recém-pressionada ainda em andamento: F10 envia a tela depois dela, não antes.
+    return pdvPromiseComLimite(erpPdvAtalhoFila, PDV_ATALHO_LIMITE_MS).then(() => {
+        // Limite atingido com troca de forma sem resposta: a tela pode estar desatualizada.
+        // Não finaliza; libera novo F10 assim que a resposta chegar.
+        if (pdvAtalhosPendentesNaSessao(sessao) > 0) {
+            return interromperPdvFinalizacao(
+                'A troca da forma de pagamento ainda não foi confirmada. Confira os valores e pressione F10 novamente.',
+                'erp-pdv-atalho-pendente',
+            );
+        }
+
+        // Troca falhou: só finaliza depois que os valores da tela forem aceitos pelo servidor.
+        if (erpPdvSincronizacaoPendente === sessao) {
+            pdvAgendarSincronizacaoFinalizar(component, sessao);
+
+            return interromperPdvFinalizacao(
+                'Falha de comunicação na troca da forma de pagamento. Os valores estão sendo sincronizados; confira e pressione F10 novamente.',
+                'erp-pdv-sincronizacao-pendente',
+            );
+        }
+
+        if (typeof window.erpPdvFlushFinAjuste === 'function') {
+            return window.erpPdvFlushFinAjuste(component);
+        }
+
+        return undefined;
+    });
 }
 
 function commitAndConfirmFinalizarVenda(component) {
@@ -3658,11 +4270,12 @@ function commitAndConfirmFinalizarVenda(component) {
 
     const footer = document.querySelector('.erp-pdv-finalizar__footer-actions');
     const unica = footer?.dataset?.operacaoUnica;
+    const sessao = pdvFinalizarSessaoAtual();
 
     Promise.resolve(flushPdvFinAjusteBeforeConfirm(component))
         .then(() => (unica
-            ? component.call('confirmFinalizarComOperacao', unica)
-            : component.call('confirmFinalizarVenda')))
+            ? component.call('confirmFinalizarComOperacao', unica, sessao)
+            : component.call('confirmFinalizarVenda', sessao)))
         .catch(() => {
             erpPdvFinalizarSubmitting = false;
         });
@@ -3683,8 +4296,14 @@ function triggerFinalizarOperacao(component, atalho) {
     commitPdvFinalizarValor(document.activeElement);
     commitPdvFinalizarInformacoes(document.activeElement);
 
+    const sessao = pdvFinalizarSessaoAtual();
+
     if (btn.classList.contains('erp-pdv-finalizar__operacao-btn--fiscal')) {
         window.setTimeout(() => {
+            if (! pdvFinalizarConfirmacaoAindaAtiva(sessao)) {
+                return;
+            }
+
             const footer = document.querySelector('.erp-pdv-finalizar__footer-actions');
 
             if (footer?.dataset?.pixQr === '1' || footer?.dataset?.supertef === '1') {
@@ -3700,7 +4319,7 @@ function triggerFinalizarOperacao(component, atalho) {
     }
 
     Promise.resolve(flushPdvFinAjusteBeforeConfirm(component))
-        .then(() => component.call('confirmFinalizarComOperacao', btn.dataset.operacao))
+        .then(() => component.call('confirmFinalizarComOperacao', btn.dataset.operacao, sessao))
         .catch(() => {
             erpPdvFinalizarSubmitting = false;
         });
@@ -6100,7 +6719,13 @@ function focusPdvFinalizarCliente() {
 }
 
 function focusPdvFinalizarPagamento(index, valor = null) {
+    const sessao = pdvFinalizarSessaoAtual();
     const applyFocus = () => {
+        // Agendado num F7 que já não está em tela: não pinta nem sincroniza valor no F7 atual.
+        if (sessao !== null && pdvFinalizarSessaoAtual() !== sessao) {
+            return;
+        }
+
         const input = document.getElementById(`erp-pdv-finalizar-valor-${index}`);
 
         if (! input) {

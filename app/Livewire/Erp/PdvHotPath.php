@@ -5,6 +5,7 @@ namespace App\Livewire\Erp;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\Pdv\PdvCaixaRapidoBipService;
 use App\Support\Erp\Pdv\PdvConfig;
+use App\Support\Erp\Pdv\PdvErpPolicy;
 use App\Support\Erp\Pdv\PdvMesaSessao;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\On;
@@ -62,15 +63,22 @@ class PdvHotPath extends Component
         $this->pdvFlashPreco = null;
         $this->pdvFlashTotal = null;
 
+        $this->ajustarIndicesAoCupom();
+
+        if ($ultimoIndex !== null && isset($this->cupomItens[$ultimoIndex])) {
+            $this->lastLancadoCupomIndex = $ultimoIndex;
+        }
+    }
+
+    protected function ajustarIndicesAoCupom(): void
+    {
         if ($this->selectedCupomIndex !== null && ! isset($this->cupomItens[$this->selectedCupomIndex])) {
             $this->selectedCupomIndex = $this->cupomItens === []
                 ? null
                 : min($this->selectedCupomIndex, count($this->cupomItens) - 1);
         }
 
-        if ($ultimoIndex !== null && isset($this->cupomItens[$ultimoIndex])) {
-            $this->lastLancadoCupomIndex = $ultimoIndex;
-        } elseif ($this->lastLancadoCupomIndex !== null && ! isset($this->cupomItens[$this->lastLancadoCupomIndex])) {
+        if ($this->lastLancadoCupomIndex !== null && ! isset($this->cupomItens[$this->lastLancadoCupomIndex])) {
             $this->lastLancadoCupomIndex = $this->cupomItens === []
                 ? null
                 : min($this->lastLancadoCupomIndex, count($this->cupomItens) - 1);
@@ -85,37 +93,55 @@ class PdvHotPath extends Component
             : null;
     }
 
-    public function handlePdvSearchEnter(?string $codigo = null): void
+    public function handlePdvSearchEnter(?string $codigo = null, string $tipoCodigo = PdvCaixaRapidoBipService::TIPO_BARRAS): void
     {
         $code = is_string($codigo) ? $codigo : '';
+        $tipo = PdvCaixaRapidoBipService::normalizarTipoCodigo($tipoCodigo);
 
-        // Fora do Caixa Rápido ou mesa aguardando fechamento: delega ao PDV page (mesmas regras/modais/bloqueios).
-        if (! $this->pdvCaixaRapido || (trim($code) !== '' && PdvMesaSessao::aguardando())) {
-            $this->delegateToParent($code);
+        // Fora do Caixa Rápido, mesa aguardando fechamento ou PDV desabilitado no terminal:
+        // delega ao PDV page (mesmas regras/modais/bloqueios).
+        if (
+            ! $this->pdvCaixaRapido
+            || (trim($code) !== '' && PdvMesaSessao::aguardando())
+            || ! PdvErpPolicy::terminalPermitePdv()
+        ) {
+            $this->delegateToParent($code, $tipo);
 
             return;
         }
+
+        // A sessão é o cupom do servidor: F6, delegações e outra aba alteram só ela.
+        // Usar a cópia do snapshot aqui ressuscitaria itens já removidos.
+        $this->loadCupomFromSession();
+        $this->ajustarIndicesAoCupom();
 
         $result = PdvCaixaRapidoBipService::make()->handle(
             $code,
             $this->cupomItens,
             $this->caixaAberto,
+            $tipo,
         );
 
         if ($result['status'] === 'caixa_fechado') {
-            $this->dispatch('erp-pdv-hot-delegate', codigo: $code);
+            $this->dispatch('erp-pdv-hot-delegate', codigo: $code, tipoCodigo: $tipo);
 
             return;
         }
 
         if ($result['status'] === 'empty') {
+            if ($this->produtoNaoEncontradoCodigo !== null) {
+                $this->dispatch('erp-pdv-focus-search');
+
+                return;
+            }
+
             $this->dispatch('erp-pdv-hot-empty-enter');
 
             return;
         }
 
         if ($result['status'] === 'delegate') {
-            $this->delegateToParent($code);
+            $this->delegateToParent($code, $tipo);
 
             return;
         }
@@ -138,7 +164,6 @@ class PdvHotPath extends Component
         $this->pdvFlashTotal = $result['flash']['total'];
         $this->pdvPreviewProductName = $result['preview_name'];
         $this->pdvPreviewFotoUrl = $result['preview_foto'];
-        $this->produtoNaoEncontradoCodigo = null;
 
         session(['erp.pdv.cupom' => $this->cupomItens]);
 
@@ -228,8 +253,8 @@ class PdvHotPath extends Component
         $this->cupomItens = is_array($stored) ? $stored : [];
     }
 
-    protected function delegateToParent(string $codigo): void
+    protected function delegateToParent(string $codigo, string $tipoCodigo = PdvCaixaRapidoBipService::TIPO_BARRAS): void
     {
-        $this->dispatch('erp-pdv-hot-delegate', codigo: $codigo);
+        $this->dispatch('erp-pdv-hot-delegate', codigo: $codigo, tipoCodigo: $tipoCodigo);
     }
 }

@@ -11,6 +11,7 @@ use App\Support\ContadorCloud\ContadorCloudPortalHookService;
 use App\Support\Erp\Nfce\NfceScvInconsistenteDesvinculoService;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Unitec\FiscalEngine\Dto\ConsultarNfceResponse;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
 
@@ -40,7 +41,13 @@ final class PdvNfceTransmissaoService
             throw new FiscalEngineException(VendaFiscalLock::MENSAGEM_OCUPADA);
         }
 
+        $travaBanco = null;
+
         try {
+            $travaBanco = $this->travarNoBanco((int) $nfce->id);
+            // Outro processo (F5 em outra estação ou o agendador) pode ter mudado a nota durante a espera.
+            $nfce->refresh();
+
             $vendaId = (int) (PdvVenda::query()->whereKey($nfce->pdv_venda_id)->value('venda_id') ?? 0);
 
             if ($vendaId <= 0) {
@@ -62,7 +69,43 @@ final class PdvNfceTransmissaoService
                 return $this->transmitirSemTrava($nfce, $empresa, $onProgress, $confirmacaoManualConflito539);
             });
         } finally {
+            $this->liberarNoBanco($travaBanco);
             $lockNfce->release();
+        }
+    }
+
+    /**
+     * Trava no MySQL/MariaDB: vale entre servidor e estações (o cache de arquivo é local de cada
+     * máquina), então F5 e agendador nunca transmitem a mesma NFC-e ao mesmo tempo.
+     */
+    private function travarNoBanco(int $nfceId): ?string
+    {
+        $conexao = DB::connection();
+
+        if (! in_array($conexao->getDriverName(), ['mysql', 'mariadb'], true)) {
+            return null;
+        }
+
+        $nome = 'unitec_nfce_'.substr(md5((string) $conexao->getDatabaseName()), 0, 8).'_'.$nfceId;
+        $obtida = (int) ($conexao->selectOne('SELECT GET_LOCK(?, ?) AS l', [$nome, VendaFiscalLock::ESPERA_SEGUNDOS])->l ?? 0);
+
+        if ($obtida !== 1) {
+            throw new FiscalEngineException(VendaFiscalLock::MENSAGEM_OCUPADA);
+        }
+
+        return $nome;
+    }
+
+    private function liberarNoBanco(?string $nome): void
+    {
+        if ($nome === null) {
+            return;
+        }
+
+        try {
+            DB::connection()->selectOne('SELECT RELEASE_LOCK(?) AS l', [$nome]);
+        } catch (\Throwable $e) {
+            report($e);
         }
     }
 

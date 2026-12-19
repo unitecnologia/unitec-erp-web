@@ -30,6 +30,25 @@ use Unitec\FiscalEngine\Util\CaBundleResolver;
  */
 final class PdvNfceEmissionService
 {
+    /**
+     * Espera máxima da autorização no fechamento do PDV. Esgotada depois do envio, a venda segue em
+     * contingência com novo número e a original é cancelada por substituição ou inutilizada em
+     * segundo plano (NfceSubstituicaoService). Configurável em `vendas_parametros.aguardar`.
+     */
+    public const LIMITE_ESPERA_PDV_SEGUNDOS = 7;
+
+    public const LIMITE_ESPERA_PDV_MAXIMO_SEGUNDOS = 30;
+
+    /** Valor vazio ou fora da faixa usa o padrão, para nunca travar o caixa nem forçar contingência. */
+    public static function limiteEsperaPdv(VendasParametro $parametros): int
+    {
+        $segundos = (int) ($parametros->aguardar ?? 0);
+
+        return $segundos >= self::LIMITE_ESPERA_PDV_SEGUNDOS && $segundos <= self::LIMITE_ESPERA_PDV_MAXIMO_SEGUNDOS
+            ? $segundos
+            : self::LIMITE_ESPERA_PDV_SEGUNDOS;
+    }
+
     public function __construct(
         private readonly PdvNfceFiscalPayloadBuilder $payloadBuilder = new PdvNfceFiscalPayloadBuilder(),
         private readonly FiscalEngine $engine = new FiscalEngine(),
@@ -41,6 +60,7 @@ final class PdvNfceEmissionService
      * @param  (callable(int, string): void)|null  $onProgress
      * @param  CarbonInterface|null  $dataEmissao  dhEmi; padrão = fechamento da venda
      * @param  bool  $permitirContingencia  false: SEFAZ indisponível vira erro (sem NFC-e offline)
+     * @param  int|null  $limiteEsperaSegundos  só o fechamento do PDV informa; esgotado = contingência
      */
     public function emitir(
         PdvVenda $venda,
@@ -50,6 +70,7 @@ final class PdvNfceEmissionService
         ?callable $onProgress = null,
         ?CarbonInterface $dataEmissao = null,
         bool $permitirContingencia = true,
+        ?int $limiteEsperaSegundos = null,
     ): PdvVendaNfce {
         CaBundleResolver::setProjectRoot(base_path());
 
@@ -81,7 +102,7 @@ final class PdvNfceEmissionService
             $prepared = $this->prepararAssinada->preparar($request);
             $nfce = $this->gravarAntesDoEnvio($registro, $venda, $empresa, $operacao, $request, $prepared, $parametros, $dataEmissao);
 
-            return $this->enviarRegistro($nfce, $empresa, $parametros, $onProgress, $permitirContingencia, $request->certificate);
+            return $this->enviarRegistro($nfce, $empresa, $parametros, $onProgress, $permitirContingencia, $request->certificate, $limiteEsperaSegundos);
         } catch (Throwable $exception) {
             $this->gravarPendenciaPreTransmissao(
                 $venda,
@@ -111,6 +132,7 @@ final class PdvNfceEmissionService
         ?callable $onProgress = null,
         bool $permitirContingencia = false,
         ?Certificate $certificate = null,
+        ?int $limiteEsperaSegundos = null,
     ): PdvVendaNfce {
         CaBundleResolver::setProjectRoot(base_path());
 
@@ -134,9 +156,10 @@ final class PdvNfceEmissionService
                 numero: (int) $nfce->numero,
                 serie: self::serieInt($nfce),
                 cNf: (int) ltrim((string) $nfce->cnf, '0'),
+                limiteEsperaSegundos: $limiteEsperaSegundos,
             );
         } catch (FiscalEngineException $exception) {
-            return $this->tratarFalhaEnvio($nfce, $empresa, $parametros, $certificate, $exception, $permitirContingencia);
+            return $this->tratarFalhaEnvio($nfce, $empresa, $parametros, $certificate, $exception, $permitirContingencia, $limiteEsperaSegundos);
         }
 
         FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_AUTORIZACAO, 'nfce');
@@ -683,6 +706,7 @@ final class PdvNfceEmissionService
         Certificate $certificate,
         FiscalEngineException $exception,
         bool $permitirContingencia,
+        ?int $limiteEsperaSegundos = null,
     ): PdvVendaNfce {
         if (filled($exception->sefazCodigo)) {
             return $this->tratarRejeicao($nfce, $empresa, $parametros, $certificate, $exception);
@@ -698,6 +722,17 @@ final class PdvNfceEmissionService
             $this->marcar($nfce, PdvVendaNfce::STATUS_PENDENTE, 'SEFAZ indisponível, NFC-e não enviada ('.$falha.'). Transmita novamente (F5).');
 
             throw $exception;
+        }
+
+        // Fechamento do PDV sem resposta no limite: não consulta agora (a consulta também esperaria a SEFAZ).
+        // A original pode ser autorizada depois, então a contingência impressa recebe outro número.
+        if ($permitirContingencia && $limiteEsperaSegundos !== null && NfceFiscalComunicacao::tempoEsgotado($exception)) {
+            return $this->substituirPorContingencia(
+                $nfce,
+                $empresa,
+                $parametros,
+                'SEFAZ sem resposta em '.$limiteEsperaSegundos.' s: '.$falha,
+            );
         }
 
         // Timeout/resposta inválida: a SEFAZ pode ter autorizado. Consulta antes de decidir.
@@ -1149,6 +1184,46 @@ final class PdvNfceEmissionService
             registro: $nfce,
             serieNfce: self::serieInt($nfce),
         );
+    }
+
+    /**
+     * Original enviada sem resposta: contingência com novo número para a venda (é a chave impressa)
+     * e a original registrada para regularização em segundo plano (NfceSubstituicaoService).
+     */
+    private function substituirPorContingencia(
+        PdvVendaNfce $nfce,
+        Empresa $empresa,
+        VendasParametro $parametros,
+        string $motivo,
+    ): PdvVendaNfce {
+        $nfce->loadMissing('pdvVenda');
+        $venda = $nfce->pdvVenda;
+
+        if (! $venda instanceof PdvVenda) {
+            throw new FiscalEngineException('NFC-e sem venda vinculada para contingência.');
+        }
+
+        $original = [
+            'chave' => (string) $nfce->chave,
+            'serie' => self::serieInt($nfce),
+            'numero' => (int) $nfce->numero,
+            'ambiente' => (int) $nfce->ambiente,
+            'xml' => (string) $nfce->xml,
+        ];
+
+        $substituta = $this->emitirContingencia(
+            venda: $venda,
+            empresa: $empresa,
+            parametros: $parametros,
+            operacao: (string) $nfce->operacao,
+            motivoContingencia: NfceContingenciaJustificativa::normalize($motivo),
+            registro: $nfce,
+            serieNfce: $original['serie'],
+        );
+
+        NfceSubstituicaoService::registrar($substituta, $original);
+
+        return $substituta;
     }
 
     private function marcar(PdvVendaNfce $nfce, string $status, string $motivo): void
