@@ -419,6 +419,24 @@ if ($balancaTeste) {
     throw 'Pacote contaminado: emulador de balanca (DEV) encontrado no staging'
 }
 
+# SQLite local do DEV e ZIP avulso na raiz. gateway-deps.zip fica em services/, nao na raiz.
+$sqliteHit = @(Get-ChildItem -LiteralPath $StagingDir -Recurse -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like '*.sqlite*' })
+if ($sqliteHit.Count -gt 0) {
+    throw ("Pacote contaminado: banco SQLite local do DEV (" + (($sqliteHit | Select-Object -First 5 | ForEach-Object { $_.FullName.Substring($StagingDir.Length).TrimStart('\') }) -join ', ') + ')')
+}
+$rootZipHit = @(Get-ChildItem -LiteralPath $StagingDir -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -eq '.zip' })
+if ($rootZipHit.Count -gt 0) {
+    throw ("Pacote contaminado: ZIP avulso na raiz (" + (($rootZipHit | ForEach-Object Name) -join ', ') + ')')
+}
+$gatewayDepsZip = Join-Path $StagingDir 'services\erp-whatsapp-gateway\gateway-deps.zip'
+if (Test-Path (Join-Path $StagingDir 'services\erp-whatsapp-gateway\index.js')) {
+    if (-not (Test-Path -LiteralPath $gatewayDepsZip)) {
+        throw 'Pacote incompleto: services/erp-whatsapp-gateway/gateway-deps.zip ausente.'
+    }
+}
+
 Remove-PublicStorageLink -Root $StagingDir
 
 if (-not (Test-Path (Join-Path $StagingDir 'artisan'))) {

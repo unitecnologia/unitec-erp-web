@@ -4068,6 +4068,12 @@ function Copy-UnitecProjectTree {
         $projectArgs += 'certificado.pfx'
         $projectArgs += 'empresa_unitec.json'
         $projectArgs += 'consolidar-boleto-formas-heidisql.sql'
+        # Bancos SQLite locais do DEV (o ERP do cliente usa MySQL/MariaDB).
+        $projectArgs += '*.sqlite'
+        $projectArgs += '*.sqlite3'
+        $projectArgs += '*.sqlite-journal'
+        $projectArgs += '*.sqlite-wal'
+        $projectArgs += '*.sqlite-shm'
     }
 
     if (-not $Quiet) {
@@ -4141,8 +4147,15 @@ function Copy-UnitecProjectTree {
                 $_.Name -like 'Gerar Staging*.bat' -or
                 $_.Name -like 'Publicar Update*.bat' -or
                 $_.Name -like '.env*.local*' -or
-                $_.Name -like 'Balanca Teste*.exe'
+                $_.Name -like 'Balanca Teste*.exe' -or
+                $_.Name -like '*.zip' -or
+                $_.Name -like '*.sqlite*'
             } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+
+        # SQLite local do DEV em qualquer pasta do staging (nao vai ao cliente).
+        Get-ChildItem -Path $targetFull -Recurse -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like '*.sqlite*' } |
             Remove-Item -Force -ErrorAction SilentlyContinue
 
         # Device Service: remove src/tests (e dist, se nao foi pedido neste release).
