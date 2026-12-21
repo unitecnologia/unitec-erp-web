@@ -87,7 +87,9 @@ trait ManagesCaixaLivroMovimentoModal
             return null;
         }
 
-        return app(CaixaLivroMovimentoService::class)->movimentoAberto($empresaId, $contaId);
+        $mov = \App\Support\Erp\Financeiro\CaixaLivroAberturaDisplay::movimentoReferenciaNaConta($contaId, $empresaId);
+
+        return $mov && $mov->isAberto() ? $mov : null;
     }
 
     /**

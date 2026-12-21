@@ -116,21 +116,93 @@ final class CaixaListAgrupamentoVisual
             $contagemPagina[$chave] = ($contagemPagina[$chave] ?? 0) + 1;
         }
 
+        $candidatas = [];
+        foreach ($contagemPagina as $chave => $naPagina) {
+            if ($naPagina >= 2) {
+                $candidatas[$chave] = $naPagina;
+            }
+        }
+
+        if ($candidatas === []) {
+            return [];
+        }
+
+        $totais = self::contarChavesNoEscopo($scopedQuery, array_keys($candidatas));
         $completas = [];
 
-        foreach ($contagemPagina as $chave => $naPagina) {
-            if ($naPagina < 2) {
-                continue;
-            }
-
-            $total = self::contarNoEscopo($scopedQuery, $chave);
-
-            if ($total === $naPagina) {
+        foreach ($candidatas as $chave => $naPagina) {
+            if (($totais[$chave] ?? 0) === $naPagina) {
                 $completas[$chave] = true;
             }
         }
 
         return $completas;
+    }
+
+    /**
+     * Uma leitura do escopo para todas as chaves candidatas da página.
+     *
+     * @param  list<string>  $chaves
+     * @return array<string, int>
+     */
+    private static function contarChavesNoEscopo(Builder $scopedQuery, array $chaves): array
+    {
+        $query = $scopedQuery->clone();
+        $query->where('historico', 'not like', 'ESTORNO%');
+        $query->where(function (Builder $outer) use ($chaves): void {
+            foreach ($chaves as $chave) {
+                $outer->orWhere(function (Builder $inner) use ($chave): void {
+                    self::aplicarFiltroChave($inner, $chave);
+                });
+            }
+        });
+
+        $totais = array_fill_keys($chaves, 0);
+
+        foreach ($query->get() as $row) {
+            if (! $row instanceof CaixaLancamento) {
+                continue;
+            }
+
+            $chave = self::chaveGrupo($row);
+            if ($chave !== null && array_key_exists($chave, $totais)) {
+                $totais[$chave]++;
+            }
+        }
+
+        return $totais;
+    }
+
+    private static function aplicarFiltroChave(Builder $query, string $chave): void
+    {
+        $partes = explode(':', $chave, 3);
+        if (count($partes) !== 3) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        [$tipo, $contaIdRaw, $ref] = $partes;
+        $contaId = (int) $contaIdRaw;
+
+        if ($contaId > 0) {
+            $query->where('caixa_conta_id', $contaId);
+        }
+
+        match ($tipo) {
+            'os' => $query->where('documento', 'OS-'.$ref),
+            'fv' => $query->where(function (Builder $q) use ($ref): void {
+                $q->where('documento', 'FV-'.$ref)
+                    ->orWhere('documento', 'like', 'FV-'.$ref.'/%');
+            }),
+            'pdv' => $query
+                ->where('pdv_sessao_id', $contaId)
+                ->where(function (Builder $q) use ($ref): void {
+                    $q->where('documento', $ref)
+                        ->orWhere('historico', 'like', 'VENDA PDV #'.$ref.'%');
+                }),
+            default => $query->whereRaw('1 = 0'),
+        };
     }
 
     /**
@@ -202,29 +274,10 @@ final class CaixaListAgrupamentoVisual
         [$tipo, $contaIdRaw, $ref] = $partes;
         $contaId = (int) $contaIdRaw;
         $query = $scopedQuery->clone();
-
-        if ($contaId > 0) {
-            $query->where('caixa_conta_id', $contaId);
-        }
-
         $query->where('historico', 'not like', 'ESTORNO%');
+        self::aplicarFiltroChave($query, $chave);
 
-        return match ($tipo) {
-            'os' => $query->where('documento', 'OS-'.$ref)->count(),
-            'fv' => $query->where(function (Builder $q) use ($ref): void {
-                $q->where('documento', 'FV-'.$ref)
-                    ->orWhere('documento', 'like', 'FV-'.$ref.'/%');
-            })->count(),
-            // pdv:{sessaoId}:{vendaRef} — sessão + venda, não só a sessão.
-            'pdv' => $query
-                ->where('pdv_sessao_id', $contaId)
-                ->where(function (Builder $q) use ($ref): void {
-                    $q->where('documento', $ref)
-                        ->orWhere('historico', 'like', 'VENDA PDV #'.$ref.'%');
-                })
-                ->count(),
-            default => 0,
-        };
+        return $query->count();
     }
 
     /**

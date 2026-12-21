@@ -55,6 +55,7 @@ class ErpPageAssets
         'ajusta-precos' => ['css/erp-estoque-menus.css', 'css/erp-ajusta-precos.css'],
         'impressao-etiquetas-novo' => ['css/erp-estoque-menus.css'],
         'zera-estoque-negativo' => ['css/erp-estoque-menus.css', 'css/erp-zera-estoque.css'],
+        'sessoes-pdv-abandonadas' => ['css/erp-form-ui.css', 'css/erp-pdv-sessoes-abandonadas.css'],
         'fabricar-produto' => ['css/erp-list-ui.css', 'css/erp-form-ui.css', 'css/erp-fabricar-produto.css'],
         'estoque-transferencias' => ['css/erp-estoque-menus.css'],
         'outras-saidas-movimento' => ['css/erp-os-form.css', 'css/erp-mov-saidas.css'],

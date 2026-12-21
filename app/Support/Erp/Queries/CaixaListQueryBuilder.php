@@ -5,8 +5,8 @@ namespace App\Support\Erp\Queries;
 use App\Models\CaixaLancamento;
 use App\Support\Erp\ContaReceberPedidoExibicao;
 use App\Support\Erp\ErpContext;
+use App\Support\Erp\ErpSchema;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Schema;
 
 class CaixaListQueryBuilder
 {
@@ -24,6 +24,11 @@ class CaixaListQueryBuilder
     ) {}
 
     private ?bool $contaPdv = null;
+
+    /** @var array{entrada: float, saida: float}|null */
+    private ?array $totaisFiltradosMemo = null;
+
+    private ?float $saldoAnteriorMemo = null;
 
     public function buildForList(): Builder
     {
@@ -64,24 +69,115 @@ class CaixaListQueryBuilder
 
     public function sumEntradaFiltered(): float
     {
-        return (float) $this->buildFilteredQuery()->sum('entrada');
+        return $this->totaisFiltrados()['entrada'];
     }
 
     public function sumSaidaFiltered(): float
     {
-        return (float) $this->buildFilteredQuery()->sum('saida');
+        return $this->totaisFiltrados()['saida'];
+    }
+
+    /**
+     * Entrada e saída do período/filtros em um único passe.
+     *
+     * @return array{entrada: float, saida: float}
+     */
+    public function totaisFiltrados(): array
+    {
+        if ($this->totaisFiltradosMemo !== null) {
+            return $this->totaisFiltradosMemo;
+        }
+
+        $row = $this->buildFilteredQuery()
+            ->selectRaw('COALESCE(SUM(entrada), 0) as total_entrada, COALESCE(SUM(saida), 0) as total_saida')
+            ->first();
+
+        return $this->totaisFiltradosMemo = [
+            'entrada' => (float) ($row->total_entrada ?? 0),
+            'saida' => (float) ($row->total_saida ?? 0),
+        ];
     }
 
     public function sumSaldoAnterior(): float
     {
-        if (! filled($this->periodoDeApplied)) {
-            return 0.0;
+        if ($this->saldoAnteriorMemo !== null) {
+            return $this->saldoAnteriorMemo;
         }
 
-        $query = $this->buildBaseScopeQuery()
-            ->whereDate('emissao', '<', $this->periodoDeApplied);
+        if (! filled($this->periodoDeApplied)) {
+            return $this->saldoAnteriorMemo = 0.0;
+        }
 
-        return (float) $query->sum('entrada') - (float) $query->sum('saida');
+        $row = $this->buildBaseScopeQuery()
+            ->whereDate('emissao', '<', $this->periodoDeApplied)
+            ->selectRaw('COALESCE(SUM(entrada), 0) - COALESCE(SUM(saida), 0) as saldo')
+            ->first();
+
+        return $this->saldoAnteriorMemo = (float) ($row->saldo ?? 0);
+    }
+
+    /**
+     * Totais do período e saldo anterior. Sem busca local, um único passe na conta.
+     * Saldo anterior continua sem o Localizar, como antes.
+     *
+     * @return array{entrada: float, saida: float, saldo_anterior: float}
+     */
+    public function totaisComSaldoAnterior(): array
+    {
+        $temBusca = filled($this->localSearch)
+            || ($this->searchColumn2 !== '' && $this->searchColumn2 !== $this->searchColumn && filled($this->localSearch2));
+
+        if ($temBusca || ! filled($this->periodoDeApplied)) {
+            $totais = $this->totaisFiltrados();
+
+            return [
+                'entrada' => $totais['entrada'],
+                'saida' => $totais['saida'],
+                'saldo_anterior' => $this->sumSaldoAnterior(),
+            ];
+        }
+
+        $de = $this->periodoDeApplied;
+        $ate = $this->periodoAteApplied;
+        $query = $this->buildBaseScopeQuery();
+
+        $query->where(function (Builder $periodoOuAnterior) use ($de, $ate): void {
+            $periodoOuAnterior->whereDate('emissao', '<', $de)
+                ->orWhere(function (Builder $periodo) use ($de, $ate): void {
+                    $periodo->whereDate('emissao', '>=', $de);
+                    if (filled($ate)) {
+                        $periodo->whereDate('emissao', '<=', $ate);
+                    }
+                });
+        });
+
+        $periodoEntrada = 'date(`emissao`) >= ?';
+        $bindings = [$de];
+        if (filled($ate)) {
+            $periodoEntrada .= ' and date(`emissao`) <= ?';
+            $bindings[] = $ate;
+        }
+
+        $row = $query
+            ->selectRaw(
+                'COALESCE(SUM(CASE WHEN '.$periodoEntrada.' THEN entrada ELSE 0 END), 0) as total_entrada, '
+                .'COALESCE(SUM(CASE WHEN '.$periodoEntrada.' THEN saida ELSE 0 END), 0) as total_saida, '
+                .'COALESCE(SUM(CASE WHEN date(`emissao`) < ? THEN COALESCE(entrada, 0) - COALESCE(saida, 0) ELSE 0 END), 0) as saldo_anterior',
+                [...$bindings, ...$bindings, $de],
+            )
+            ->first();
+
+        $this->totaisFiltradosMemo = [
+            'entrada' => (float) ($row->total_entrada ?? 0),
+            'saida' => (float) ($row->total_saida ?? 0),
+        ];
+        $this->saldoAnteriorMemo = (float) ($row->saldo_anterior ?? 0);
+
+        return [
+            'entrada' => $this->totaisFiltradosMemo['entrada'],
+            'saida' => $this->totaisFiltradosMemo['saida'],
+            'saldo_anterior' => $this->saldoAnteriorMemo,
+        ];
     }
 
     /**
@@ -172,7 +268,7 @@ class CaixaListQueryBuilder
     {
         $empresaId = ErpContext::currentEmpresaId();
 
-        if (! $empresaId || ! Schema::hasColumn((new CaixaLancamento)->getTable(), 'empresa_id')) {
+        if (! $empresaId || ! ErpSchema::hasColumn((new CaixaLancamento)->getTable(), 'empresa_id')) {
             return;
         }
 

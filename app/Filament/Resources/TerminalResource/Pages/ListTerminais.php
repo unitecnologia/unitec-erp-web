@@ -9,6 +9,7 @@ use App\Filament\Resources\TerminalResource\Pages\Concerns\ManagesTerminalMaster
 use App\Models\Terminal;
 use App\Support\Erp\ErpScreen;
 use App\Support\Erp\License\DeviceLicenseService;
+use App\Support\Erp\Pdv\PdvTerminalCaixaAberto;
 use App\Support\Erp\Pdv\TerminalResolver;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
@@ -18,6 +19,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 
 class ListTerminais extends ListRecords
 {
@@ -176,6 +178,46 @@ class ListTerminais extends ListRecords
             return;
         }
 
+        $caixaAberto = app(PdvTerminalCaixaAberto::class);
+        $excluido = false;
+        $bloqueio = null;
+
+        DB::transaction(function () use ($terminal, $caixaAberto, &$excluido, &$bloqueio): void {
+            $travado = Terminal::query()->whereKey($terminal->id)->lockForUpdate()->first();
+
+            if (! $travado) {
+                return;
+            }
+
+            if ($caixaAberto->existe((int) $travado->id)) {
+                $bloqueio = $caixaAberto->mensagem($travado, 'excluir o terminal');
+
+                return;
+            }
+
+            $devices = app(DeviceLicenseService::class);
+            if ($devices->isPdvOfflineTerminal($travado)) {
+                $devices->releasePdvOfflineTerminalBeforeDelete($travado);
+            }
+
+            $travado->delete();
+            $excluido = true;
+        });
+
+        if ($bloqueio !== null) {
+            Notification::make()
+                ->title('Não é possível excluir este terminal.')
+                ->body($bloqueio)
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        if (! $excluido) {
+            return;
+        }
+
         if ((int) session('erp.terminal_id') === (int) $terminal->id) {
             TerminalResolver::make()->forget();
         }
@@ -183,11 +225,6 @@ class ListTerminais extends ListRecords
         $devices = app(DeviceLicenseService::class);
         $isPdvTerminal = $devices->isPdvOfflineTerminal($terminal);
 
-        if ($isPdvTerminal) {
-            $devices->releasePdvOfflineTerminalBeforeDelete($terminal);
-        }
-
-        $terminal->delete();
         $this->afterTerminalDeleted();
 
         $notification = Notification::make()

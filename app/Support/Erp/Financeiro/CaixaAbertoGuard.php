@@ -156,6 +156,43 @@ final class CaixaAbertoGuard
             ->count();
     }
 
+    public function mensagemSessoesPdvAbertas(int $empresaId, ?int $quantidade = null): string
+    {
+        $sessoes = PdvCaixaSessao::query()
+            ->with(['terminal:id,nome', 'user:id,name', 'caixaConta:id,nome'])
+            ->where('empresa_id', $empresaId)
+            ->whereNull('fechado_em')
+            ->orderBy('id')
+            ->get(['id', 'user_id', 'terminal_id', 'caixa_conta_id']);
+
+        $qtd = $quantidade ?? $sessoes->count();
+        $partes = $sessoes->map(function (PdvCaixaSessao $sessao): string {
+            $terminal = trim((string) ($sessao->terminal?->nome ?? ''));
+            if ($terminal === '') {
+                $terminal = ((int) ($sessao->terminal_id ?? 0) > 0)
+                    ? 'terminal '.$sessao->terminal_id.' (excluído)'
+                    : 'sem terminal';
+            }
+            $usuario = trim((string) ($sessao->user?->name ?? '')) ?: 'usuário '.$sessao->user_id;
+            $conta = trim((string) ($sessao->caixaConta?->nome ?? ''));
+            $linha = $terminal.' · sessão #'.$sessao->id.' · '.$usuario;
+            if ($conta !== '') {
+                $linha .= ' · '.$conta;
+            }
+
+            return $linha;
+        })->implode('; ');
+
+        $texto = 'Não é possível fechar o CAIXA GERAL enquanto houver '
+            .$qtd.' sessão(ões) PDV aberta(s) nesta empresa';
+
+        if ($partes !== '') {
+            $texto .= ': '.$partes;
+        }
+
+        return $texto.'. Feche o PDV (F2) no terminal correspondente. O administrador pode encerrar pela retaguarda em Financeiro → Sessões PDV Abertas.';
+    }
+
     /**
      * Impede fechar o CAIXA GERAL enquanto houver PDV operacional aberto na empresa.
      */
@@ -167,10 +204,7 @@ final class CaixaAbertoGuard
 
         $abertas = $this->sessoesPdvAbertas($empresaId);
         if ($abertas > 0) {
-            throw new InvalidArgumentException(
-                'Não é possível fechar o CAIXA GERAL enquanto houver '
-                .$abertas.' sessão(ões) PDV aberta(s) nesta empresa. Feche o PDV (F2) antes.'
-            );
+            throw new InvalidArgumentException($this->mensagemSessoesPdvAbertas($empresaId, $abertas));
         }
     }
 }

@@ -582,7 +582,7 @@ final class AtualizacaoApplyService
             RecursiveIteratorIterator::LEAVES_ONLY
         );
 
-        /** @var list<array{item: SplFileInfo, relative: string}> $files */
+        /** @var list<array{source: string, relative: string}> $files */
         $files = [];
 
         /** @var SplFileInfo $item */
@@ -608,6 +608,11 @@ final class AtualizacaoApplyService
                 continue;
             }
 
+            // Residuo de cache do Windows (nao e dependencia do ERP).
+            if ($relative === 'public/%SystemDrive%' || str_starts_with($relative, 'public/%SystemDrive%/')) {
+                continue;
+            }
+
             // Nunca copiar cache de bootstrap do pacote (packages.php com Pail etc.).
             if (str_starts_with($relative, 'bootstrap/cache/') && str_ends_with($relative, '.php')) {
                 continue;
@@ -619,11 +624,13 @@ final class AtualizacaoApplyService
                 continue;
             }
 
-            $files[] = ['item' => $item, 'relative' => $relative];
+            $files[] = ['source' => $full, 'relative' => $relative];
         }
 
         $total = count($files);
         $step = max(1, (int) ceil(max(1, $total) / 100));
+        $copied = 0;
+        $skipped = 0;
 
         self::writeProgress($targetRoot, [
             'state' => 'copying',
@@ -634,17 +641,21 @@ final class AtualizacaoApplyService
         ]);
 
         foreach ($files as $index => $entry) {
-            $item = $entry['item'];
             $relative = $entry['relative'];
-            $full = $item->getPathname();
+            $full = $entry['source'];
             $relativeDest = GatewayUpdateLayout::devePreservarCodigoVivo($relative, $targetRoot)
                 ? GatewayUpdateLayout::incomingRelative(basename($relative))
                 : $relative;
             $dest = $targetRoot.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relativeDest);
 
-            File::ensureDirectoryExists(dirname($dest));
-            if (! @copy($full, $dest)) {
-                throw new RuntimeException('Falha ao copiar: '.$relative);
+            if ($this->arquivoDestinoIdentico($full, $dest)) {
+                $skipped++;
+            } else {
+                File::ensureDirectoryExists(dirname($dest));
+                if (! @copy($full, $dest)) {
+                    throw new RuntimeException('Falha ao copiar: '.$relative);
+                }
+                $copied++;
             }
 
             $done = $index + 1;
@@ -659,6 +670,84 @@ final class AtualizacaoApplyService
                 ]);
             }
         }
+
+        AtualizacaoLog::line(
+            'Copia',
+            'comparados='.$total.' copiados='.$copied.' iguais='.$skipped,
+            $targetRoot,
+        );
+    }
+
+    /**
+     * Destino so e poupado quando tamanho e conteudo batem com a origem.
+     * Arquivo ausente, truncado ou corrompido volta a ser copiado.
+     * Arquivo pequeno e lido de uma vez; arquivo grande e comparado em blocos de 1 MiB.
+     */
+    private function arquivoDestinoIdentico(string $origem, string $destino): bool
+    {
+        clearstatcache(false, $origem);
+        clearstatcache(false, $destino);
+
+        if (! is_file($origem) || ! is_file($destino)) {
+            return false;
+        }
+
+        $tamanhoOrigem = @filesize($origem);
+        $tamanhoDestino = @filesize($destino);
+        if ($tamanhoOrigem === false || $tamanhoDestino === false || $tamanhoOrigem !== $tamanhoDestino) {
+            return false;
+        }
+
+        if ($tamanhoOrigem === 0) {
+            return true;
+        }
+
+        // Arquivos pequenos (a maioria do vendor): uma leitura, sem buffer extra.
+        if ($tamanhoOrigem <= 65536) {
+            $conteudoOrigem = @file_get_contents($origem);
+            $conteudoDestino = @file_get_contents($destino);
+
+            return $conteudoOrigem !== false
+                && $conteudoDestino !== false
+                && $conteudoOrigem === $conteudoDestino;
+        }
+
+        $origemHandle = @fopen($origem, 'rb');
+        $destinoHandle = @fopen($destino, 'rb');
+        if ($origemHandle === false || $destinoHandle === false) {
+            if (is_resource($origemHandle)) {
+                fclose($origemHandle);
+            }
+            if (is_resource($destinoHandle)) {
+                fclose($destinoHandle);
+            }
+
+            return false;
+        }
+
+        $iguais = true;
+        try {
+            while (true) {
+                $blocoOrigem = fread($origemHandle, 1048576);
+                $blocoDestino = fread($destinoHandle, 1048576);
+                if ($blocoOrigem === false || $blocoDestino === false) {
+                    $iguais = false;
+                    break;
+                }
+                if ($blocoOrigem !== $blocoDestino) {
+                    $iguais = false;
+                    break;
+                }
+                if ($blocoOrigem === '') {
+                    break;
+                }
+            }
+        } finally {
+            fclose($origemHandle);
+            fclose($destinoHandle);
+        }
+
+        return $iguais;
     }
 
     private static function progressPath(?string $appPath = null): string
@@ -1580,6 +1669,10 @@ final class AtualizacaoApplyService
             if ($item->isDir()) {
                 File::ensureDirectoryExists($dest);
 
+                continue;
+            }
+
+            if ($this->arquivoDestinoIdentico($item->getPathname(), $dest)) {
                 continue;
             }
 

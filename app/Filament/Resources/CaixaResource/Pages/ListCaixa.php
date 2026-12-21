@@ -218,28 +218,53 @@ class ListCaixa extends ListRecords
         return $options;
     }
 
+    /** @var array{saldo_anterior: float, entrada: float, saida: float, saldo_atual: float}|null */
+    private ?array $caixaTotaisListaMemo = null;
+
     #[Computed]
     public function saldoAnterior(): float
     {
-        return $this->listQueryBuilder()->sumSaldoAnterior();
+        return $this->caixaTotaisLista()['saldo_anterior'];
     }
 
     #[Computed]
     public function totalEntrada(): float
     {
-        return $this->listQueryBuilder()->sumEntradaFiltered();
+        return $this->caixaTotaisLista()['entrada'];
     }
 
     #[Computed]
     public function totalSaida(): float
     {
-        return $this->listQueryBuilder()->sumSaidaFiltered();
+        return $this->caixaTotaisLista()['saida'];
     }
 
     #[Computed]
     public function saldoAtual(): float
     {
-        return $this->saldoAnterior + $this->totalEntrada - $this->totalSaida;
+        return $this->caixaTotaisLista()['saldo_atual'];
+    }
+
+    /**
+     * Totais da conta/filtros atuais. Recalcula a cada request; memo só evita repetir no mesmo ciclo.
+     *
+     * @return array{saldo_anterior: float, entrada: float, saida: float, saldo_atual: float}
+     */
+    protected function caixaTotaisLista(): array
+    {
+        if ($this->caixaTotaisListaMemo !== null) {
+            return $this->caixaTotaisListaMemo;
+        }
+
+        $totais = $this->listQueryBuilder()->totaisComSaldoAnterior();
+        $saldoAnterior = $totais['saldo_anterior'];
+
+        return $this->caixaTotaisListaMemo = [
+            'saldo_anterior' => $saldoAnterior,
+            'entrada' => $totais['entrada'],
+            'saida' => $totais['saida'],
+            'saldo_atual' => $saldoAnterior + $totais['entrada'] - $totais['saida'],
+        ];
     }
 
     /**
@@ -292,10 +317,12 @@ class ListCaixa extends ListRecords
             ];
         }
 
+        $totais = $this->caixaTotaisLista();
+
         return CaixaLivroAberturaDisplay::metricasRodape(
             $contaId,
-            $this->totalEntrada,
-            $this->totalSaida,
+            $totais['entrada'],
+            $totais['saida'],
             $saldoFin,
             $empresaId > 0 ? $empresaId : null,
         );
@@ -713,9 +740,25 @@ class ListCaixa extends ListRecords
             return;
         }
 
+        $existente = null;
+        if ($this->caixaFormLancamentoId) {
+            $existente = CaixaLancamento::query()
+                ->whereKey($this->caixaFormLancamentoId)
+                ->first(['id', 'created_at', 'emissao', 'caixa_conta_id', 'empresa_id']);
+        }
+
         try {
-            app(CaixaLivroMovimentoService::class)->assertPodeOperarConta($contaId);
-            app(CaixaLivroMovimentoService::class)->assertPodeMutarLancamento($contaId, $emissao);
+            $movSvc = app(CaixaLivroMovimentoService::class);
+            if ($existente) {
+                $movSvc->assertPodeMutarLancamento(
+                    (int) $existente->caixa_conta_id,
+                    optional($existente->emissao)?->toDateString() ?? $emissao,
+                    $existente->empresa_id ? (int) $existente->empresa_id : null,
+                    $existente->created_at,
+                );
+            }
+            $movSvc->assertPodeOperarConta($contaId);
+            $movSvc->assertPodeMutarLancamento($contaId, $emissao);
         } catch (\InvalidArgumentException $e) {
             $this->caixaFormAlert = $e->getMessage();
 
@@ -820,6 +863,23 @@ class ListCaixa extends ListRecords
             return;
         }
 
+        try {
+            app(CaixaLivroMovimentoService::class)->assertPodeMutarLancamento(
+                (int) $lancamento->caixa_conta_id,
+                optional($lancamento->emissao)?->toDateString() ?? now()->toDateString(),
+                $lancamento->empresa_id ? (int) $lancamento->empresa_id : null,
+                $lancamento->created_at,
+            );
+        } catch (\InvalidArgumentException $e) {
+            Notification::make()
+                ->title('Período fechado')
+                ->body($e->getMessage())
+                ->warning()
+                ->send();
+
+            return;
+        }
+
         $this->caixaFormLancamentoId = $lancamento->id;
         $this->caixaForm = [
             'emissao' => $lancamento->emissao?->format('Y-m-d') ?? now()->toDateString(),
@@ -900,10 +960,7 @@ class ListCaixa extends ListRecords
         $lancamento = CaixaLancamento::query()->find($recordId);
         if ($lancamento && CaixaTransferencia::isLancamentoTransferencia($lancamento)) {
             try {
-                app(CaixaLivroMovimentoService::class)->assertPodeMutarLancamento(
-                    (int) $lancamento->caixa_conta_id,
-                    optional($lancamento->emissao)?->toDateString() ?? now()->toDateString(),
-                );
+                $this->assertParTransferenciaMutavel((string) $lancamento->documento, $lancamento);
             } catch (\InvalidArgumentException $e) {
                 $this->caixaAttentionMessage = $e->getMessage();
 
@@ -926,6 +983,8 @@ class ListCaixa extends ListRecords
             app(CaixaLivroMovimentoService::class)->assertPodeMutarLancamento(
                 (int) $lancamento->caixa_conta_id,
                 optional($lancamento->emissao)?->toDateString() ?? now()->toDateString(),
+                $lancamento->empresa_id ? (int) $lancamento->empresa_id : null,
+                $lancamento->created_at,
             );
         } catch (\InvalidArgumentException $e) {
             $this->caixaAttentionMessage = $e->getMessage();
@@ -941,6 +1000,34 @@ class ListCaixa extends ListRecords
     {
         $this->caixaDeleteConfirmOpen = false;
         $this->caixaDeleteConfirmId = null;
+    }
+
+    /**
+     * Edição/exclusão de transferência: cada lado usa a janela de created_at da própria conta.
+     */
+    protected function assertParTransferenciaMutavel(string $documento, ?CaixaLancamento $referencia = null): void
+    {
+        $empresaId = (int) (ErpContext::currentEmpresaId() ?? 0);
+        $pares = CaixaLancamento::query()
+            ->where('documento', $documento)
+            ->when($empresaId > 0, fn ($q) => $q->where(function ($w) use ($empresaId): void {
+                $w->where('empresa_id', $empresaId)->orWhereNull('empresa_id');
+            }))
+            ->get();
+
+        if ($pares->isEmpty() && $referencia) {
+            $pares = collect([$referencia]);
+        }
+
+        $svc = app(CaixaLivroMovimentoService::class);
+        foreach ($pares as $par) {
+            $svc->assertPodeMutarLancamento(
+                (int) $par->caixa_conta_id,
+                optional($par->emissao)?->toDateString() ?? now()->toDateString(),
+                $par->empresa_id ? (int) $par->empresa_id : null,
+                $par->created_at,
+            );
+        }
     }
 
     public function closeCaixaAttention(): void
@@ -992,6 +1079,23 @@ class ListCaixa extends ListRecords
         if (! $lancamento) {
             Notification::make()
                 ->title('Lançamento não encontrado ou não é manual.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        try {
+            app(CaixaLivroMovimentoService::class)->assertPodeMutarLancamento(
+                (int) $lancamento->caixa_conta_id,
+                optional($lancamento->emissao)?->toDateString() ?? now()->toDateString(),
+                $lancamento->empresa_id ? (int) $lancamento->empresa_id : null,
+                $lancamento->created_at,
+            );
+        } catch (\InvalidArgumentException $e) {
+            Notification::make()
+                ->title('Período fechado')
+                ->body($e->getMessage())
                 ->warning()
                 ->send();
 
@@ -1063,13 +1167,13 @@ class ListCaixa extends ListRecords
 
     protected function pushCaixaListRefresh(bool $resetSort = false, bool $renderPage = false): void
     {
-        $builder = $this->listQueryBuilder();
         $this->searchSignatureApplied = $this->searchSignature();
-        $saldoAnterior = $builder->sumSaldoAnterior();
-        $totalEntrada = $builder->sumEntradaFiltered();
-        $totalSaida = $builder->sumSaidaFiltered();
-        $saldoAtual = $saldoAnterior + $totalEntrada - $totalSaida;
+        $this->caixaTotaisListaMemo = null;
         unset(
+            $this->saldoAnterior,
+            $this->totalEntrada,
+            $this->totalSaida,
+            $this->saldoAtual,
             $this->caixaRodape,
             $this->caixaMeiosResumo,
             $this->caixaStatusBanner,
@@ -1078,6 +1182,12 @@ class ListCaixa extends ListRecords
             $this->caixaF8PodeUsar,
             $this->caixaContaPdvSomenteConsulta,
         );
+
+        $totaisLista = $this->caixaTotaisLista();
+        $saldoAnterior = $totaisLista['saldo_anterior'];
+        $totalEntrada = $totaisLista['entrada'];
+        $totalSaida = $totaisLista['saida'];
+        $saldoAtual = $totaisLista['saldo_atual'];
 
         $this->dispatch(
             'erp-caixa-list-refresh',
@@ -1202,39 +1312,73 @@ class ListCaixa extends ListRecords
         float $saldoAtual,
         array $rodape = [],
     ): void {
-        if (! empty($rodape['tem_movimento'])) {
-            $this->js(sprintf(
-                '(() => {
-                    const items = document.querySelectorAll(".erp-caixa__summary-value");
-                    if (items[0]) items[0].textContent = %s;
-                    if (items[1]) items[1].textContent = %s;
-                    if (items[2]) items[2].textContent = %s;
-                    if (items[3]) items[3].textContent = %s;
-                    if (items[4]) items[4].textContent = %s;
-                })()',
-                json_encode(number_format((float) $rodape['troco_inicial'], 2, ',', '.'), JSON_UNESCAPED_UNICODE),
-                json_encode(number_format((float) $rodape['entradas'], 2, ',', '.'), JSON_UNESCAPED_UNICODE),
-                json_encode(number_format((float) $rodape['saidas'], 2, ',', '.'), JSON_UNESCAPED_UNICODE),
-                json_encode(number_format((float) $rodape['saldo_movimento'], 2, ',', '.'), JSON_UNESCAPED_UNICODE),
-                json_encode(number_format((float) $rodape['saldo_financeiro'], 2, ',', '.'), JSON_UNESCAPED_UNICODE),
-            ));
+        $json = json_encode([
+            'html' => $this->caixaFooterInnerHtml($saldoAnterior, $totalEntrada, $totalSaida, $saldoAtual, $rodape),
+        ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
-            return;
+        $this->js(<<<JS
+            (() => {
+                const data = {$json};
+                const root = document.querySelector('.erp-caixa-page');
+                const box = (root && root.querySelector('[data-erp-caixa-summary]'))
+                    || document.querySelector('.erp-caixa__summary');
+                if (box) box.innerHTML = data.html;
+            })()
+        JS);
+    }
+
+    /**
+     * Mesmo HTML do rodapé da página, para a troca de conta não deixar layout/valores da conta anterior.
+     *
+     * @param  array<string, mixed>  $rodape
+     */
+    protected function caixaFooterInnerHtml(
+        float $saldoAnterior,
+        float $totalEntrada,
+        float $totalSaida,
+        float $saldoAtual,
+        array $rodape,
+    ): string {
+        $fmt = static fn (mixed $v): string => number_format((float) $v, 2, ',', '.');
+        $temMov = ! empty($rodape['tem_movimento']);
+        $aberto = ! empty($rodape['status_aberto']);
+        $contado = $rodape['valor_contado'] ?? null;
+        $dif = $rodape['diferenca'] ?? null;
+
+        if ($temMov) {
+            $html = '<span class="erp-caixa__summary-label">TROCO INICIAL |</span>'
+                .'<span class="erp-caixa__summary-value" title="Conferência operacional — não é lançamento financeiro">'.$fmt($rodape['troco_inicial'] ?? 0).'</span>'
+                .'<span class="erp-caixa__summary-label">ENTRADA |</span>'
+                .'<span class="erp-caixa__summary-value erp-caixa__summary-value--entrada">'.$fmt($rodape['entradas'] ?? 0).'</span>'
+                .'<span class="erp-caixa__summary-label">SAÍDA |</span>'
+                .'<span class="erp-caixa__summary-value erp-caixa__summary-value--saida">'.$fmt($rodape['saidas'] ?? 0).'</span>'
+                .'<span class="erp-caixa__summary-label erp-caixa__summary-label--saldo" title="Troco + entradas − saídas do movimento">SALDO OPERACIONAL |</span>'
+                .'<span class="erp-caixa__summary-value erp-caixa__summary-value--saldo" title="Troco + entradas − saídas do movimento">'.$fmt($rodape['saldo_movimento'] ?? 0).'</span>'
+                .'<span class="erp-caixa__summary-label" title="Saldo contábil dos lançamentos (sem troco de conferência)">SALDO FINANCEIRO |</span>'
+                .'<span class="erp-caixa__summary-value" title="Saldo contábil dos lançamentos (sem troco de conferência)">'.$fmt($rodape['saldo_financeiro'] ?? 0).'</span>';
+
+            if (! $aberto && $contado !== null) {
+                $html .= '<span class="erp-caixa__summary-label">CONTADO |</span>'
+                    .'<span class="erp-caixa__summary-value">'.$fmt($contado).'</span>';
+            }
+
+            if (! $aberto && $dif !== null) {
+                $difClass = abs((float) $dif) >= 0.01 ? ' erp-caixa__summary-value--saida' : '';
+                $html .= '<span class="erp-caixa__summary-label">DIFERENÇA |</span>'
+                    .'<span class="erp-caixa__summary-value'.$difClass.'">'.$fmt($dif).'</span>';
+            }
+
+            return $html;
         }
 
-        $this->js(sprintf(
-            '(() => {
-                const items = document.querySelectorAll(".erp-caixa__summary-value");
-                if (items[0]) items[0].textContent = %s;
-                if (items[1]) items[1].textContent = %s;
-                if (items[2]) items[2].textContent = %s;
-                if (items[3]) items[3].textContent = %s;
-            })()',
-            json_encode(number_format($saldoAnterior, 2, ',', '.'), JSON_UNESCAPED_UNICODE),
-            json_encode(number_format($totalEntrada, 2, ',', '.'), JSON_UNESCAPED_UNICODE),
-            json_encode(number_format($totalSaida, 2, ',', '.'), JSON_UNESCAPED_UNICODE),
-            json_encode(number_format($saldoAtual, 2, ',', '.'), JSON_UNESCAPED_UNICODE),
-        ));
+        return '<span class="erp-caixa__summary-label">SALDO ANTERIOR |</span>'
+            .'<span class="erp-caixa__summary-value">'.$fmt($saldoAnterior).'</span>'
+            .'<span class="erp-caixa__summary-label">ENTRADA |</span>'
+            .'<span class="erp-caixa__summary-value erp-caixa__summary-value--entrada">'.$fmt($totalEntrada).'</span>'
+            .'<span class="erp-caixa__summary-label">SAÍDA |</span>'
+            .'<span class="erp-caixa__summary-value erp-caixa__summary-value--saida">'.$fmt($totalSaida).'</span>'
+            .'<span class="erp-caixa__summary-label erp-caixa__summary-label--saldo">SALDO FINANCEIRO |</span>'
+            .'<span class="erp-caixa__summary-value erp-caixa__summary-value--saldo">'.$fmt($saldoAtual).'</span>';
     }
 
     /**

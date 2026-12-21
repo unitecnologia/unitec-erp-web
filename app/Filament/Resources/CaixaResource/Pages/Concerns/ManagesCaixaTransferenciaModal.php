@@ -162,6 +162,18 @@ trait ManagesCaixaTransferenciaModal
             return;
         }
 
+        try {
+            $this->assertParTransferenciaMutavel($documento);
+        } catch (InvalidArgumentException $e) {
+            Notification::make()
+                ->title('Período fechado')
+                ->body($e->getMessage())
+                ->warning()
+                ->send();
+
+            return;
+        }
+
         $apagados = app(CaixaTransferenciaService::class)->excluirPar($documento);
 
         $this->clearListSelection();

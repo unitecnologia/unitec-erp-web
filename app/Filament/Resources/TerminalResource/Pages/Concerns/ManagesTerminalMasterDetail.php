@@ -11,6 +11,7 @@ use App\Support\Erp\ErpUppercase;
 use App\Support\Erp\License\DeviceLicenseLimitExceeded;
 use App\Support\Erp\License\DeviceLicenseService;
 use App\Support\Erp\Pdv\PdvErpPolicy;
+use App\Support\Erp\Pdv\PdvTerminalCaixaAberto;
 use App\Support\Erp\Pdv\TerminalResolver;
 use App\Support\Erp\Terminais\TerminalFormOptions;
 use App\Support\Erp\Terminais\WindowsPrinterEnumerator;
@@ -63,7 +64,44 @@ trait ManagesTerminalMasterDetail
         }
 
         $novo = ! (bool) ($terminal->ativo ?? true);
-        $terminal->forceFill(['ativo' => $novo])->saveQuietly();
+
+        if (! $novo) {
+            $bloqueio = null;
+            DB::transaction(function () use ($terminal, &$bloqueio, &$novo): void {
+                $travado = Terminal::query()->whereKey($terminal->id)->lockForUpdate()->first();
+                if (! $travado) {
+                    $novo = (bool) ($terminal->ativo ?? true);
+
+                    return;
+                }
+
+                $caixaAberto = app(PdvTerminalCaixaAberto::class);
+                if ($caixaAberto->existe((int) $travado->id)) {
+                    $bloqueio = $caixaAberto->mensagem($travado, 'inativar o terminal');
+                    $novo = true;
+
+                    return;
+                }
+
+                $travado->forceFill(['ativo' => false])->saveQuietly();
+            });
+
+            if ($bloqueio !== null) {
+                if ((int) ($this->editingTerminalId ?? 0) === $terminalId) {
+                    $this->data['ativo'] = true;
+                }
+
+                Notification::make()
+                    ->title('Não é possível inativar este terminal.')
+                    ->body($bloqueio)
+                    ->warning()
+                    ->send();
+
+                return;
+            }
+        } else {
+            $terminal->forceFill(['ativo' => true])->saveQuietly();
+        }
 
         if ((int) ($this->editingTerminalId ?? 0) === $terminalId) {
             $this->data['ativo'] = $novo;
@@ -353,11 +391,14 @@ trait ManagesTerminalMasterDetail
             $desabilitandoPdv = array_key_exists('pdv_habilitado', $payload)
                 && ! $payload['pdv_habilitado']
                 && $terminal->pdvHabilitadoNoTerminal();
+            $inativando = array_key_exists('ativo', $payload)
+                && ! $payload['ativo']
+                && (bool) ($terminal->ativo ?? true);
 
             // Lock na linha do terminal (o mesmo da abertura de caixa no PDV): sem caixa aberto
-            // de nenhum usuário no momento em que o PDV é desabilitado.
-            $gravou = DB::transaction(function () use ($terminal, $payload, $desabilitandoPdv): bool {
-                if ($desabilitandoPdv) {
+            // de nenhum usuário no momento em que o PDV é desabilitado ou o terminal é inativado.
+            $gravou = DB::transaction(function () use ($terminal, $payload, $desabilitandoPdv, $inativando): bool {
+                if ($desabilitandoPdv || $inativando) {
                     Terminal::query()->whereKey($terminal->id)->lockForUpdate()->first();
 
                     if ($this->terminalTemCaixaAberto((int) $terminal->id)) {
@@ -372,6 +413,18 @@ trait ManagesTerminalMasterDetail
             });
 
             if (! $gravou) {
+                if ($inativando) {
+                    $this->data['ativo'] = true;
+
+                    Notification::make()
+                        ->title('Não é possível inativar este terminal.')
+                        ->body(app(PdvTerminalCaixaAberto::class)->mensagem($terminal, 'inativar o terminal'))
+                        ->warning()
+                        ->send();
+
+                    return;
+                }
+
                 $this->data['pdv_habilitado'] = '1';
 
                 Notification::make()

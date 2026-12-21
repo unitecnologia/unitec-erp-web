@@ -609,36 +609,62 @@ class ListProducts extends ListRecords
     }
 
     /**
-     * @return array{id: int, codigo: string, ativo: bool}|null
+     * @return array{id: int, codigo: string, codigo_barras: string, ativo: bool}|null
      */
     protected function exactSavedProductFilterFromRequest(): ?array
     {
         $sel = (int) request()->query('sel', 0);
-        $codigo = trim((string) request()->query('q', ''));
+        $term = trim((string) request()->query('q', ''));
 
-        if ($sel < 1 || $codigo === '' || (string) request()->query('campo') !== 'codigo') {
+        if ($sel < 1 || $term === '') {
+            return null;
+        }
+
+        $campos = trim((string) request()->query('campos', ''));
+        $campo = (string) request()->query('campo', '');
+        $barcodeReturn = $campos === 'codigo_barras,descricao'
+            || ($campo === 'descricao' && str_contains($campos, 'codigo_barras'));
+        $codigoReturn = $campo === 'codigo';
+
+        if (! $barcodeReturn && ! $codigoReturn) {
             return null;
         }
 
         return [
             'id' => $sel,
-            'codigo' => $codigo,
+            'codigo' => $codigoReturn ? $term : '',
+            'codigo_barras' => $barcodeReturn ? $term : '',
             'ativo' => (string) request()->query('status', 'ativos') !== 'inativos',
         ];
     }
 
     /**
-     * @param  array{id: int, codigo: string, ativo: bool}  $saved
+     * @param  array{id: int, codigo: string, codigo_barras?: string, ativo: bool}  $saved
      */
     protected function applyExactSavedProductFilter(array $saved): void
     {
+        $barcode = trim((string) ($saved['codigo_barras'] ?? ''));
+        $codigo = trim((string) ($saved['codigo'] ?? ''));
+
         $this->viewFilter = 'produtos';
-        $this->localSearch = $saved['codigo'];
-        $this->searchColumn = 'codigo';
         $this->statusFilter = $saved['ativo'] ? 'ativos' : 'inativos';
+        $this->highlightedRecordId = $saved['id'];
+
+        if ($barcode !== '') {
+            $this->localSearch = $barcode;
+            $this->erpApplyDualSearchFields(
+                ['codigo_barras', 'descricao'],
+                $this->productSearchFieldsSessionKey(),
+            );
+            session([$this->productSearchColumnSessionKey() => $this->searchColumn]);
+
+            return;
+        }
+
+        $this->localSearch = $codigo;
+        $this->searchColumn = 'codigo';
         $this->erpApplyDualSearchFields(['codigo'], $this->productSearchFieldsSessionKey());
         session([$this->productSearchColumnSessionKey() => 'codigo']);
-        $this->highlightedRecordId = $saved['id'];
     }
 
     protected function restoreMainProductListFiltersFromReturn(): void

@@ -73,7 +73,7 @@ final class CaixaLivroMovimentoService
 
     public function tabelaPronta(): bool
     {
-        return Schema::hasTable('caixa_livro_movimentos');
+        return \App\Support\Erp\ErpSchema::hasTable('caixa_livro_movimentos');
     }
 
     public function movimentoAberto(int $empresaId, int $contaId): ?CaixaLivroMovimento
@@ -615,10 +615,21 @@ final class CaixaLivroMovimentoService
     }
 
     /**
-     * Bloqueia mutação se a data cai em movimento já fechado da conta/empresa.
+     * Bloqueia mutação em período já fechado da conta/empresa.
+     *
+     * Novo lançamento ($lancadoEm nulo): a data de emissão pode cair no F8 aberto,
+     * mesmo que outro movimento tenha sido fechado no mesmo dia.
+     * Edição/exclusão: a sessão original é a janela de data e hora de $lancadoEm
+     * (created_at), não só a data de emissão.
+     *
+     * @param  \Carbon\CarbonInterface|string|null  $lancadoEm
      */
-    public function assertPodeMutarLancamento(int $contaId, string $emissao, ?int $empresaId = null): void
-    {
+    public function assertPodeMutarLancamento(
+        int $contaId,
+        string $emissao,
+        ?int $empresaId = null,
+        mixed $lancadoEm = null,
+    ): void {
         if (! $this->tabelaPronta()) {
             return;
         }
@@ -629,20 +640,122 @@ final class CaixaLivroMovimentoService
         }
 
         $data = Carbon::parse($emissao)->toDateString();
+        $aberto = $this->movimentoAberto($empresaId, $contaId);
 
-        $bloqueado = CaixaLivroMovimento::query()
+        if ($lancadoEm !== null && $lancadoEm !== '') {
+            $this->assertLancamentoExistenteMutavel($empresaId, $contaId, $data, $lancadoEm, $aberto);
+
+            return;
+        }
+
+        $this->assertEmissaoMutavelNoPeriodoAtual($empresaId, $contaId, $data, $aberto);
+    }
+
+    /**
+     * Movimento F8 cuja janela de data/hora contém o instante informado.
+     */
+    public function movimentoPorInstante(int $empresaId, int $contaId, mixed $instante): ?CaixaLivroMovimento
+    {
+        if (! $this->tabelaPronta() || $empresaId <= 0 || $contaId <= 0 || $instante === null || $instante === '') {
+            return null;
+        }
+
+        $quando = ErpTimezone::toLocal($instante)->format('Y-m-d H:i:s');
+
+        return CaixaLivroMovimento::query()
+            ->where('empresa_id', $empresaId)
+            ->where('caixa_conta_id', $contaId)
+            ->where('aberto_em', '<=', $quando)
+            ->where(function ($q) use ($quando): void {
+                $q->where(function ($aberto): void {
+                    $aberto->where('status', CaixaLivroMovimento::STATUS_ABERTO)
+                        ->whereNull('fechado_em');
+                })->orWhere(function ($fechado) use ($quando): void {
+                    $fechado->where('status', CaixaLivroMovimento::STATUS_FECHADO)
+                        ->whereNotNull('fechado_em')
+                        ->where('fechado_em', '>=', $quando);
+                });
+            })
+            ->orderByDesc('aberto_em')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * @param  \Carbon\CarbonInterface|string  $lancadoEm
+     */
+    private function assertLancamentoExistenteMutavel(
+        int $empresaId,
+        int $contaId,
+        string $dataEmissao,
+        mixed $lancadoEm,
+        ?CaixaLivroMovimento $aberto,
+    ): void {
+        $sessao = $this->movimentoPorInstante($empresaId, $contaId, $lancadoEm);
+
+        if ($sessao && $sessao->isFechado()) {
+            $this->bloquearPeriodoFechado();
+        }
+
+        if ($aberto) {
+            $quando = ErpTimezone::toLocal($lancadoEm);
+            $inicioAberto = ErpTimezone::toLocal($aberto->aberto_em);
+            if ($quando->lt($inicioAberto)) {
+                $this->bloquearPeriodoFechado();
+            }
+        } elseif ($sessao === null && $this->instanteCaiEmPeriodoFechado($empresaId, $contaId, $lancadoEm)) {
+            $this->bloquearPeriodoFechado();
+        }
+
+        $this->assertEmissaoMutavelNoPeriodoAtual($empresaId, $contaId, $dataEmissao, $aberto);
+    }
+
+    private function assertEmissaoMutavelNoPeriodoAtual(
+        int $empresaId,
+        int $contaId,
+        string $data,
+        ?CaixaLivroMovimento $aberto,
+    ): void {
+        if ($aberto && $this->dataNoMovimentoAberto($aberto, $data)) {
+            return;
+        }
+
+        if ($this->dataCaiEmPeriodoFechado($empresaId, $contaId, $data)) {
+            $this->bloquearPeriodoFechado();
+        }
+    }
+
+    private function dataNoMovimentoAberto(CaixaLivroMovimento $aberto, string $data): bool
+    {
+        $inicio = ErpTimezone::toLocal($aberto->aberto_em)->toDateString();
+        $hoje = ErpTimezone::today();
+
+        return $data >= $inicio && $data <= $hoje;
+    }
+
+    private function dataCaiEmPeriodoFechado(int $empresaId, int $contaId, string $data): bool
+    {
+        return CaixaLivroMovimento::query()
             ->where('empresa_id', $empresaId)
             ->where('caixa_conta_id', $contaId)
             ->where('status', CaixaLivroMovimento::STATUS_FECHADO)
             ->whereDate('aberto_em', '<=', $data)
             ->whereDate('fechado_em', '>=', $data)
             ->exists();
+    }
 
-        if ($bloqueado) {
-            throw new InvalidArgumentException(
-                'Período já fechado para esta conta/empresa. Reabertura exige permissão específica.'
-            );
-        }
+    private function instanteCaiEmPeriodoFechado(int $empresaId, int $contaId, mixed $instante): bool
+    {
+        $sessao = $this->movimentoPorInstante($empresaId, $contaId, $instante);
+
+        return $sessao !== null && $sessao->isFechado();
+    }
+
+    private function bloquearPeriodoFechado(): never
+    {
+        throw new InvalidArgumentException(
+            'Período já fechado para esta conta/empresa. Reabertura exige permissão específica.'
+        );
     }
 
     /**

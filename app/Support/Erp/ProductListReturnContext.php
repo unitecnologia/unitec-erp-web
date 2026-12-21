@@ -64,7 +64,7 @@ final class ProductListReturnContext
     }
 
     /**
-     * @param  array{id: int, codigo: string, ativo: bool}  $payload
+     * @param  array{id: int, codigo: string, codigo_barras?: string, ativo: bool}  $payload
      */
     public static function flashSavedProduct(array $payload): void
     {
@@ -73,7 +73,7 @@ final class ProductListReturnContext
     }
 
     /**
-     * @return array{id: int, codigo: string, ativo: bool}|null
+     * @return array{id: int, codigo: string, codigo_barras: string, ativo: bool}|null
      */
     public static function pullSavedProduct(): ?array
     {
@@ -85,25 +85,37 @@ final class ProductListReturnContext
 
         $id = (int) ($payload['id'] ?? 0);
         $codigo = trim((string) ($payload['codigo'] ?? ''));
+        $codigoBarras = trim((string) ($payload['codigo_barras'] ?? ''));
 
-        if ($id < 1 || $codigo === '') {
+        if ($id < 1 || ($codigo === '' && $codigoBarras === '')) {
             return null;
         }
 
         return [
             'id' => $id,
             'codigo' => $codigo,
+            'codigo_barras' => $codigoBarras,
             'ativo' => (bool) ($payload['ativo'] ?? true),
         ];
     }
 
-    public static function exactFilterUrl(int $productId, string $codigo, bool $ativo): string
+    public static function exactFilterUrl(int $productId, string $codigo, bool $ativo, string $codigoBarras = ''): string
     {
-        $params = [
-            'campo' => 'codigo',
-            'campos' => 'codigo',
-            'q' => $codigo,
-        ];
+        $codigoBarras = trim($codigoBarras);
+
+        if ($codigoBarras !== '') {
+            $params = [
+                'campo' => 'descricao',
+                'campos' => 'codigo_barras,descricao',
+                'q' => $codigoBarras,
+            ];
+        } else {
+            $params = [
+                'campo' => 'codigo',
+                'campos' => 'codigo',
+                'q' => $codigo,
+            ];
+        }
 
         if (! $ativo) {
             $params['status'] = 'inativos';

@@ -4,7 +4,7 @@
     $contado = $this->caixaRodape['valor_contado'] ?? null;
     $dif = $this->caixaRodape['diferenca'] ?? null;
 @endphp
-<div class="erp-caixa__summary">
+<div class="erp-caixa__summary" data-erp-caixa-summary>
     @if ($temMov)
         <span class="erp-caixa__summary-label">TROCO INICIAL |</span>
         <span class="erp-caixa__summary-value" title="Conferência operacional — não é lançamento financeiro">

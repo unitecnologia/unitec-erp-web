@@ -3971,7 +3971,9 @@ function Copy-UnitecProjectTree {
         '_tmp',
         'tools\_tmp_ssl_audit',
         # Migracoes one-off (SCV etc.): nunca no UPDATE/instalador do cliente.
-        'migracoes'
+        'migracoes',
+        # Residuo de cache do Windows em public/ — nao e dependencia do ERP.
+        'public\%SystemDrive%'
     )
 
     if ($UpdateMode -or $ExcludeTools) {
@@ -4016,6 +4018,10 @@ function Copy-UnitecProjectTree {
     # Residuos de DEV por padrao de nome (ex.: _tmp_migracao_legado, ~500 MB): nunca no pacote do cliente.
     $projectArgs += '/XD'
     $projectArgs += '_tmp_*'
+
+    # Qualquer pasta literal %SystemDrive% (robocopy /XD por nome, sem expandir ambiente).
+    $projectArgs += '/XD'
+    $projectArgs += '%SystemDrive%'
 
     $projectArgs += '/XF'
     $projectArgs += '.env'
@@ -4201,7 +4207,8 @@ function Copy-UnitecProjectTree {
         (Join-Path $targetFull 'staging'),
         (Join-Path $targetFull 'services\unitec-erp-desktop'),
         (Join-Path $targetFull 'services\unitec-device-service\src'),
-        (Join-Path $targetFull 'services\unitec-device-service\tests')
+        (Join-Path $targetFull 'services\unitec-device-service\tests'),
+        (Join-Path $targetFull 'public\%SystemDrive%')
     )) {
         if (Test-Path -LiteralPath $devOnly) {
             Remove-Item -LiteralPath $devOnly -Recurse -Force -ErrorAction SilentlyContinue

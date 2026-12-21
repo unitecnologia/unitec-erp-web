@@ -20,6 +20,7 @@ use App\Filament\Pages\ZeraEstoqueNegativoPage;
 use App\Filament\Pages\FabricarProdutoPage;
 use App\Filament\Pages\AnaliseComprasPage;
 use App\Filament\Pages\DreGerencialPage;
+use App\Filament\Pages\PdvSessoesAbandonadasPage;
 use App\Filament\Pages\FaturamentoMensalPage;
 use App\Filament\Pages\OutrasSaidasMovimentoPage;
 use App\Filament\Pages\OperacoesFiscaisPage;
@@ -445,6 +446,9 @@ class ErpMenu
             static::link('Contas a Receber', ContaReceberResource::getUrl('index'), permission: 'contas_receber.access', icon: 'heroicon-o-arrow-down-circle', iconColor: 'erp-menu-bar__icon--green'),
             static::link('Comissões', ComissaoPeriodoResource::getUrl('index'), permission: 'comissoes.access', icon: 'heroicon-o-banknotes', iconColor: 'erp-menu-bar__icon--green'),
             static::link('Livro Caixa', CaixaResource::getUrl('index'), permission: 'caixa.access', icon: 'heroicon-o-banknotes', iconColor: 'erp-menu-bar__icon--amber'),
+            ...(Auth::user()?->is_admin ? [
+                static::link('Sessões PDV Abertas', PdvSessoesAbandonadasPage::getUrl(), icon: 'heroicon-o-archive-box', iconColor: 'erp-menu-bar__icon--red'),
+            ] : []),
             static::link('Conciliação Bancária', ExtratoLancamentoResource::getUrl('index'), permission: 'conciliacao_bancaria.access', icon: 'heroicon-o-arrows-right-left', iconColor: 'erp-menu-bar__icon--teal'),
             static::link('Destinos TEF', TefLiquidacaoDestinoResource::getUrl('index'), permission: 'tef_liquidacao_destino.access', icon: 'heroicon-o-building-library', iconColor: 'erp-menu-bar__icon--indigo'),
             static::link('Lotes TEF', TefLiquidacaoLoteResource::getUrl('index'), permission: 'tef_liquidacao_lote.access', icon: 'heroicon-o-queue-list', iconColor: 'erp-menu-bar__icon--teal'),

@@ -7,8 +7,10 @@ use App\Filament\Resources\ProductResource\Pages\Concerns\ErpProductFormPage;
 use App\Models\Empresa;
 use App\Models\Product;
 use App\Support\Erp\BrDecimal;
+use App\Support\Erp\ErpFormReturnUrl;
 use App\Support\Erp\ErpScreen;
 use App\Support\Erp\NotaFornecedor\NotaFornecedorProductPrefill;
+use App\Support\Erp\ProductListReturnContext;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\CreateRecord;
 
@@ -99,6 +101,15 @@ class CreateProduct extends CreateRecord
             return static::getResource()::getUrl('create') . '?nota_fornecedor=1';
         }
 
+        if ($this->isMainProductListReturn() && $this->record instanceof Product) {
+            return ProductListReturnContext::exactFilterUrl(
+                (int) $this->record->id,
+                (string) $this->record->codigo,
+                (bool) $this->record->ativo,
+                (string) ($this->record->codigo_barras ?? ''),
+            );
+        }
+
         return $this->erpFormReturnRedirectUrl($this->getProductListRedirectUrl());
     }
 
@@ -146,7 +157,31 @@ class CreateProduct extends CreateRecord
             return;
         }
 
+        if ($this->isMainProductListReturn() && $this->record instanceof Product) {
+            ProductListReturnContext::flashSavedProduct([
+                'id' => (int) $this->record->id,
+                'codigo' => (string) $this->record->codigo,
+                'codigo_barras' => (string) ($this->record->codigo_barras ?? ''),
+                'ativo' => (bool) $this->record->ativo,
+            ]);
+        }
+
         $this->flashOrcamentoReturnContextAfterProductSave();
+    }
+
+    protected function isMainProductListReturn(): bool
+    {
+        if ($this->embedsInPdv || $this->embedsInOrcamento || $this->embedsInNotaFornecedor || $this->embedsInOsOverlay) {
+            return false;
+        }
+
+        $returnUrl = $this->resolveErpFormReturnUrl();
+
+        if (ErpFormReturnUrl::isOrcamentoUrl($returnUrl) || ErpFormReturnUrl::isMonitorUrl($returnUrl)) {
+            return false;
+        }
+
+        return true;
     }
 
     public function cancelForm(): void

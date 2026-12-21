@@ -1,0 +1,560 @@
+/* ERP — Sessões PDV Abertas (janela no padrão Contas / cadastros) */
+
+.fi-body:has(.erp-pdv-sessoes-abandonadas-page) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+    background:
+        radial-gradient(120% 90% at 10% 0%, rgba(30, 90, 158, 0.22), transparent 55%),
+        radial-gradient(90% 80% at 100% 20%, rgba(15, 52, 96, 0.18), transparent 50%),
+        rgba(15, 23, 42, 0.52) !important;
+}
+
+.fi-body:has(.erp-pdv-sessoes-abandonadas-page) .erp-menu-bar,
+.fi-body:has(.erp-pdv-sessoes-abandonadas-page) .erp-shortcut-bar,
+.fi-body:has(.erp-pdv-sessoes-abandonadas-page) .erp-status-bar {
+    display: none !important;
+}
+
+.fi-body:has(.erp-pdv-sessoes-abandonadas-page) .erp-title-bar {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+.fi-body:has(.erp-pdv-sessoes-abandonadas-page) .fi-layout,
+.fi-body:has(.erp-pdv-sessoes-abandonadas-page) .fi-main-ctn {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    background: transparent !important;
+}
+
+.fi-body:has(.erp-pdv-sessoes-abandonadas-page) .fi-main,
+.fi-main:has(.erp-pdv-sessoes-abandonadas-page) {
+    display: flex !important;
+    flex: 1 !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0.55rem 0.75rem !important;
+    background: transparent !important;
+}
+
+.fi-body:has(.erp-pdv-sessoes-abandonadas-page) .fi-main > *,
+.fi-main:has(.erp-pdv-sessoes-abandonadas-page) > :has(.erp-pdv-sessoes-abandonadas-page) {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 0 0 auto !important;
+    width: min(72rem, 97vw) !important;
+    max-width: min(72rem, 97vw) !important;
+    height: min(38rem, calc(100dvh - 3.8rem)) !important;
+    max-height: calc(100dvh - 3.8rem) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.fi-page.erp-pdv-sessoes-abandonadas-page.erp-list-page,
+.fi-page.erp-pdv-sessoes-abandonadas-page {
+    position: relative !important;
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    max-width: 72rem !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    border: 1px solid #9db4d0 !important;
+    border-radius: 14px !important;
+    background: #f4f7fb !important;
+    box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.35) inset,
+        0 22px 55px rgba(15, 40, 71, 0.28) !important;
+}
+
+.erp-pdv-sessoes-abandonadas-page .fi-header {
+    display: none !important;
+}
+
+.erp-pdv-sessoes-abandonadas-page .fi-page-main,
+.erp-pdv-sessoes-abandonadas-page .fi-page-content,
+.erp-pdv-sessoes-abandonadas-page .fi-sc {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    gap: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+}
+
+.erp-pdv-sessoes-abandonadas-page .fi-sc > div:not(.fi-hidden) {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.erp-pdv-sessoes {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    color: var(--erp-text, #0f172a);
+    font-family: var(--erp-font, 'Segoe UI', system-ui, sans-serif);
+}
+
+.erp-pdv-sessoes__titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-shrink: 0;
+    padding: 0.55rem 0.85rem;
+    background: linear-gradient(135deg, #0f3460 0%, #1e5a9e 62%, #2a6fbd 100%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    color: #fff;
+}
+
+.erp-pdv-sessoes__title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 0.08rem;
+    min-width: 0;
+}
+
+.erp-pdv-sessoes__eyebrow {
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    opacity: 0.72;
+}
+
+.erp-pdv-sessoes__title {
+    font-size: 0.95rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+
+.erp-pdv-sessoes__close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.85rem;
+    height: 1.85rem;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.erp-pdv-sessoes__close:hover {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.erp-pdv-sessoes__table-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    margin: 0.45rem 0.55rem 0;
+    background: #fff;
+    border: 1px solid #b8c8d8;
+    border-radius: 5px;
+}
+
+.erp-pdv-sessoes__table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 0.78rem;
+}
+
+.erp-pdv-sessoes__table th,
+.erp-pdv-sessoes__table td {
+    padding: 0.12rem 0.35rem;
+    height: 1.45rem;
+    max-height: 1.45rem;
+    border-bottom: 1px solid #d4e0ef;
+    border-right: 1px solid #b8c8d8;
+    text-align: left;
+    vertical-align: middle;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.erp-pdv-sessoes__table th:last-child,
+.erp-pdv-sessoes__table td:last-child {
+    border-right: none;
+}
+
+.erp-pdv-sessoes__table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: linear-gradient(180deg, #1e5a9e 0%, #164a85 100%);
+    color: #fff;
+    font-weight: 700;
+    font-size: 0.72rem;
+    letter-spacing: 0.01em;
+    border-right-color: rgb(255 255 255 / 40%);
+    border-bottom-color: rgb(255 255 255 / 25%);
+}
+
+.erp-pdv-sessoes__table th:nth-child(1),
+.erp-pdv-sessoes__table td:nth-child(1) { width: 8%; }
+.erp-pdv-sessoes__table th:nth-child(2),
+.erp-pdv-sessoes__table td:nth-child(2) { width: 12%; }
+.erp-pdv-sessoes__table th:nth-child(3),
+.erp-pdv-sessoes__table td:nth-child(3) { width: 15%; }
+.erp-pdv-sessoes__table th:nth-child(4),
+.erp-pdv-sessoes__table td:nth-child(4) { width: 13%; }
+.erp-pdv-sessoes__table th:nth-child(5),
+.erp-pdv-sessoes__table td:nth-child(5) { width: 13%; }
+.erp-pdv-sessoes__table th:nth-child(6),
+.erp-pdv-sessoes__table td:nth-child(6) { width: 13%; }
+.erp-pdv-sessoes__table th:nth-child(7),
+.erp-pdv-sessoes__table td:nth-child(7) { width: 8%; }
+.erp-pdv-sessoes__table th:nth-child(8),
+.erp-pdv-sessoes__table td:nth-child(8) { width: 8%; }
+.erp-pdv-sessoes__table th:nth-child(9),
+.erp-pdv-sessoes__table td:nth-child(9) { width: 10%; }
+
+.erp-pdv-sessoes__table .is-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.erp-pdv-sessoes__table .is-acao {
+    text-align: center;
+    overflow: visible;
+}
+
+.erp-pdv-sessoes__row:nth-child(odd) td {
+    background: #fff;
+}
+
+.erp-pdv-sessoes__row:nth-child(even) td {
+    background: #f8fafc;
+}
+
+.erp-pdv-sessoes__row:hover td {
+    background: #e8f2ff;
+}
+
+.erp-pdv-sessoes__row--orfa td:first-child {
+    box-shadow: inset 3px 0 0 #dc2626;
+}
+
+.erp-pdv-sessoes__row--abandonada td:first-child {
+    box-shadow: inset 3px 0 0 #d97706;
+}
+
+.erp-pdv-sessoes__row--operacao td:first-child {
+    box-shadow: inset 3px 0 0 #0284c7;
+}
+
+.erp-pdv-sessoes__empty {
+    text-align: center !important;
+    color: #64748b;
+    height: auto !important;
+    max-height: none !important;
+    padding: 1.2rem 0.5rem !important;
+    white-space: normal !important;
+}
+
+.erp-pdv-sessoes__badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.02rem 0.38rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.erp-pdv-sessoes__badge--orfa {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.erp-pdv-sessoes__badge--abandonada {
+    background: #ffedd5;
+    color: #9a3412;
+}
+
+.erp-pdv-sessoes__badge--operacao {
+    background: #e0f2fe;
+    color: #075985;
+}
+
+.erp-pdv-sessoes__counter {
+    flex-shrink: 0;
+    margin: 0.3rem 0.55rem 0;
+    padding: 0.12rem 0.45rem;
+    min-height: 1.45rem;
+    display: flex;
+    align-items: center;
+    background: #e8ecf0;
+    border: 1px solid #98a8b8;
+    border-radius: 3px;
+    font-size: 0.72rem;
+    font-weight: 650;
+    color: #334155;
+}
+
+.erp-pdv-sessoes-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    flex-shrink: 0;
+    margin: 0.35rem 0 0;
+    padding: 0.35rem 0.55rem 0.4rem;
+    background: #d7e2ef;
+    border-top: 1px solid #b8c8d8;
+}
+
+.erp-pdv-sessoes-actions__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    height: 1.95rem;
+    padding: 0 0.6rem;
+    border: 1px solid #9eb0c4;
+    border-radius: 4px;
+    background: #fff;
+    color: #0f172a;
+    cursor: pointer;
+}
+
+.erp-pdv-sessoes-actions__btn:hover {
+    background: #f8fafc;
+    border-color: #1e5a9e;
+}
+
+.erp-pdv-sessoes-actions__btn--primary {
+    background: linear-gradient(180deg, #2563eb 0%, #1e5a9e 100%);
+    border-color: #1d4ed8;
+    color: #fff;
+}
+
+.erp-pdv-sessoes-actions__btn--primary:hover {
+    background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+}
+
+.erp-pdv-sessoes-actions__btn--close {
+    margin-left: auto;
+    background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
+    border-color: #dc2626;
+    color: #fff;
+}
+
+.erp-pdv-sessoes-actions__btn--close:hover {
+    background: linear-gradient(180deg, #f87171 0%, #dc2626 100%);
+}
+
+.erp-pdv-sessoes-actions__icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.05rem;
+    height: 1.05rem;
+    font-size: 0.72rem;
+    border-radius: 3px;
+}
+
+.erp-pdv-sessoes-actions__btn--primary .erp-pdv-sessoes-actions__icon,
+.erp-pdv-sessoes-actions__btn--close .erp-pdv-sessoes-actions__icon {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+}
+
+.erp-pdv-sessoes-actions__label {
+    font-size: 0.7rem;
+    font-weight: 650;
+    line-height: 1.1;
+    white-space: nowrap;
+}
+
+.erp-pdv-sessoes-actions__label kbd {
+    padding: 0.04rem 0.24rem;
+    font-size: 0.62rem;
+    font-family: inherit;
+}
+
+.erp-pdv-sessoes-actions__btn--primary .erp-pdv-sessoes-actions__label kbd {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.35);
+    color: #fff;
+}
+
+.erp-pdv-sessoes__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 1.2rem;
+    padding: 0 0.4rem;
+    border: 1px solid #9eb0c4;
+    border-radius: 3px;
+    background: #fff;
+    color: #0f172a;
+    font-size: 0.68rem;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+.erp-pdv-sessoes__btn--danger {
+    border-color: #dc2626;
+    background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
+    color: #fff;
+}
+
+.erp-pdv-sessoes-modal {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 23, 42, 0.38);
+    z-index: 20;
+}
+
+.erp-pdv-sessoes-modal__dialog {
+    width: min(34rem, 92%);
+    overflow: hidden;
+    background: #fff;
+    border: 1px solid #9db4d0;
+    border-radius: 10px;
+    box-shadow: 0 12px 30px rgba(15, 40, 71, 0.28);
+}
+
+.erp-pdv-sessoes-modal__titlebar {
+    padding: 0.55rem 0.85rem;
+    background: linear-gradient(135deg, #0f3460 0%, #1e5a9e 62%, #2a6fbd 100%);
+    color: #fff;
+}
+
+.erp-pdv-sessoes-modal__titlebar h2 {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 800;
+}
+
+.erp-pdv-sessoes-modal__titlebar p {
+    margin: 0.15rem 0 0;
+    color: rgba(255, 255, 255, 0.82);
+    font-size: 0.74rem;
+}
+
+.erp-pdv-sessoes-modal__body,
+.erp-pdv-sessoes-modal__dialog footer {
+    padding: 0.75rem 0.9rem;
+}
+
+.erp-pdv-sessoes-modal__body dl {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    margin: 0 0 0.55rem;
+}
+
+.erp-pdv-sessoes-modal__body dt {
+    font-size: 0.7rem;
+    color: #64748b;
+}
+
+.erp-pdv-sessoes-modal__body dd {
+    margin: 0.08rem 0 0;
+    font-weight: 700;
+}
+
+.erp-pdv-sessoes-modal__aviso {
+    margin: 0 0 0.55rem;
+    padding: 0.4rem 0.5rem;
+    border: 1px solid #fde68a;
+    border-radius: 5px;
+    background: #fffbeb;
+    color: #92400e;
+    font-size: 0.76rem;
+}
+
+.erp-pdv-sessoes-modal__body label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    margin-top: 0.5rem;
+    font-size: 0.78rem;
+}
+
+.erp-pdv-sessoes-modal__body input[type="text"],
+.erp-pdv-sessoes-modal__body textarea {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid #94a3b8;
+    border-radius: 4px;
+    font: inherit;
+}
+
+.erp-pdv-sessoes-modal__body input[type="text"] {
+    height: 2rem;
+}
+
+.erp-pdv-sessoes-modal__body textarea {
+    resize: vertical;
+    min-height: 4rem;
+}
+
+.erp-pdv-sessoes-modal__body small {
+    color: #64748b;
+    font-size: 0.72rem;
+}
+
+.erp-pdv-sessoes-modal__check {
+    flex-direction: row !important;
+    align-items: center;
+    gap: 0.45rem !important;
+}
+
+.erp-pdv-sessoes-modal__check input {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+}
+
+.erp-pdv-sessoes-modal__dialog footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.35rem;
+    border-top: 1px solid #d4e0ef;
+    background: #f4f7fb;
+}
+
+.erp-pdv-sessoes-modal__dialog footer .erp-pdv-sessoes__btn {
+    height: 1.95rem;
+    padding: 0 0.7rem;
+    font-size: 0.75rem;
+}

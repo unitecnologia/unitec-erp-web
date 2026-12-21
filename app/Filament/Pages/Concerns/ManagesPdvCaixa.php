@@ -14,7 +14,7 @@ use App\Support\Erp\Printing\Documents\PdvCaixaResumoCupomPrintDocument;
 use App\Support\Erp\Printing\Documents\PdvMovimentoCaixaCupomPrintDocument;
 use App\Support\Erp\Printing\PrintFacade;
 use Carbon\CarbonInterface;
-use App\Support\Erp\Pdv\PdvCaixaFechamentoService;
+use App\Support\Erp\Pdv\PdvCaixaEncerramentoService;
 use App\Support\Erp\Pdv\PdvCaixaSessaoResolver;
 use App\Support\Erp\Pdv\TerminalResolver;
 use Filament\Notifications\Notification;
@@ -984,16 +984,23 @@ trait ManagesPdvCaixa
                 return;
             }
 
-            $saldoFechamento = $locked->saldoTotal();
+            try {
+                $resultado = app(PdvCaixaEncerramentoService::class)->encerrar($locked);
+            } catch (\InvalidArgumentException $e) {
+                if (! str_contains($e->getMessage(), 'espera')) {
+                    throw $e;
+                }
 
-            $locked->update([
-                'valor_fechamento' => $saldoFechamento,
-                'fechado_em' => now(),
-            ]);
+                $bloqueio = $e->getMessage();
+                $this->caixaBloqueioTitulo = 'Não foi possível fechar o caixa.';
+                $this->caixaBloqueioLinhas = [$e->getMessage()];
 
-            $lancamentos = app(PdvCaixaFechamentoService::class)->lancarNoLivroCaixa($locked->fresh());
+                return;
+            }
+
+            $lancamentos = $resultado['lancamentos'];
             $sessaoFechadaId = (int) $locked->id;
-            $fechouAgora = true;
+            $fechouAgora = (bool) $resultado['fechou'];
         });
 
         if ($bloqueio) {

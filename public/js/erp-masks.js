@@ -382,8 +382,16 @@ window.ErpMasks = {
         return type === 'percent-br-4' ? 4 : 2;
     },
 
+    keepsEmptyValue(input) {
+        return input?.dataset?.erpKeepEmpty === '1';
+    },
+
     finalizeMaskValue(input) {
         const type = input.dataset.mask;
+
+        if (this.keepsEmptyValue(input) && String(input.value ?? '').trim() === '') {
+            return '';
+        }
 
         if (this.isBrDecimalMask(type)) {
             return this.finalizeMoneyBr(input.value, this.maskDecimalPlaces(type));
@@ -763,6 +771,10 @@ window.ErpMasks = {
 
             if (wireValue !== '') {
                 input.value = wireValue;
+            }
+
+            if (this.keepsEmptyValue(input) && String(input.value ?? '').trim() === '' && wireValue === '') {
+                return;
             }
 
             input.value = this.finalizeMaskValue(input);

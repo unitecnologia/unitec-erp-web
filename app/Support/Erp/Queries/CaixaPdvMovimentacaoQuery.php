@@ -3,10 +3,10 @@
 namespace App\Support\Erp\Queries;
 
 use App\Models\CaixaConta;
+use App\Support\Erp\ErpSchema;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Movimentação de uma conta tipo PDV na tela Caixa, montada só com leitura:
@@ -55,10 +55,28 @@ final class CaixaPdvMovimentacaoQuery
             ->exists();
     }
 
+    /** @var array<int, bool> */
+    private static array $usaVirtualMemo = [];
+
+    private static int $usaVirtualRequestId = 0;
+
     /** Grade usa a query virtual (conta PDV real ou filtro de sessões sem caixa). */
     public static function usaQueryVirtual(int $contaId): bool
     {
-        return self::isFiltroSessoesSemConta($contaId) || self::isContaPdv($contaId);
+        try {
+            $requestId = spl_object_id(request());
+        } catch (\Throwable) {
+            $requestId = 0;
+        }
+
+        if ($requestId !== self::$usaVirtualRequestId) {
+            self::$usaVirtualMemo = [];
+            self::$usaVirtualRequestId = $requestId;
+        }
+
+        return self::$usaVirtualMemo[$contaId] ??= (
+            self::isFiltroSessoesSemConta($contaId) || self::isContaPdv($contaId)
+        );
     }
 
     public function __construct(private readonly int $contaId) {}
@@ -74,7 +92,7 @@ final class CaixaPdvMovimentacaoQuery
 
     private function lancamentosDaConta(): QueryBuilder
     {
-        $hasEmpresa = Schema::hasColumn('caixa_lancamentos', 'empresa_id');
+        $hasEmpresa = ErpSchema::hasColumn('caixa_lancamentos', 'empresa_id');
 
         $query = DB::table('caixa_lancamentos as l');
 
@@ -119,7 +137,7 @@ final class CaixaPdvMovimentacaoQuery
         // Só vendas/estornos têm plano (plano de venda da empresa); abertura, suprimento,
         // sangria e recebimento não são receita de venda.
         $ehVenda = "{$tipo} IN ('venda', 'estorno')";
-        $temPlanoVenda = Schema::hasColumn('empresas', 'param_plano_conta_venda_id');
+        $temPlanoVenda = ErpSchema::hasColumn('empresas', 'param_plano_conta_venda_id');
 
         if ($temPlanoVenda) {
             $query->leftJoin('empresas as e', 'e.id', '=', 's.empresa_id')
@@ -316,7 +334,7 @@ final class CaixaPdvMovimentacaoQuery
      */
     private function filtrarSessoes(QueryBuilder $query): void
     {
-        if (! Schema::hasColumn('pdv_caixa_sessoes', 'caixa_conta_id')) {
+        if (! ErpSchema::hasColumn('pdv_caixa_sessoes', 'caixa_conta_id')) {
             $query->whereRaw('0 = 1');
 
             return;
@@ -333,14 +351,14 @@ final class CaixaPdvMovimentacaoQuery
 
     private function joinTerminal(QueryBuilder $query): void
     {
-        if (Schema::hasColumn('pdv_caixa_sessoes', 'terminal_id')) {
+        if (ErpSchema::hasColumn('pdv_caixa_sessoes', 'terminal_id')) {
             $query->leftJoin('terminais as t', 't.id', '=', 's.terminal_id');
         }
     }
 
     private function terminalNome(): string
     {
-        return Schema::hasColumn('pdv_caixa_sessoes', 'terminal_id') ? $this->w('t.nome') : 'NULL';
+        return ErpSchema::hasColumn('pdv_caixa_sessoes', 'terminal_id') ? $this->w('t.nome') : 'NULL';
     }
 
     private function concatDocumento(string $sessaoAlias): string
@@ -376,7 +394,7 @@ final class CaixaPdvMovimentacaoQuery
      */
     private function comFormaPagamentoId(array $colunas, string $expressao): array
     {
-        if (! Schema::hasColumn('caixa_lancamentos', 'forma_pagamento_id')) {
+        if (! ErpSchema::hasColumn('caixa_lancamentos', 'forma_pagamento_id')) {
             return $colunas;
         }
 

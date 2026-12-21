@@ -1,5 +1,32 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.300 (oficial — canal `update`)
+
+Base anterior: **6.4.1.299**. A liberação aos clientes permanece no portal.
+
+### Caixa (Livro / Caixa Geral)
+
+- Totais da lista (saldo anterior, entrada, saída) em um único passe; rodapé troca o HTML inteiro ao mudar de conta, sem residual da conta anterior.
+- Agrupamento visual da grade com uma leitura das chaves da página; consulta PDV e schema com cache por request.
+- Não exclui par de transferência quando o período do movimento já está fechado.
+- Mensagem de bloqueio do CAIXA GERAL lista terminal, sessão, usuário e conta PDV ainda abertos.
+
+### PDV e terminais
+
+- **Financeiro → Sessões PDV Abertas** (administrador): encerramento oficial da sessão pela retaguarda, com dinheiro contado, motivo e lançamento no Livro Caixa.
+- Fechamento F2 do PDV passa pelo mesmo serviço de encerramento (idempotente; bloqueia se houver venda em espera).
+- Não inativa nem exclui terminal com caixa PDV aberto.
+
+### Cadastro de produtos
+
+- Após salvar ou incluir, a lista reabre pelo código de barras quando houver, senão pelo código interno.
+
+### Atualização oficial
+
+- Após o apply, o cliente recarrega o login quando o runtime estiver pronto (evita 404 do Livewire no snapshot antigo).
+- Cópia do pacote compara arquivo idêntico e não regrava; ignora resíduo `public/%SystemDrive%`.
+- Geração do ZIP exclui SQLite local, ZIP avulso na raiz e pasta `%SystemDrive%` do cache do Windows.
+
 ## 6.4.1.299 (oficial — canal `update`)
 
 Base anterior: **6.4.1.298** (inclui o hotfix `6.4.1.298` HF1). A liberação aos clientes permanece no portal.

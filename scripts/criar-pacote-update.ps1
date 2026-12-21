@@ -402,7 +402,8 @@ $forbiddenRelative = @(
     '.unitec-serve.pid',
     '.unitec-serve.runtime',
     'phpunit.update-mysql.xml',
-    'phpunit.dev-mysql.xml'
+    'phpunit.dev-mysql.xml',
+    'public\%SystemDrive%'
 )
 $tmpHit = Get-ChildItem -LiteralPath $StagingDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '_tmp*' }
 if ($tmpHit) {
@@ -410,7 +411,7 @@ if ($tmpHit) {
 }
 foreach ($rel in $forbiddenRelative) {
     $hit = Join-Path $StagingDir $rel
-    if (Test-Path $hit) {
+    if (Test-Path -LiteralPath $hit) {
         throw ("Pacote contaminado: $rel nao pode ir no ZIP do cliente")
     }
 }

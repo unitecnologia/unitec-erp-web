@@ -5,11 +5,11 @@ namespace App\Support\Erp\Queries;
 use App\Models\ForcaVendasOrder;
 use App\Models\OrdemServico;
 use App\Models\PdvCaixaMovimento;
+use App\Support\Erp\ErpSchema;
 use App\Support\Erp\Financeiro\CaixaTransferencia;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Resumo compacto de recebimentos por meio de pagamento no escopo da grade Caixa.
@@ -35,7 +35,7 @@ final class CaixaLancamentoMeiosResumo
     public function build(Builder $scopedQuery): array
     {
         $cols = ['id', 'documento', 'entrada', 'saida', 'historico'];
-        if (Schema::hasColumn((new \App\Models\CaixaLancamento)->getTable(), 'forma_pagamento_id')) {
+        if (ErpSchema::hasColumn((new \App\Models\CaixaLancamento)->getTable(), 'forma_pagamento_id')) {
             $cols[] = 'forma_pagamento_id';
         }
 
@@ -235,7 +235,7 @@ final class CaixaLancamentoMeiosResumo
             $map[$lancId] = $formaId;
         }
 
-        if ($ids === [] || ! Schema::hasTable('formas_pagamento')) {
+        if ($ids === [] || ! ErpSchema::hasTable('formas_pagamento')) {
             return;
         }
 
@@ -255,7 +255,7 @@ final class CaixaLancamentoMeiosResumo
      */
     private function preencherViaForcaVendas(Collection $rows, array &$out): void
     {
-        if (! Schema::hasTable((new ForcaVendasOrder)->getTable())) {
+        if (! ErpSchema::hasTable((new ForcaVendasOrder)->getTable())) {
             return;
         }
 
@@ -324,7 +324,7 @@ final class CaixaLancamentoMeiosResumo
         }
 
         $id = (int) ($payload['forma_pagamento_id'] ?? $payload['id'] ?? 0);
-        if ($id <= 0 || ! Schema::hasTable('formas_pagamento')) {
+        if ($id <= 0 || ! ErpSchema::hasTable('formas_pagamento')) {
             return null;
         }
 
@@ -340,7 +340,7 @@ final class CaixaLancamentoMeiosResumo
      */
     private function preencherViaContaReceber(Collection $rows, array &$out): void
     {
-        if (! Schema::hasTable('conta_receber_pagamentos') || ! Schema::hasTable('contas_receber')) {
+        if (! ErpSchema::hasTable('conta_receber_pagamentos') || ! ErpSchema::hasTable('contas_receber')) {
             return;
         }
 
@@ -410,10 +410,10 @@ final class CaixaLancamentoMeiosResumo
      */
     private function preencherViaOs(Collection $rows, array &$out): void
     {
-        if (! Schema::hasTable((new OrdemServico)->getTable())) {
+        if (! ErpSchema::hasTable((new OrdemServico)->getTable())) {
             return;
         }
-        if (! Schema::hasColumn((new OrdemServico)->getTable(), 'faturamento_pagamentos')) {
+        if (! ErpSchema::hasColumn((new OrdemServico)->getTable(), 'faturamento_pagamentos')) {
             return;
         }
 
@@ -478,7 +478,7 @@ final class CaixaLancamentoMeiosResumo
      */
     private function preencherViaPdv(Collection $rows, array &$out): void
     {
-        if (! Schema::hasTable((new PdvCaixaMovimento)->getTable())) {
+        if (! ErpSchema::hasTable((new PdvCaixaMovimento)->getTable())) {
             return;
         }
 

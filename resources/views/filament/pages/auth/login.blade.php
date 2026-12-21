@@ -416,12 +416,48 @@
                 targetPercent = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
             }
 
-            function finishComplete() {
+            async function waitUntilLoginReady() {
+                const loginUrl = '/admin/login';
+                const deadline = Date.now() + 120000;
+
+                while (Date.now() < deadline) {
+                    try {
+                        const response = await fetch(loginUrl + '?ready=' + Date.now(), {
+                            credentials: 'same-origin',
+                            cache: 'no-store',
+                            redirect: 'follow',
+                            headers: { 'Accept': 'text/html' },
+                        });
+                        // 200 no login (convidado) ou 200 no painel após o 302 do login autenticado.
+                        if (response.ok) {
+                            return true;
+                        }
+                    } catch (e) {
+                        // Runtime/Laravel ainda reiniciando.
+                    }
+
+                    await new Promise(function (resolve) {
+                        window.setTimeout(resolve, 400);
+                    });
+                }
+
+                return false;
+            }
+
+            async function finishComplete() {
                 stopAll();
+                lastMeta.message = 'Aguardando o login ficar disponível…';
+                paintUi();
+
+                const ready = await waitUntilLoginReady();
+                if (!ready) {
+                    lastMeta.message = 'O login não ficou disponível após a atualização. Feche e abra o ERP.';
+                    paintUi();
+                    return;
+                }
+
                 const runId = expectedRunId;
-                window.setTimeout(function () {
-                    if (typeof onComplete === 'function') onComplete(runId);
-                }, 350);
+                if (typeof onComplete === 'function') onComplete(runId);
             }
 
             function runIdMatches(data) {

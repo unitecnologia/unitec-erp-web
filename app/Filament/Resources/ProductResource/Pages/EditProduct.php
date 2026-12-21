@@ -63,6 +63,7 @@ class EditProduct extends EditRecord
                 (int) $this->record->id,
                 (string) $this->record->codigo,
                 (bool) $this->record->ativo,
+                (string) ($this->record->codigo_barras ?? ''),
             );
         }
 
@@ -91,6 +92,7 @@ class EditProduct extends EditRecord
             ProductListReturnContext::flashSavedProduct([
                 'id' => (int) $this->record->id,
                 'codigo' => (string) $this->record->codigo,
+                'codigo_barras' => (string) ($this->record->codigo_barras ?? ''),
                 'ativo' => (bool) $this->record->ativo,
             ]);
         }

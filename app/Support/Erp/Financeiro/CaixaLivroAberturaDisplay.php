@@ -15,6 +15,11 @@ use Illuminate\Support\Collection;
  */
 final class CaixaLivroAberturaDisplay
 {
+    /** @var array<string, CaixaLivroMovimento|null> */
+    private static array $movRefMemo = [];
+
+    private static int $movRefRequestId = 0;
+
     public const ID_BASE_ABERTURA = -1_000_000_000;
 
     public const ID_BASE_FECHAMENTO = -2_000_000_000;
@@ -84,12 +89,24 @@ final class CaixaLivroAberturaDisplay
             return null;
         }
 
-        $aberto = $svc->movimentoAberto($empresaId, $contaId);
-        if ($aberto) {
-            return $aberto;
+        $memoKey = $empresaId.'.'.$contaId;
+        try {
+            $requestId = spl_object_id(request());
+        } catch (\Throwable) {
+            $requestId = 0;
         }
 
-        return CaixaLivroMovimento::query()
+        if ($requestId !== self::$movRefRequestId) {
+            self::$movRefMemo = [];
+            self::$movRefRequestId = $requestId;
+        }
+
+        if (array_key_exists($memoKey, self::$movRefMemo)) {
+            return self::$movRefMemo[$memoKey];
+        }
+
+        $aberto = $svc->movimentoAberto($empresaId, $contaId);
+        $mov = $aberto ?: CaixaLivroMovimento::query()
             ->with(['abertoPor:id,name', 'fechadoPor:id,name'])
             ->where('empresa_id', $empresaId)
             ->where('caixa_conta_id', $contaId)
@@ -97,6 +114,8 @@ final class CaixaLivroAberturaDisplay
             ->orderByDesc('fechado_em')
             ->orderByDesc('id')
             ->first();
+
+        return self::$movRefMemo[$memoKey] = $mov;
     }
 
     /**

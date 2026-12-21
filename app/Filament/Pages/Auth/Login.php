@@ -132,6 +132,15 @@ class Login extends BaseLogin
 
         // Já autenticado aguardando Sim/Não da atualização.
         if (filament()->auth()->check() && session('erp_awaiting_update_choice')) {
+            // Apply já concluiu e limpou atualizacao/: entra no painel sem novo Livewire
+            // na página antiga (snapshot pré-update pode responder 404 no Livewire novo).
+            if (! AtualizacaoPasta::ensurePendingReady()) {
+                $this->clearUpdatePromptSession();
+                $this->finishLoginAfterUpdateChoice();
+
+                return;
+            }
+
             $snapshot = $this->snapshotForAtualizacaoGate();
             if ($this->shouldSkipAtualizacaoPrompt($snapshot)) {
                 $this->clearUpdatePromptSession();
@@ -684,8 +693,8 @@ class Login extends BaseLogin
         $this->js(
             'window.UnitecUpdateProgress && window.UnitecUpdateProgress.start('
             .'document.querySelector("[data-unitec-update-dialog]"),'
-            .'(runId) => $wire.finalizarAtualizacaoAplicada(runId),'
-            .'(message) => $wire.falharAtualizacaoAplicada(message),'
+            .'async (runId) => { window.location.replace('.Js::from('/admin/login').'); },'
+            .'(message) => {},'
             .Js::from($runId)
             .')'
         );
