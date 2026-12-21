@@ -11,6 +11,7 @@ use App\Filament\Resources\NfeResource\Pages\Concerns\ManagesNfeCancelamento;
 use App\Filament\Resources\NfeResource\Pages\Concerns\ManagesNfeCartaCorrecao;
 use App\Filament\Resources\NfeResource\Pages\Concerns\ManagesNfeCceDispatch;
 use App\Filament\Resources\NfeResource\Pages\Concerns\ManagesNfeContadorEmail;
+use App\Filament\Resources\NfeResource\Pages\Concerns\ManagesNfeTransportadoraXml;
 use App\Filament\Resources\NfeResource\Pages\Concerns\ManagesNfeDanfeEmail;
 use App\Filament\Resources\NfeResource\Pages\Concerns\ManagesNfeDuplicacao;
 use App\Filament\Resources\NfeResource\Pages\Concerns\ManagesNfeEmissaoModal;
@@ -70,6 +71,7 @@ class ListNfes extends ListRecords
     use ManagesNfeHistoricoModal;
     use ManagesNfeRelatorio;
     use ManagesNfeContadorEmail;
+    use ManagesNfeTransportadoraXml;
     use ManagesTransportadoraFormModal;
 
     protected static string $resource = NfeResource::class;
@@ -709,6 +711,7 @@ class ListNfes extends ListRecords
             'searchInput' => '.erp-nfe__search-text, .erp-nfe__search-date-from, .erp-field-dd__btn',
             'create' => 'createNfe',
             'edit' => 'editNfe',
+            'blockingSelector' => '.erp-nfe-transp-xml-modal, .erp-orc-email-modal',
             'extraKeys' => [
                 'F4' => ['method' => 'cancelarNfe'],
                 'F5' => ['method' => 'inutilizarNfe'],
@@ -716,6 +719,7 @@ class ListNfes extends ListRecords
                 'F8' => ['method' => 'cartaCorrecaoNfe'],
                 'F9' => ['method' => 'openNfeDanfeEmailFromList'],
                 'F10' => ['method' => 'printRelatorioNfe'],
+                'F11' => ['method' => 'openNfeTransportadoraXmlModal'],
                 'F12' => ['method' => 'openNfeContadorEmailModal'],
             ],
         ];
@@ -1111,6 +1115,7 @@ class ListNfes extends ListRecords
                 View::make('filament.components.erp.nfe.espelho-modal'),
                 View::make('filament.components.erp.nfe.espelho-email-modal'),
                 View::make('filament.components.erp.nfe.email-contador-modal'),
+                View::make('filament.components.erp.nfe.xml-transportadora-modal'),
             ]);
     }
 

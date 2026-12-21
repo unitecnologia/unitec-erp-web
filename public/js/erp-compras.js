@@ -81,6 +81,180 @@ window.ErpComprasPrint = {
     },
 };
 
+function erpComprasLivewireFromEl(el) {
+    const root = el && el.closest ? el.closest('[wire\\:id]') : null;
+    const id = root ? root.getAttribute('wire:id') : null;
+
+    return id && window.Livewire ? window.Livewire.find(id) : null;
+}
+
+function erpLancPrecifHost() {
+    const lanc = document.querySelector('.erp-compras-lancamento-modal');
+
+    return lanc ? (lanc.closest('[wire\\:id]') || lanc.parentElement) : null;
+}
+
+function closeErpLancPrecificacaoDom() {
+    document.querySelectorAll('.erp-prod-precificacao-modal').forEach((modal) => {
+        modal.remove();
+    });
+}
+
+function mountErpLancPrecificacaoHtml(html) {
+    const host = erpLancPrecifHost();
+
+    if (! host || ! html) {
+        return;
+    }
+
+    closeErpLancPrecificacaoDom();
+
+    const wrap = document.createElement('div');
+    wrap.innerHTML = String(html).trim();
+    const modal = wrap.querySelector('.erp-prod-precificacao-modal') || wrap.firstElementChild;
+
+    if (! modal) {
+        return;
+    }
+
+    modal.setAttribute('data-erp-lanc-precif-injected', '1');
+    host.appendChild(modal);
+
+    if (window.Alpine && typeof window.Alpine.initTree === 'function') {
+        window.Alpine.initTree(modal);
+    }
+
+    if (window.ErpMasks && typeof window.ErpMasks.init === 'function') {
+        window.ErpMasks.init(modal);
+    }
+}
+
+function closeErpLancLotesDom() {
+    document.querySelectorAll('.erp-compras-lotes-modal').forEach((modal) => {
+        modal.remove();
+    });
+}
+
+function mountErpLancLotesHtml(html) {
+    const host = erpLancPrecifHost();
+
+    if (! host || ! html) {
+        return;
+    }
+
+    closeErpLancLotesDom();
+
+    const wrap = document.createElement('div');
+    wrap.innerHTML = String(html).trim();
+    const modal = wrap.querySelector('.erp-compras-lotes-modal') || wrap.firstElementChild;
+
+    if (! modal) {
+        return;
+    }
+
+    modal.setAttribute('data-erp-lanc-lotes-injected', '1');
+    host.appendChild(modal);
+
+    if (window.Alpine && typeof window.Alpine.initTree === 'function') {
+        window.Alpine.initTree(modal);
+    }
+
+    if (window.ErpMasks && typeof window.ErpMasks.init === 'function') {
+        window.ErpMasks.init(modal);
+    }
+}
+
+function patchErpLancLotesCelula(payload) {
+    const data = payload && payload.index != null
+        ? payload
+        : (Array.isArray(payload) ? payload[0] : payload);
+
+    if (! data || data.index == null) {
+        return;
+    }
+
+    const tr = document.querySelector('.erp-compras-lancamento-modal tr[data-erp-lanc-row="' + String(data.index) + '"]');
+    const td = tr && tr.querySelector('.erp-compras-lancamento-modal__cell--lotes');
+
+    if (! td) {
+        return;
+    }
+
+    const index = String(data.index);
+
+    if (data.controla) {
+        td.innerHTML = '<button type="button" class="erp-compras-lancamento-modal__lotes-btn" wire:click.stop="abrirLancamentoLotesModal(' + index + ')" title="Informar lotes e validades">' + String(data.label || 'Informar') + '</button>';
+
+        return;
+    }
+
+    if (data.product) {
+        td.innerHTML = '<button type="button" class="erp-compras-lancamento-modal__lotes-btn" wire:click.stop="habilitarLancamentoLoteProduto(' + index + ')" title="Habilitar controle de lote/validade neste produto">Habilitar</button>';
+
+        return;
+    }
+
+    td.innerHTML = '<div class="erp-compras-lancamento-modal__cell-input erp-compras-lancamento-modal__cell-input--readonly erp-compras-lancamento-modal__cell-input--center">—</div>';
+}
+
+function bindErpComprasLancPrecificacao() {
+    if (window.__erpComprasLancPrecificacaoBound) {
+        return;
+    }
+
+    window.__erpComprasLancPrecificacaoBound = true;
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') {
+            return;
+        }
+
+        const precif = document.querySelector('.erp-prod-precificacao-modal');
+        const lanc = document.querySelector('.erp-compras-lancamento-modal');
+
+        if (! precif || ! lanc) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+
+        const wire = erpComprasLivewireFromEl(precif) || erpComprasLivewireFromEl(lanc);
+
+        if (wire && typeof wire.call === 'function') {
+            wire.call('closeProductPrecificacao');
+        }
+    }, true);
+}
+
+function bindErpComprasDanfeLancamento() {
+    if (window.__erpComprasDanfeLancamentoBound) {
+        return;
+    }
+
+    window.__erpComprasDanfeLancamentoBound = true;
+
+    document.addEventListener('click', (event) => {
+        const button = event.target instanceof Element
+            ? event.target.closest('.erp-compras-lancamento-modal [data-erp-print-nota]')
+            : null;
+
+        if (! button) {
+            return;
+        }
+
+        const url = button.getAttribute('data-erp-danfe-url');
+
+        if (! url) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        window.ErpComprasPrint.openDanfe(url);
+    }, true);
+}
+
 /**
  * Enter no lançamento de compras.
  * - Foco imediato no próximo campo (sem esperar Livewire)
@@ -94,7 +268,8 @@ window.ErpComprasLancEnter = {
     lastCommitKey: '',
 
     isNavigating() {
-        return Date.now() < (this.navigateUntil || 0);
+        return Date.now() < (this.navigateUntil || 0)
+            || Date.now() < (window.__erpLancFocusUntil || 0);
     },
 
     armNavigate(ms = 1500) {
@@ -188,10 +363,13 @@ window.ErpComprasLancEnter = {
             return;
         }
 
-        body.querySelectorAll('.erp-compras-lancamento-modal__row--selected').forEach((row) => {
-            row.classList.remove('erp-compras-lancamento-modal__row--selected');
-        });
-        tr.classList.add('erp-compras-lancamento-modal__row--selected');
+        if (! tr.classList.contains('erp-compras-lancamento-modal__row--selected')) {
+            const prev = body.querySelector('.erp-compras-lancamento-modal__row--selected');
+            if (prev && prev !== tr) {
+                prev.classList.remove('erp-compras-lancamento-modal__row--selected');
+            }
+            tr.classList.add('erp-compras-lancamento-modal__row--selected');
+        }
     },
 
     setMaskedValue(input, formatted) {
@@ -244,23 +422,31 @@ window.ErpComprasLancEnter = {
     focar(col, index) {
         const input = this.findInput(col, index);
 
-        if (! input || input.disabled || input.readOnly) {
+        if (! input || input.disabled) {
             return false;
         }
 
-        this.marcarLinha(input);
+        input.removeAttribute('readonly');
 
         try {
             input.focus({ preventScroll: true });
-            input.select();
         } catch (error) {
             try {
                 input.focus();
-                input.select();
             } catch (ignored) {
                 return false;
             }
         }
+
+        this.marcarLinha(input);
+
+        window.setTimeout(() => {
+            try {
+                input.select();
+            } catch (ignored) {
+                // ignore
+            }
+        }, 0);
 
         return document.activeElement === input;
     },
@@ -492,6 +678,28 @@ function bindErpComprasLivewireEvents() {
         }
     });
 
+    window.Livewire.on('erp-lanc-precif-html', (payload) => {
+        const html = payload?.html ?? payload?.[0]?.html;
+        mountErpLancPrecificacaoHtml(html);
+    });
+
+    window.Livewire.on('erp-lanc-precif-close', () => {
+        closeErpLancPrecificacaoDom();
+    });
+
+    window.Livewire.on('erp-lanc-lotes-html', (payload) => {
+        const html = payload?.html ?? payload?.[0]?.html;
+        mountErpLancLotesHtml(html);
+    });
+
+    window.Livewire.on('erp-lanc-lotes-close', () => {
+        closeErpLancLotesDom();
+    });
+
+    window.Livewire.on('erp-lanc-lotes-celula', (payload) => {
+        patchErpLancLotesCelula(payload);
+    });
+
     window.Livewire.on('erp-masks-refresh', () => {
         refreshErpComprasMasks(document);
     });
@@ -501,11 +709,7 @@ function bindErpComprasLivewireEvents() {
             || el?.querySelector?.('.erp-compras-lancamento-modal, .erp-compras-page, .erp-compras')) {
             refreshErpComprasMasks(el);
 
-            const pending = window.ErpComprasLancEnter.pendingFocus;
-
-            if (pending && window.ErpComprasLancEnter.isNavigating()) {
-                window.ErpComprasLancEnter.focar(pending.col, pending.index);
-            }
+            // Foco da grade é só local no Enter; morph/resposta atrasada não reposiciona.
         }
     });
 }
@@ -541,15 +745,21 @@ function bindErpComprasLancEnter() {
 document.addEventListener('livewire:init', bindErpComprasLivewireEvents);
 document.addEventListener('DOMContentLoaded', () => {
     bindErpComprasLivewireEvents();
+    bindErpComprasDanfeLancamento();
+    bindErpComprasLancPrecificacao();
     bindErpComprasLancEnter();
     refreshErpComprasMasks(document);
 });
 document.addEventListener('livewire:navigated', () => {
     bindErpComprasLivewireEvents();
+    bindErpComprasDanfeLancamento();
+    bindErpComprasLancPrecificacao();
     bindErpComprasLancEnter();
     refreshErpComprasMasks(document);
 });
 
+bindErpComprasDanfeLancamento();
+bindErpComprasLancPrecificacao();
 bindErpComprasLancEnter();
 
 if (window.Livewire) {

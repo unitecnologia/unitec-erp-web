@@ -29,6 +29,13 @@ final class AtualizacaoApplyService
 
     private const ENV_LOCK_HELD = 'UNITEC_APPLY_LOCK_HELD';
 
+    /**
+     * Espera máxima pelo upgrade do gateway antes de concluir a atualização. Passado o prazo, o
+     * upgrade segue sozinho em segundo plano (com backup e rollback próprios): o WhatsApp não
+     * segura o ERP em 99% e nada é interrompido no meio da troca de arquivos.
+     */
+    private const WHATSAPP_UPGRADE_ESPERA_SEGUNDOS = 60;
+
     /** Providers/namespaces DEV que nunca podem ficar em packages.php de produção. */
     private const FORBIDDEN_DEV_PROVIDER_NEEDLES = [
         'Laravel\\Pail\\',
@@ -337,15 +344,26 @@ final class AtualizacaoApplyService
             ]);
             AtualizacaoLog::line('WhatsApp', 'inicio gateway-upgrade', $appPath);
             try {
-                $saida = $this->runCliArtisanCapture($appPath, 'unitec:whatsapp-gateway-upgrade --apply');
+                $saida = $this->runCliArtisanCapture(
+                    $appPath,
+                    ['unitec:whatsapp-gateway-upgrade', '--apply'],
+                    self::WHATSAPP_UPGRADE_ESPERA_SEGUNDOS,
+                );
                 $linha = trim($saida['stdout'] !== '' ? $saida['stdout'] : $saida['stderr']);
                 $resultado = 'desconhecido';
 
-                if (preg_match('/\[([a-z_]+)\]/u', $linha, $m) === 1) {
+                if (! $saida['segundo_plano'] && preg_match('/\[([a-z_]+)\]/u', $linha, $m) === 1) {
                     $resultado = $m[1];
                 }
 
-                if ($saida['code'] === 0 && $resultado === 'atualizado') {
+                if ($saida['segundo_plano']) {
+                    AtualizacaoLog::line(
+                        'WhatsApp',
+                        'em segundo plano (nao critico) apos '.self::WHATSAPP_UPGRADE_ESPERA_SEGUNDOS
+                        .' s; resultado em storage/logs/whatsapp-gateway-upgrade.log',
+                        $appPath,
+                    );
+                } elseif ($saida['code'] === 0 && $resultado === 'atualizado') {
                     AtualizacaoLog::line('WhatsApp', 'atualizado — '.$linha, $appPath);
                 } else {
                     AtualizacaoLog::line(
@@ -1837,38 +1855,146 @@ final class AtualizacaoApplyService
     }
 
     /**
-     * @return array{code: int, stdout: string, stderr: string}
+     * Saída em arquivo, não em pipe: um pipe só chega ao fim quando todo processo que herdou a alça
+     * morre (o Node do gateway segurava a atualização em 99%).
+     * No Windows o artisan nasce por Start-Process (ShellExecute) e não herda NENHUMA alça deste
+     * processo: nem o pipe do apply que nos chamou nem a trava geral da atualização. Se passar do
+     * prazo, segue sozinho (com a trava própria do gateway) sem prender a atualização nem as estações.
+     * O comando nunca é encerrado (poderia estar no meio da troca de arquivos).
+     * proc_close só roda com o processo já encerrado, pois no Windows ele espera sem limite.
+     *
+     * @param  list<string>  $artisanArgs
+     * @return array{code: int, stdout: string, stderr: string, segundo_plano: bool}
      */
-    private function runCliArtisanCapture(string $appPath, string $artisanArgs): array
+    private function runCliArtisanCapture(string $appPath, array $artisanArgs, int $esperaSegundos): array
     {
         $php = $this->resolvePhp($appPath);
-        $command = '"'.$php.'" artisan '.$artisanArgs;
+        $windows = PHP_OS_FAMILY === 'Windows';
+        $resumo = mb_substr(implode(' ', array_merge([$php, 'artisan'], $artisanArgs)), 0, 160);
+        $logs = $appPath.DIRECTORY_SEPARATOR.'storage'.DIRECTORY_SEPARATOR.'logs';
+        File::ensureDirectoryExists($logs);
+
+        // Sobras de comandos que seguiram em segundo plano em atualizações anteriores.
+        foreach (glob($logs.DIRECTORY_SEPARATOR.'erp-atualizacao-cmd-*') ?: [] as $antigo) {
+            if (@filemtime($antigo) < time() - 86400) {
+                @unlink($antigo);
+            }
+        }
+
+        $base = $logs.DIRECTORY_SEPARATOR.'erp-atualizacao-cmd-'.getmypid().'-'.bin2hex(random_bytes(3));
+        $outFile = $base.'.out';
+        $errFile = $base.'.err';
+
+        if ($windows) {
+            $command = [
+                'powershell', '-NoProfile', '-NonInteractive', '-Command',
+                $this->scriptComandoIndependente($php, $artisanArgs, $appPath, $outFile, $errFile, $esperaSegundos),
+            ];
+            $procBase = $base.'.ps';
+            // O PowerShell só espera o prazo e sai; a folga cobre a partida dele em PC lento.
+            $limiteProc = $esperaSegundos + 30;
+        } else {
+            $command = array_merge([$php, 'artisan'], $artisanArgs);
+            $procBase = $base;
+            $limiteProc = $esperaSegundos;
+        }
+
         $descriptor = [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
+            0 => ['file', $windows ? 'NUL' : '/dev/null', 'r'],
+            1 => ['file', $procBase.'.out', 'w'],
+            2 => ['file', $procBase.'.err', 'w'],
         ];
         $proc = proc_open($command, $descriptor, $pipes, $appPath);
         if (! is_resource($proc)) {
-            throw new RuntimeException('Nao foi possivel executar: '.$command);
+            throw new RuntimeException('Nao foi possivel executar: '.$resumo);
         }
 
-        fclose($pipes[0]);
-        $stdout = stream_get_contents($pipes[1]) ?: '';
-        $stderr = stream_get_contents($pipes[2]) ?: '';
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $code = proc_close($proc);
+        $limite = microtime(true) + $limiteProc;
+        $code = -1;
+        $segundoPlano = false;
+        $pid = 0;
+
+        while (true) {
+            $status = proc_get_status($proc);
+            $pid = (int) $status['pid'];
+            if (! $status['running']) {
+                $code = (int) $status['exitcode'];
+                proc_close($proc);
+                break;
+            }
+
+            if (microtime(true) >= $limite) {
+                $segundoPlano = true;
+                // Sem proc_close: o recurso é liberado sem esperar e o comando continua vivo.
+                unset($proc);
+                break;
+            }
+
+            usleep(250_000);
+        }
+
+        $psErro = '';
+        if ($windows && ! $segundoPlano) {
+            $ps = (string) @file_get_contents($procBase.'.out');
+            $psErro = trim((string) @file_get_contents($procBase.'.err'));
+            @unlink($procBase.'.out');
+            @unlink($procBase.'.err');
+
+            if (preg_match('/^exit=(-?\d+)/m', $ps, $m) === 1) {
+                $code = (int) $m[1];
+            } elseif (preg_match('/^pid=(\d+)/m', $ps, $m) === 1) {
+                $segundoPlano = true;
+                $pid = (int) $m[1];
+            } else {
+                $code = -1;
+            }
+        }
+
+        $stdout = (string) @file_get_contents($outFile);
+        $stderr = trim((string) @file_get_contents($errFile).' '.$psErro);
+        if (! $segundoPlano) {
+            @unlink($outFile);
+            @unlink($errFile);
+        }
 
         AtualizacaoLog::line(
             'Shell',
-            'exit='.$code.' cmd='.mb_substr($command, 0, 160)
+            ($segundoPlano ? 'SEGUNDO PLANO apos '.$esperaSegundos.'s pid='.$pid : 'exit='.$code).' cmd='.$resumo
             .' stdout='.mb_substr(trim($stdout), 0, 240)
             .' stderr='.mb_substr(trim($stderr), 0, 200),
             $appPath,
         );
 
-        return ['code' => $code, 'stdout' => $stdout, 'stderr' => $stderr];
+        return ['code' => $code, 'stdout' => $stdout, 'stderr' => $stderr, 'segundo_plano' => $segundoPlano];
+    }
+
+    /**
+     * Start-Process sem -Redirect* usa ShellExecute (sem herança de alças); o cmd.exe abre os arquivos
+     * de saída. O PowerShell espera até o prazo e devolve "exit=N" ou, se o comando seguir, "pid=N".
+     *
+     * @param  list<string>  $artisanArgs
+     */
+    private function scriptComandoIndependente(
+        string $php,
+        array $artisanArgs,
+        string $appPath,
+        string $outFile,
+        string $errFile,
+        int $esperaSegundos,
+    ): string {
+        $partes = array_merge([$php, 'artisan'], $artisanArgs);
+        $linha = implode(' ', array_map(fn (string $p): string => '"'.$p.'"', $partes))
+            .' 1>"'.$outFile.'" 2>"'.$errFile.'"';
+        $argumentos = str_replace("'", "''", '/d /s /c "'.$linha.'"');
+        $dir = str_replace("'", "''", $appPath);
+        $ms = max(1, $esperaSegundos) * 1000;
+
+        return <<<POWERSHELL
+\$ErrorActionPreference = 'Stop'
+\$p = Start-Process -FilePath "\$env:SystemRoot\\System32\\cmd.exe" -ArgumentList '{$argumentos}' -WorkingDirectory '{$dir}' -WindowStyle Hidden -PassThru
+\$null = \$p.Handle
+if (\$p.WaitForExit({$ms})) { Write-Output ('exit=' + \$p.ExitCode) } else { Write-Output ('pid=' + \$p.Id) }
+POWERSHELL;
     }
 
     private function runShell(string $command, string $cwd): void

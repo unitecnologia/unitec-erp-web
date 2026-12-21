@@ -50,6 +50,7 @@
             @if ($selCount > 0)
                 <span class="erp-ajusta-precos__sel-badge">{{ $selCount }} selecionado(s)</span>
             @endif
+            <span class="erp-ajusta-precos__sel-limit">Limite: {{ \App\Filament\Resources\AjustaPrecoResource\Pages\ListAjustaPrecos::SELECTION_LIMIT }} produtos. F2 inverte a seleção da consulta atual.</span>
         </div>
 
         {{-- Linha 1: descrição + código + status + todas empresas --}}
@@ -280,6 +281,7 @@
                                     @if (! empty($field['maxlength'])) maxlength="{{ $field['maxlength'] }}" @endif
                                     wire:model="{{ $field['model'] }}"
                                     class="erp-ajusta-precos__input erp-ajusta-precos__input--apply"
+                                    placeholder=""
                                     autocomplete="off"
                                 >
                                 <button
@@ -297,6 +299,17 @@
                             </div>
                         </label>
                     @endforeach
+                </div>
+            </div>
+        @endif
+
+        @if ($this->confirmacaoAberta)
+            <div class="erp-ajusta-precos__confirm @if ($this->confirmacaoZero) is-zero @endif" role="alertdialog" aria-labelledby="ajp-confirm-title">
+                <div class="erp-ajusta-precos__confirm-title" id="ajp-confirm-title">Confirmar gravação</div>
+                <p class="erp-ajusta-precos__confirm-text">{{ $this->confirmacaoTexto }}</p>
+                <div class="erp-ajusta-precos__confirm-actions">
+                    <button type="button" class="erp-ajusta-precos__btn erp-ajusta-precos__btn--search" wire:click="confirmarGravacao">Confirmar</button>
+                    <button type="button" class="erp-ajusta-precos__btn erp-ajusta-precos__btn--ghost" wire:click="cancelarConfirmacao">Cancelar</button>
                 </div>
             </div>
         @endif

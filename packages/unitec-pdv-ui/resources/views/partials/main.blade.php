@@ -462,6 +462,15 @@
         </button>
     </div>
 
+    <div class="erp-pdv__toolbar-brand" aria-hidden="true">
+        <img
+            src="{{ asset('img/erp/brand/unitecnologia-logo-branca.png') }}"
+            alt=""
+            class="erp-pdv__toolbar-logo"
+            decoding="async"
+        >
+    </div>
+
     @php($caixaAberto = (bool) ($this->caixaAberto ?? false))
     <div class="erp-pdv__toolbar-actions">
         <button type="button" wire:click="openMenuFiscal" class="erp-pdv__tool-btn" title="Menu Fiscal">
@@ -496,13 +505,11 @@
             <kbd class="erp-pdv__tool-fn">F3</kbd>
             <span class="erp-pdv__tool-label erp-pdv__tool-label--tight">Acesso Rápido</span>
         </button>
-        @if ($this->pdvExibirResumoCaixa)
-        <button type="button" wire:click="openPdvModal('resumo')" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
-            @include('pdvui::partials.tool-icon', ['name' => 'resumo'])
-            <kbd class="erp-pdv__tool-fn">F8</kbd>
-            <span class="erp-pdv__tool-label">Res. Caixa</span>
+        <button type="button" wire:click="openBuscaPrecoModal" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
+            @include('pdvui::partials.tool-icon', ['name' => 'busca-preco'])
+            <kbd class="erp-pdv__tool-fn">Ctrl+L</kbd>
+            <span class="erp-pdv__tool-label">Busca Preço</span>
         </button>
-        @endif
         <button type="button" wire:click="openPdvModal('sangria')" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
             @include('pdvui::partials.tool-icon', ['name' => 'sangria'])
             <kbd class="erp-pdv__tool-fn">F9</kbd>

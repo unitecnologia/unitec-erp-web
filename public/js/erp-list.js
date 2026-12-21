@@ -244,7 +244,17 @@ function bindRowSelection(page, config) {
 
         // Produtos: abre a edição na hora, sem esperar highlightRecord nem editProduct.
         if (recordKey && editUrl.includes('__RECORD__')) {
-            window.location.assign(editUrl.split('__RECORD__').join(encodeURIComponent(recordKey)));
+            let target = editUrl.split('__RECORD__').join(encodeURIComponent(recordKey));
+
+            if (
+                erpListPageHasClass(page, 'erp-produtos-page')
+                && ! page.classList.contains('erp-pdv-embed')
+                && typeof window.__erpProdutosEditUrlWithReturn === 'function'
+            ) {
+                target = window.__erpProdutosEditUrlWithReturn(target);
+            }
+
+            window.location.assign(target);
 
             return;
         }
@@ -576,6 +586,30 @@ function ensureKeyboardShortcutsBound() {
         }
 
         event.preventDefault();
+
+        // Cadastro principal de produtos: F3 leva o contexto da grade (pesquisa/página).
+        if (
+            event.key === 'F3'
+            && erpListPageHasClass(activePage, 'erp-produtos-page')
+            && ! activePage.classList.contains('erp-pdv-embed')
+            && typeof config.editUrl === 'string'
+            && config.editUrl.includes('__RECORD__')
+        ) {
+            const selected = activePage.querySelector('.fi-ta-row.erp-row-selected');
+            const recordKey = getRecordKeyFromRow(selected);
+
+            if (recordKey) {
+                let target = config.editUrl.split('__RECORD__').join(encodeURIComponent(recordKey));
+
+                if (typeof window.__erpProdutosEditUrlWithReturn === 'function') {
+                    target = window.__erpProdutosEditUrlWithReturn(target);
+                }
+
+                window.location.assign(target);
+
+                return;
+            }
+        }
 
         // Abre o shell do envio na hora (antes do roundtrip Livewire).
         if (method === 'openEmailModal' && typeof window.__erpOsShowEmailModalShell === 'function') {

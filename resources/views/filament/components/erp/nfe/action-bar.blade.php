@@ -61,6 +61,10 @@
         <span class="erp-nfe-actions__icon">📄</span>
         <span class="erp-nfe-actions__label"><kbd>F12</kbd> | Enviar Contador</span>
     </button>
+    <button type="button" wire:click="openNfeTransportadoraXmlModal" class="erp-nfe-actions__btn" data-erp-key="F11">
+        <span class="erp-nfe-actions__icon">📦</span>
+        <span class="erp-nfe-actions__label"><kbd>F11</kbd> | Enviar Transportadora</span>
+    </button>
     <button type="button" wire:click="refreshTable" class="erp-nfe-actions__btn">
         <span class="erp-nfe-actions__icon">↻</span>
         <span class="erp-nfe-actions__label">Atualizar</span>

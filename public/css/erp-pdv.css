@@ -9270,6 +9270,62 @@
     height: 0;
 }
 
+.erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-brand {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+    padding: 0 0.7rem;
+    pointer-events: none;
+    container-type: inline-size;
+}
+
+.erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-logo {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: min(13.75rem, calc(100% - 0.4rem));
+    max-height: 2.45rem;
+    object-fit: contain;
+    object-position: center;
+}
+
+.erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-actions {
+    flex: 0 1 auto;
+}
+
+@media (max-width: 1600px) {
+    .erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-logo {
+        max-width: min(11.25rem, calc(100% - 0.4rem));
+        max-height: 2.1rem;
+    }
+}
+
+@media (max-width: 1366px) {
+    .erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-logo {
+        max-width: min(6.6rem, calc(100% - 0.45rem));
+        max-height: 1.45rem;
+    }
+}
+
+@media (max-width: 1320px) {
+    .erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-brand {
+        display: none;
+    }
+
+    .erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-actions {
+        flex: 1 1 auto;
+    }
+}
+
+@container (max-width: 5.5rem) {
+    .erp-pdv > .erp-pdv__toolbar .erp-pdv__toolbar-logo {
+        display: none;
+    }
+}
+
 .erp-pdv > .erp-pdv__toolbar .erp-pdv__tool-btn {
     position: relative;
 }

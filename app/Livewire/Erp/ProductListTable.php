@@ -39,9 +39,18 @@ class ProductListTable extends Component
 
     public string $sortDirection = 'asc';
 
+    public ?int $highlightedRecordId = null;
+
     protected ?Empresa $empresaMemo = null;
 
     protected bool $empresaResolved = false;
+
+    public function mount(?int $highlightedRecordId = null): void
+    {
+        $sel = (int) request()->query('sel', 0);
+
+        $this->highlightedRecordId = $highlightedRecordId ?: ($sel > 0 ? $sel : null);
+    }
 
     /**
      * $seq identifica o request no navegador para descartar resposta antiga.
@@ -60,6 +69,7 @@ class ProductListTable extends Component
         $this->localSearch = $term;
         $this->sortColumn = null;
         $this->sortDirection = 'asc';
+        $this->highlightedRecordId = null;
         $this->resetPage();
     }
 
@@ -111,6 +121,7 @@ class ProductListTable extends Component
                     }
                     url.searchParams.delete("campos");
                     url.searchParams.delete("q");
+                    url.searchParams.delete("sel");
                     window.history.replaceState({}, "", url);
                 } catch (e) {}
             })()',
@@ -182,6 +193,7 @@ class ProductListTable extends Component
             $this->sortDirection = 'asc';
         }
 
+        $this->highlightedRecordId = null;
         $this->resetPage();
     }
 
@@ -203,6 +215,7 @@ class ProductListTable extends Component
             'records' => $this->records(),
             'formatter' => app(ProductListRowFormatter::class),
             'isSeriais' => $this->isSeriaisView(),
+            'highlightedRecordId' => $this->highlightedRecordId,
         ]);
     }
 
@@ -215,15 +228,7 @@ class ProductListTable extends Component
             return $query->paginate($this->perPage);
         }
 
-        $builder = new ProductListQueryBuilder(
-            statusFilter: $this->statusFilter,
-            searchColumn: $this->searchColumn,
-            localSearch: $this->localSearch,
-            empresa: $this->currentEmpresa(),
-            applyDefaultOrder: false,
-            searchFieldsActive: $this->searchFieldsActive,
-            deferReservaSum: true,
-        );
+        $builder = $this->productListBuilder();
 
         // COUNT sem JOIN de estoque de display (Etapa B) — preserva total/paginação.
         $total = $builder->countForPagination();
@@ -345,6 +350,19 @@ class ProductListTable extends Component
         if (in_array($this->sortColumn, $allowed, true)) {
             $query->orderBy($this->sortColumn, $dir);
         }
+    }
+
+    protected function productListBuilder(): ProductListQueryBuilder
+    {
+        return new ProductListQueryBuilder(
+            statusFilter: $this->statusFilter,
+            searchColumn: $this->searchColumn,
+            localSearch: $this->localSearch,
+            empresa: $this->currentEmpresa(),
+            applyDefaultOrder: false,
+            searchFieldsActive: $this->searchFieldsActive,
+            deferReservaSum: true,
+        );
     }
 
     protected function isSeriaisView(): bool

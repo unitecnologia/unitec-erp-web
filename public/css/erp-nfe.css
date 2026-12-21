@@ -7559,3 +7559,116 @@
     background: var(--erp-brand-primary-dark, #0f3460) !important;
     color: #fff !important;
 }
+
+.erp-nfe-page .erp-nfe-transp-xml-modal .erp-lookup-modal__window {
+    width: min(52rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal .erp-orc-email-modal__body {
+    overflow: auto;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal .erp-orc-email-modal__field {
+    grid-template-columns: 7.4rem minmax(0, 1fr);
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__lookup-wrap {
+    position: relative;
+    min-width: 0;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__periodo {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.55rem;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__lista {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__lista-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__todas {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__grid-wrap {
+    max-height: 14rem;
+    overflow: auto;
+    border: 1px solid var(--erp-border-light, #c7d5e8);
+    border-radius: var(--erp-radius-sm, 6px);
+    background: #fff;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__grid {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78rem;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__grid th,
+.erp-nfe-page .erp-nfe-transp-xml-modal__grid td {
+    padding: 0.22rem 0.4rem;
+    border-bottom: 1px solid #e2e8f0;
+    border-right: 1px solid #b8c8d8;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__grid th:last-child,
+.erp-nfe-page .erp-nfe-transp-xml-modal__grid td:last-child {
+    border-right: none;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__grid th {
+    position: sticky;
+    top: 0;
+    background: #eef4fb;
+    font-weight: 700;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__grid td:nth-child(5) {
+    white-space: normal;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__empty {
+    text-align: center;
+    color: var(--erp-text-muted, #64748b);
+    font-style: italic;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__pager {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.78rem;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__pager button {
+    padding: 0.15rem 0.45rem;
+    border: 1px solid var(--erp-border-light, #c7d5e8);
+    border-radius: var(--erp-radius-sm, 6px);
+    background: #fff;
+    font-family: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.erp-nfe-page .erp-nfe-transp-xml-modal__pager button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}

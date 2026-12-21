@@ -21,7 +21,7 @@ use Unitec\FiscalEngine\Nfce\NfcePublicUrls;
 use Unitec\FiscalEngine\Nfce\ScNfceEndpoints;
 
 /**
- * Dados do DANFE NFC-e A4 (Manual DANFE NFC-e 6.0).
+ * Dados do DANFE NFC-e A4 (Manual DANFE NFC-e 6.1).
  *
  * Parte dos mesmos dados do cupom térmico (PdvNfceSimuladaService) e, quando houver XML
  * gravado, usa os valores fiscais do próprio XML (itens, totais, pagamento, urlChave, protocolo).
@@ -89,16 +89,17 @@ final class NfceDanfeA4Data
             $itens = $this->itensDaVenda($venda);
         }
 
-        $totais = $x ? $this->totaisDoXml($x) : null;
-        $totais ??= [
-            'valor_total' => round((float) $venda->subtotal, 2),
-            'descontos' => round((float) $venda->desconto, 2),
-            'acrescimos' => round((float) $venda->acrescimo, 2),
-            'valor_pagar' => round((float) $venda->total, 2),
+        $rtcDanfe = is_array($base['rtcDanfe'] ?? null) ? $base['rtcDanfe'] : NfceDanfeXmlRtcTotais::vazio();
+        $danfeTotais = is_array($base['danfeTotais'] ?? null)
+            ? $base['danfeTotais']
+            : NfceDanfeXmlRtcTotais::totaisImpressao($rtcDanfe, $venda);
+        $totais = [
+            'valor_total' => (float) $danfeTotais['subtotal'],
+            'descontos' => (float) $danfeTotais['desconto'],
+            'acrescimos' => (float) $danfeTotais['acrescimo'],
+            'valor_pagar' => (float) $danfeTotais['valor_pagar'],
         ];
-
-        $trocoXml = $this->v($x, $this->q('pag', 'vTroco'));
-        $troco = $trocoXml !== '' ? round((float) $trocoXml, 2) : round((float) $venda->troco, 2);
+        $troco = (float) $danfeTotais['troco'];
 
         $chave = preg_replace('/\D/', '', (string) ($base['chave'] ?? '')) ?? '';
         $qrTexto = (string) ($this->v($x, $this->q('infNFeSupl', 'qrCode')) ?: ($base['qrTexto'] ?? ''));
@@ -135,6 +136,7 @@ final class NfceDanfeA4Data
             'cancelada' => ! $simulada && $status === PdvVendaNfce::STATUS_CANCELADA,
             'qrImagemDataUri' => $qrTexto !== '' ? $this->qrDataUri($qrTexto) : null,
             'tributosTexto' => trim(implode(' ', array_map('trim', (array) ($base['linhasIbpt'] ?? [])))),
+            'rtcDanfeItens' => is_array($rtcDanfe['itens'] ?? null) ? $rtcDanfe['itens'] : [],
         ]);
     }
 

@@ -14,6 +14,7 @@ use App\Support\Erp\ErpScreen;
 use App\Support\Erp\ErpDataSyncVersion;
 use App\Support\Erp\ProductCloneService;
 use App\Support\Erp\ProductListLiveSearch;
+use App\Support\Erp\ProductListReturnContext;
 use App\Support\Erp\ProductDeletionGuard;
 use App\Support\Erp\Queries\ProductListQueryBuilder;
 use App\Support\Erp\Queries\ProductSerialListQueryBuilder;
@@ -81,6 +82,8 @@ class ListProducts extends ListRecords
         }
 
         $this->statusFilter = $this->normalizeStatusFilter($this->statusFilter);
+
+        $this->restoreMainProductListReturn();
 
         ErpScreen::set($this->isSeriaisView() ? 'Seriais' : 'Produtos');
         ProductListLiveSearch::put($this->localSearch);
@@ -557,7 +560,161 @@ class ListProducts extends ListRecords
             return;
         }
 
-        $this->redirectErpAdmin($this->urlWithPdvEmbed(ProductResource::getUrl('edit', ['record' => $resolvedId])));
+        $editUrl = $this->urlWithPdvEmbed(ProductResource::getUrl('edit', ['record' => $resolvedId]));
+
+        if (! $this->embedsInPdv && ! $this->embedsInParentOverlay()) {
+            $this->pullListSearch();
+            $this->rememberMainProductListContext();
+            $editUrl = ProductListReturnContext::appendListReturnToEditUrl(
+                $editUrl,
+                ProductListReturnContext::listState()['url'] ?? null,
+            );
+        }
+
+        $this->redirectErpAdmin($editUrl);
+    }
+
+    protected function restoreMainProductListReturn(): void
+    {
+        if ($this->embedsInPdv || $this->embedsInParentOverlay()) {
+            return;
+        }
+
+        $saved = ProductListReturnContext::pullSavedProduct();
+        $returning = ProductListReturnContext::consumeReturning();
+
+        if (is_array($saved)) {
+            $this->applyExactSavedProductFilter($saved);
+
+            return;
+        }
+
+        $fromUrl = $this->exactSavedProductFilterFromRequest();
+
+        if (is_array($fromUrl)) {
+            $this->applyExactSavedProductFilter($fromUrl);
+
+            return;
+        }
+
+        if ($returning) {
+            $this->restoreMainProductListFiltersFromReturn();
+        }
+
+        $sel = (int) request()->query('sel', 0);
+
+        if ($sel > 0) {
+            $this->highlightedRecordId = $sel;
+        }
+    }
+
+    /**
+     * @return array{id: int, codigo: string, ativo: bool}|null
+     */
+    protected function exactSavedProductFilterFromRequest(): ?array
+    {
+        $sel = (int) request()->query('sel', 0);
+        $codigo = trim((string) request()->query('q', ''));
+
+        if ($sel < 1 || $codigo === '' || (string) request()->query('campo') !== 'codigo') {
+            return null;
+        }
+
+        return [
+            'id' => $sel,
+            'codigo' => $codigo,
+            'ativo' => (string) request()->query('status', 'ativos') !== 'inativos',
+        ];
+    }
+
+    /**
+     * @param  array{id: int, codigo: string, ativo: bool}  $saved
+     */
+    protected function applyExactSavedProductFilter(array $saved): void
+    {
+        $this->viewFilter = 'produtos';
+        $this->localSearch = $saved['codigo'];
+        $this->searchColumn = 'codigo';
+        $this->statusFilter = $saved['ativo'] ? 'ativos' : 'inativos';
+        $this->erpApplyDualSearchFields(['codigo'], $this->productSearchFieldsSessionKey());
+        session([$this->productSearchColumnSessionKey() => 'codigo']);
+        $this->highlightedRecordId = $saved['id'];
+    }
+
+    protected function restoreMainProductListFiltersFromReturn(): void
+    {
+        $context = ProductListReturnContext::listState();
+
+        if (! is_array($context)) {
+            if (request()->has('campo')) {
+                $this->searchColumn = $this->normalizeSearchColumn(request()->query('campo'));
+            }
+
+            if (request()->has('campos') || request()->has('campo')) {
+                $this->searchFieldsQuery = trim((string) request()->query('campos', ''));
+                $this->erpRestoreDualSearchFields($this->productSearchColumns(), $this->productSearchFieldsSessionKey());
+            }
+
+            return;
+        }
+
+        if (! request()->has('q') && filled($context['q'] ?? null)) {
+            $this->localSearch = (string) $context['q'];
+        }
+
+        if (! request()->has('status') && filled($context['statusFilter'] ?? null)) {
+            $this->statusFilter = $this->normalizeStatusFilter($context['statusFilter']);
+        }
+
+        if (request()->has('campo')) {
+            $this->searchColumn = $this->normalizeSearchColumn(request()->query('campo'));
+        } elseif (filled($context['searchColumn'] ?? null)) {
+            $this->searchColumn = $this->normalizeSearchColumn($context['searchColumn']);
+        }
+
+        if (request()->has('campos') || request()->has('campo')) {
+            $campos = trim((string) request()->query('campos', ''));
+            $this->searchFieldsQuery = $campos;
+            $this->erpRestoreDualSearchFields($this->productSearchColumns(), $this->productSearchFieldsSessionKey());
+
+            return;
+        }
+
+        if (filled($context['searchFieldsQuery'] ?? null)) {
+            $this->searchFieldsQuery = (string) $context['searchFieldsQuery'];
+            $this->erpRestoreDualSearchFields($this->productSearchColumns(), $this->productSearchFieldsSessionKey());
+
+            return;
+        }
+
+        if (is_array($context['searchFieldsActive'] ?? null) && $context['searchFieldsActive'] !== []) {
+            $this->erpApplyDualSearchFields(
+                $context['searchFieldsActive'],
+                $this->productSearchFieldsSessionKey(),
+            );
+        }
+    }
+
+    protected function rememberMainProductListContext(): void
+    {
+        $referer = (string) request()->headers->get('referer', '');
+        $url = ProductListReturnContext::sanitizeListUrl($referer)
+            ?? ProductListReturnContext::sanitizeListUrl(request()->getRequestUri());
+
+        ProductListReturnContext::rememberList([
+            ...(ProductListReturnContext::listState() ?? []),
+            'url' => $url,
+            'q' => $this->localSearch,
+            'searchColumn' => $this->searchColumn,
+            'searchFieldsActive' => $this->searchFieldsActive,
+            'searchFieldsQuery' => $this->searchFieldsQuery,
+            'statusFilter' => $this->statusFilter,
+            'viewFilter' => $this->viewFilter,
+        ]);
+
+        if ($url !== null) {
+            ProductListReturnContext::rememberListUrl($url);
+        }
     }
 
     public function deleteProduct(int | string | null $recordId = null): void

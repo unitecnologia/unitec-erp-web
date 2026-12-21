@@ -4,11 +4,19 @@
     $isCancelada = $status === 'CANCELADA';
     $isAlterando = $status === 'ALTERANDO';
     $canFinalize = $isAlterando || (! $isFechada && ! $isCancelada);
+    $canEditProdutoDesc = $canFinalize && erp_can('produtos.update');
 @endphp
 
 @if ($this->lancamentoModalOpen)
     <div
         class="erp-lookup-modal erp-compras-lancamento-modal"
+        data-erp-lanc-col-codigo="{{ $this->lancamentoGridColCodigo }}"
+        data-erp-lanc-col-ref="{{ $this->lancamentoGridColReferencia }}"
+        data-erp-lanc-hide-codigo="{{ $this->lancamentoGridColCodigoOculta ? '1' : '0' }}"
+        data-erp-lanc-hide-ref="{{ $this->lancamentoGridColReferenciaOculta ? '1' : '0' }}"
+        data-erp-lanc-hide-lotes="{{ $this->lancamentoGridColLotesOculta ? '1' : '0' }}"
+        data-erp-lanc-hide-atacado="{{ $this->lancamentoGridColAtacadoOculta ? '1' : '0' }}"
+        data-erp-lanc-hide-especial="{{ $this->lancamentoGridColEspecialOculta ? '1' : '0' }}"
         x-on:erp-compras-lancamento-fechado.window="$el.remove()"
         x-on:erp-compra-romaneio-focus-qtd.window="
             const input = document.getElementById('erp-compra-romaneio-qtd');
@@ -76,8 +84,8 @@
                             @if ($this->lancamentoModalCompraId)
                                 <button
                                     type="button"
-                                    wire:click.stop="printCompraDanfe"
                                     data-erp-print-nota
+                                    data-erp-danfe-url="{{ $this->urlDanfeLancamento() }}"
                                     class="erp-compras-lancamento-modal__tool-btn"
                                     title="Imprimir DANFE"
                                 >
@@ -262,10 +270,11 @@
                             x-data="{
                                 marcarLinha(tr) {
                                     if (! tr) return;
+                                    if (tr.classList.contains('erp-compras-lancamento-modal__row--selected')) return;
                                     const body = tr.closest('tbody');
                                     if (! body) return;
-                                    body.querySelectorAll('.erp-compras-lancamento-modal__row--selected')
-                                        .forEach((r) => r.classList.remove('erp-compras-lancamento-modal__row--selected'));
+                                    const prev = body.querySelector('.erp-compras-lancamento-modal__row--selected');
+                                    if (prev && prev !== tr) prev.classList.remove('erp-compras-lancamento-modal__row--selected');
                                     tr.classList.add('erp-compras-lancamento-modal__row--selected');
                                 }
                             }"
@@ -274,19 +283,28 @@
                                 <thead>
                                     <tr>
                                         <th>Item</th>
-                                        <th>Código</th>
-                                        <th>Referência</th>
-                                        <th>Produto</th>
+                                        <th
+                                            data-erp-lanc-col="codigo"
+                                            title="{{ $this->lancamentoGridColunaTitulo('codigo') }}"
+                                        >{{ $this->lancamentoGridColunaTitulo('codigo') }}</th>
+                                        <th
+                                            data-erp-lanc-col="referencia"
+                                            title="{{ $this->lancamentoGridColunaTitulo('referencia') }}"
+                                        >{{ $this->lancamentoGridColunaTitulo('referencia') }}</th>
+                                        <th
+                                            data-erp-lanc-col="produto"
+                                            title="Produto"
+                                        >Produto</th>
                                         <th>Qtd.Compra</th>
-                                        <th title="Lotes e validades">Lotes</th>
+                                        <th data-erp-lanc-col="lotes" title="Lotes e validades">Lotes</th>
                                         <th title="Valor cheio da nota">Preço. Comp.</th>
                                         <th>V. Custo</th>
                                         <th title="Margem % sobre o V. Custo">Mg%</th>
                                         <th title="Preço varejo">Varejo</th>
-                                        <th title="Margem % sobre o Varejo (não sobre o custo)">Mg%</th>
-                                        <th title="Preço atacado">Atacado</th>
-                                        <th title="Margem % sobre o Varejo (não sobre o custo)">Mg%</th>
-                                        <th title="Preço especial">Especial</th>
+                                        <th data-erp-lanc-col="atacado" title="Margem % sobre o Varejo (não sobre o custo)">Mg%</th>
+                                        <th data-erp-lanc-col="atacado" title="Preço atacado">Atacado</th>
+                                        <th data-erp-lanc-col="especial" title="Margem % sobre o Varejo (não sobre o custo)">Mg%</th>
+                                        <th data-erp-lanc-col="especial" title="Preço especial">Especial</th>
                                         <th title="Precificar">%</th>
                                     </tr>
                                 </thead>
@@ -294,11 +312,14 @@
                                     @forelse ($this->lancamentoModalRows as $index => $row)
                                         <tr
                                             wire:key="lancamento-row-{{ $index }}"
+                                            data-erp-lanc-row="{{ $index }}"
+                                            data-erp-lanc-qtd="{{ $row['qtd'] }}"
+                                            data-erp-lanc-codigo="{{ $row['codigo'] ?? '' }}"
+                                            data-erp-lanc-codigo-full="{{ $row['codigo_interno'] ?? ($row['codigo'] ?? '') }}"
+                                            data-erp-lanc-ref="{{ $row['referencia'] ?? '' }}"
+                                            data-erp-lanc-barras="{{ $row['codigo_barras'] ?? '' }}"
                                             class="erp-compras-lancamento-modal__row{{ $this->lancamentoModalItemIndex === $index ? ' erp-compras-lancamento-modal__row--selected' : '' }}"
-                                            x-on:click="
-                                                marcarLinha($el);
-                                                $wire.selectLancamentoItem({{ $index }});
-                                            "
+                                            x-on:click="marcarLinha($el)"
                                         >
                                             <td>
                                                 <div class="erp-compras-lancamento-modal__cell-input erp-compras-lancamento-modal__cell-input--readonly erp-compras-lancamento-modal__cell-input--center">
@@ -308,20 +329,93 @@
                                             <td>
                                                 <div
                                                     class="erp-compras-lancamento-modal__cell-input erp-compras-lancamento-modal__cell-input--readonly erp-compras-lancamento-modal__cell-input--codigo"
-                                                    title="{{ $row['codigo'] }}"
-                                                >{{ $row['codigo'] }}</div>
+                                                    data-erp-lanc-col="codigo"
+                                                    title="{{ $this->lancamentoGridColunaTitleAttr($row, 'codigo') }}"
+                                                >{{ $this->lancamentoGridColunaValor($row, 'codigo') }}</div>
                                             </td>
                                             <td>
                                                 <div
                                                     class="erp-compras-lancamento-modal__cell-input erp-compras-lancamento-modal__cell-input--readonly erp-compras-lancamento-modal__cell-input--center"
-                                                    title="{{ $row['referencia'] !== '' ? $row['referencia'] : '—' }}"
-                                                >{{ $row['referencia'] !== '' ? $row['referencia'] : '—' }}</div>
+                                                    data-erp-lanc-col="referencia"
+                                                    title="{{ $this->lancamentoGridColunaTitleAttr($row, 'referencia') }}"
+                                                >{{ $this->lancamentoGridColunaValor($row, 'referencia') }}</div>
                                             </td>
                                             <td>
-                                                <div
-                                                    class="erp-compras-lancamento-modal__cell-input erp-compras-lancamento-modal__cell-input--readonly erp-compras-lancamento-modal__cell-input--desc"
-                                                    title="{{ $row['produto'] }}"
-                                                >{{ $row['produto'] }}</div>
+                                                @if ($canEditProdutoDesc && (int) ($row['product_id'] ?? 0) > 0)
+                                                    @php
+                                                        $produtoOrigem = (string) ($row['produto_origem'] ?? $row['produto'] ?? '');
+                                                        $produtoAlterado = $this->lancamentoDescricaoProdutoAlterada($row);
+                                                        $produtoEditTitle = $produtoAlterado
+                                                            ? 'Descrição alterada — será gravada ao finalizar'
+                                                            : 'Editar descrição';
+                                                    @endphp
+                                                    <div class="erp-compras-lancamento-modal__produto" data-erp-lanc-produto-cell>
+                                                        <div
+                                                            class="erp-compras-lancamento-modal__cell-input erp-compras-lancamento-modal__cell-input--readonly erp-compras-lancamento-modal__cell-input--desc"
+                                                            data-erp-lanc-produto-text
+                                                            title="{{ $row['produto'] }}"
+                                                        >{{ $row['produto'] }}</div>
+                                                        <input
+                                                            type="text"
+                                                            wire:key="lancamento-produto-{{ $index }}-e{{ $this->lancamentoGridEpoch }}"
+                                                            value="{{ $row['produto'] }}"
+                                                            wire:click.stop
+                                                            data-erp-lanc-enter="produto"
+                                                            data-erp-lanc-produto-lock="1"
+                                                            data-row-index="{{ $index }}"
+                                                            data-product-id="{{ (int) $row['product_id'] }}"
+                                                            data-produto-origem="{{ $produtoOrigem }}"
+                                                            maxlength="191"
+                                                            readonly
+                                                            tabindex="-1"
+                                                            class="erp-compras-lancamento-modal__cell-input erp-compras-lancamento-modal__cell-input--desc erp-compras-lancamento-modal__produto-input"
+                                                            autocomplete="off"
+                                                            aria-label="Descrição do produto"
+                                                            title="{{ $row['produto'] }}"
+                                                            x-on:focus="marcarLinha($el.closest('tr'))"
+                                                            wire:keydown.enter.prevent="lancamentoGridEnter({{ $index }}, 'produto', $event.target.value)"
+                                                            x-on:blur="
+                                                                if (window.ErpComprasLancEnter && window.ErpComprasLancEnter.isNavigating && window.ErpComprasLancEnter.isNavigating()) {
+                                                                    return;
+                                                                }
+                                                                if ($el.getAttribute('data-erp-lanc-produto-editing') !== '1') {
+                                                                    return;
+                                                                }
+                                                                window.ErpComprasLancEnter && window.ErpComprasLancEnter.aplicarCaixaAltaDescricao && window.ErpComprasLancEnter.aplicarCaixaAltaDescricao($el);
+                                                                if (String($el.value || '').trim() === '') {
+                                                                    $wire.commitLancamentoDescricao({{ $index }}, $el.value);
+                                                                    return;
+                                                                }
+                                                                $wire.commitLancamentoDescricao({{ $index }}, $el.value);
+                                                                window.ErpComprasLancEnter && window.ErpComprasLancEnter.encerrarEdicaoProduto && window.ErpComprasLancEnter.encerrarEdicaoProduto($el, false);
+                                                            "
+                                                            @mouseup.prevent
+                                                        >
+                                                        <button
+                                                            type="button"
+                                                            class="erp-compras-lancamento-modal__produto-edit{{ $produtoAlterado ? ' erp-compras-lancamento-modal__produto-edit--alterada' : '' }}"
+                                                            data-erp-lanc-produto-edit
+                                                            data-row-index="{{ $index }}"
+                                                            title="{{ $produtoEditTitle }}"
+                                                            aria-label="{{ $produtoEditTitle }}"
+                                                            tabindex="-1"
+                                                            wire:click.stop
+                                                            x-on:click.stop
+                                                        >
+                                                            <svg class="erp-compras-lancamento-modal__produto-edit-pencil" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false">
+                                                                <path fill="currentColor" d="M11.7 1.3a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4l-8.5 8.5-3.2.8.8-3.2 8.5-8.5zm.7 2.1L11.6 2.6 4.2 10l-.3 1.1 1.1-.3 7.4-7.4z"/>
+                                                            </svg>
+                                                            <svg class="erp-compras-lancamento-modal__produto-edit-check" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false">
+                                                                <path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M3.2 8.3l3.1 3.1 6.5-6.7"/>
+                                                            </svg>
+                                                        </button>
+                                                    </div>
+                                                @else
+                                                    <div
+                                                        class="erp-compras-lancamento-modal__cell-input erp-compras-lancamento-modal__cell-input--readonly erp-compras-lancamento-modal__cell-input--desc"
+                                                        title="{{ $row['produto'] }}"
+                                                    >{{ $row['produto'] }}</div>
+                                                @endif
                                             </td>
                                             <td>
                                                 @if ($canFinalize)
@@ -339,12 +433,9 @@
                                                         x-on:focus="
                                                             $el.removeAttribute('readonly');
                                                             marcarLinha($el.closest('tr'));
-                                                            if (! (window.ErpComprasLancEnter && window.ErpComprasLancEnter.isNavigating && window.ErpComprasLancEnter.isNavigating())) {
-                                                                $wire.selectLancamentoItem({{ $index }});
-                                                            }
-                                                            $el.select();
+                                                            window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el);
                                                         "
-                                                        x-on:click.stop="$el.select()"
+                                                        x-on:click.stop="window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el)"
                                                         x-on:keydown.enter.capture.prevent="
                                                             $el.removeAttribute('readonly');
                                                             window.__erpLancFocusUntil = Date.now() + 3000;
@@ -425,12 +516,9 @@
                                                         title="Margem % varejo — editar recalcula o Varejo"
                                                         x-on:focus="
                                                             marcarLinha($el.closest('tr'));
-                                                            if (! (window.ErpComprasLancEnter && window.ErpComprasLancEnter.isNavigating && window.ErpComprasLancEnter.isNavigating())) {
-                                                                $wire.selectLancamentoItem({{ $index }});
-                                                            }
-                                                            $el.select();
+                                                            window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el);
                                                         "
-                                                        x-on:click.stop="$el.select()"
+                                                        x-on:click.stop="window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el)"
                                                         @mouseup.prevent
                                                     >
                                                 @else
@@ -458,12 +546,9 @@
                                                             title="Preço varejo"
                                                             x-on:focus="
                                                                 marcarLinha($el.closest('tr'));
-                                                                if (! (window.ErpComprasLancEnter && window.ErpComprasLancEnter.isNavigating && window.ErpComprasLancEnter.isNavigating())) {
-                                                                    $wire.selectLancamentoItem({{ $index }});
-                                                                }
-                                                                $el.select();
+                                                                window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el);
                                                             "
-                                                            x-on:click.stop="$el.select()"
+                                                            x-on:click.stop="window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el)"
                                                             @mouseup.prevent
                                                         >
                                                     </div>
@@ -490,12 +575,9 @@
                                                         title="Margem % atacado sobre o Varejo — 0% = mesmo preço do Varejo"
                                                         x-on:focus="
                                                             marcarLinha($el.closest('tr'));
-                                                            if (! (window.ErpComprasLancEnter && window.ErpComprasLancEnter.isNavigating && window.ErpComprasLancEnter.isNavigating())) {
-                                                                $wire.selectLancamentoItem({{ $index }});
-                                                            }
-                                                            $el.select();
+                                                            window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el);
                                                         "
-                                                        x-on:click.stop="$el.select()"
+                                                        x-on:click.stop="window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el)"
                                                         @mouseup.prevent
                                                     >
                                                 @else
@@ -523,12 +605,9 @@
                                                             title="Preço atacado"
                                                             x-on:focus="
                                                                 marcarLinha($el.closest('tr'));
-                                                                if (! (window.ErpComprasLancEnter && window.ErpComprasLancEnter.isNavigating && window.ErpComprasLancEnter.isNavigating())) {
-                                                                    $wire.selectLancamentoItem({{ $index }});
-                                                                }
-                                                                $el.select();
+                                                                window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el);
                                                             "
-                                                            x-on:click.stop="$el.select()"
+                                                            x-on:click.stop="window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el)"
                                                             @mouseup.prevent
                                                         >
                                                     </div>
@@ -555,12 +634,9 @@
                                                         title="Margem % especial sobre o Varejo — 0% = mesmo preço do Varejo"
                                                         x-on:focus="
                                                             marcarLinha($el.closest('tr'));
-                                                            if (! (window.ErpComprasLancEnter && window.ErpComprasLancEnter.isNavigating && window.ErpComprasLancEnter.isNavigating())) {
-                                                                $wire.selectLancamentoItem({{ $index }});
-                                                            }
-                                                            $el.select();
+                                                            window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el);
                                                         "
-                                                        x-on:click.stop="$el.select()"
+                                                        x-on:click.stop="window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el)"
                                                         @mouseup.prevent
                                                     >
                                                 @else
@@ -588,12 +664,9 @@
                                                             title="Preço especial"
                                                             x-on:focus="
                                                                 marcarLinha($el.closest('tr'));
-                                                                if (! (window.ErpComprasLancEnter && window.ErpComprasLancEnter.isNavigating && window.ErpComprasLancEnter.isNavigating())) {
-                                                                    $wire.selectLancamentoItem({{ $index }});
-                                                                }
-                                                                $el.select();
+                                                                window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el);
                                                             "
-                                                            x-on:click.stop="$el.select()"
+                                                            x-on:click.stop="window.ErpComprasLancSelect && window.ErpComprasLancSelect.selectValue($el)"
                                                             @mouseup.prevent
                                                         >
                                                     </div>
@@ -634,34 +707,35 @@
                                     <div class="erp-compras-lancamento-modal__margem-row">
                                         <input
                                             type="text"
-                                            wire:model.blur="lancamentoMargemPercentVarejo"
+                                            value="{{ $this->lancamentoMargemPercentVarejo }}"
                                             inputmode="decimal"
                                             data-mask="percent-br"
+                                            data-erp-lanc-margem-pct="varejo"
                                             placeholder="0,00"
                                             @disabled(! $canFinalize)
                                         >
                                         <span>%</span>
-                                        <div class="erp-compras-lancamento-modal__radio-row erp-compras-lancamento-modal__radio-row--inline">
+                                        <div class="erp-compras-lancamento-modal__radio-row erp-compras-lancamento-modal__radio-row--inline" data-erp-lanc-escopo-box wire:ignore>
                                             <span>Em:</span>
                                             <label>
-                                                <input type="radio" wire:model.live="lancamentoMargemEscopo" value="item">
+                                                <input type="radio" name="erp-lanc-escopo-varejo" data-erp-lanc-escopo value="item" @checked($this->lancamentoMargemEscopo !== 'todos')>
                                                 Item
                                             </label>
                                             <label>
-                                                <input type="radio" wire:model.live="lancamentoMargemEscopo" value="todos">
+                                                <input type="radio" name="erp-lanc-escopo-varejo" data-erp-lanc-escopo value="todos" @checked($this->lancamentoMargemEscopo === 'todos')>
                                                 Todos
                                             </label>
                                         </div>
                                     </div>
                                     <p class="erp-compras-lancamento-modal__formula">
-                                        Compra <strong>{{ $this->lancamentoModalValorCompra }}</strong>
-                                        + Margem <strong>{{ $this->lancamentoModalValorMargemVarejo }}%</strong>
-                                        = Varejo <strong>{{ $this->lancamentoModalValorVarejo }}</strong>
+                                        Compra <strong data-erp-lanc-m="compra">{{ $this->lancamentoModalValorCompra }}</strong>
+                                        + Margem <strong data-erp-lanc-m="mg-varejo">{{ $this->lancamentoModalValorMargemVarejo }}%</strong>
+                                        = Varejo <strong data-erp-lanc-m="varejo">{{ $this->lancamentoModalValorVarejo }}</strong>
                                     </p>
                                     <button
                                         type="button"
                                         class="erp-compras-lancamento-modal__margem-btn"
-                                        wire:click="aplicarLancamentoMargem('varejo')"
+                                        data-erp-lanc-aplicar-margem="varejo"
                                         title="Aplicar margem varejo"
                                         @disabled(! $canFinalize)
                                     >Aplicar Varejo</button>
@@ -672,34 +746,35 @@
                                     <div class="erp-compras-lancamento-modal__margem-row">
                                         <input
                                             type="text"
-                                            wire:model.blur="lancamentoMargemPercentAtacado"
+                                            value="{{ $this->lancamentoMargemPercentAtacado }}"
                                             inputmode="decimal"
                                             data-mask="percent-br"
+                                            data-erp-lanc-margem-pct="atacado"
                                             placeholder="0,00"
                                             @disabled(! $canFinalize)
                                         >
                                         <span>%</span>
-                                        <div class="erp-compras-lancamento-modal__radio-row erp-compras-lancamento-modal__radio-row--inline">
+                                        <div class="erp-compras-lancamento-modal__radio-row erp-compras-lancamento-modal__radio-row--inline" data-erp-lanc-escopo-box wire:ignore>
                                             <span>Em:</span>
                                             <label>
-                                                <input type="radio" wire:model.live="lancamentoMargemEscopo" value="item">
+                                                <input type="radio" name="erp-lanc-escopo-atacado" data-erp-lanc-escopo value="item" @checked($this->lancamentoMargemEscopo !== 'todos')>
                                                 Item
                                             </label>
                                             <label>
-                                                <input type="radio" wire:model.live="lancamentoMargemEscopo" value="todos">
+                                                <input type="radio" name="erp-lanc-escopo-atacado" data-erp-lanc-escopo value="todos" @checked($this->lancamentoMargemEscopo === 'todos')>
                                                 Todos
                                             </label>
                                         </div>
                                     </div>
                                     <p class="erp-compras-lancamento-modal__formula">
-                                        Varejo <strong>{{ $this->lancamentoModalValorVarejo }}</strong>
-                                        + Margem <strong>{{ $this->lancamentoModalValorMargemAtacado }}%</strong>
-                                        = Atacado <strong>{{ $this->lancamentoModalValorAtacado }}</strong>
+                                        Varejo <strong data-erp-lanc-m="varejo">{{ $this->lancamentoModalValorVarejo }}</strong>
+                                        + Margem <strong data-erp-lanc-m="mg-atacado">{{ $this->lancamentoModalValorMargemAtacado }}%</strong>
+                                        = Atacado <strong data-erp-lanc-m="atacado">{{ $this->lancamentoModalValorAtacado }}</strong>
                                     </p>
                                     <button
                                         type="button"
                                         class="erp-compras-lancamento-modal__margem-btn"
-                                        wire:click="aplicarLancamentoMargem('atacado')"
+                                        data-erp-lanc-aplicar-margem="atacado"
                                         title="Aplicar margem atacado"
                                         @disabled(! $canFinalize)
                                     >Aplicar Atacado</button>
@@ -710,53 +785,85 @@
                                     <div class="erp-compras-lancamento-modal__margem-row">
                                         <input
                                             type="text"
-                                            wire:model.blur="lancamentoMargemPercentEspecial"
+                                            value="{{ $this->lancamentoMargemPercentEspecial }}"
                                             inputmode="decimal"
                                             data-mask="percent-br"
+                                            data-erp-lanc-margem-pct="especial"
                                             placeholder="0,00"
                                             @disabled(! $canFinalize)
                                         >
                                         <span>%</span>
-                                        <div class="erp-compras-lancamento-modal__radio-row erp-compras-lancamento-modal__radio-row--inline">
+                                        <div class="erp-compras-lancamento-modal__radio-row erp-compras-lancamento-modal__radio-row--inline" data-erp-lanc-escopo-box wire:ignore>
                                             <span>Em:</span>
                                             <label>
-                                                <input type="radio" wire:model.live="lancamentoMargemEscopo" value="item">
+                                                <input type="radio" name="erp-lanc-escopo-especial" data-erp-lanc-escopo value="item" @checked($this->lancamentoMargemEscopo !== 'todos')>
                                                 Item
                                             </label>
                                             <label>
-                                                <input type="radio" wire:model.live="lancamentoMargemEscopo" value="todos">
+                                                <input type="radio" name="erp-lanc-escopo-especial" data-erp-lanc-escopo value="todos" @checked($this->lancamentoMargemEscopo === 'todos')>
                                                 Todos
                                             </label>
                                         </div>
                                     </div>
                                     <p class="erp-compras-lancamento-modal__formula">
-                                        Varejo <strong>{{ $this->lancamentoModalValorVarejo }}</strong>
-                                        + Margem <strong>{{ $this->lancamentoModalValorMargemEspecial }}%</strong>
-                                        = Especial <strong>{{ $this->lancamentoModalValorEspecial }}</strong>
+                                        Varejo <strong data-erp-lanc-m="varejo">{{ $this->lancamentoModalValorVarejo }}</strong>
+                                        + Margem <strong data-erp-lanc-m="mg-especial">{{ $this->lancamentoModalValorMargemEspecial }}%</strong>
+                                        = Especial <strong data-erp-lanc-m="especial">{{ $this->lancamentoModalValorEspecial }}</strong>
                                     </p>
                                     <button
                                         type="button"
                                         class="erp-compras-lancamento-modal__margem-btn"
-                                        wire:click="aplicarLancamentoMargem('especial')"
+                                        data-erp-lanc-aplicar-margem="especial"
                                         title="Aplicar margem especial"
                                         @disabled(! $canFinalize)
                                     >Aplicar Especial</button>
                                 </div>
                             </div>
+                            <p
+                                class="erp-compras-lancamento-modal__margem-wait"
+                                data-erp-lanc-margem-wait
+                                hidden
+                                role="status"
+                                aria-live="polite"
+                            >Aplicando margem, aguarde...</p>
+                            <p
+                                class="erp-compras-lancamento-modal__margem-wait"
+                                data-erp-lanc-finalizar-wait
+                                hidden
+                                role="status"
+                                aria-live="polite"
+                            >Finalizando compra, aguarde...</p>
                         </div>
 
-                        <div class="erp-compras-lancamento-modal__box">
+                        <div
+                            class="erp-compras-lancamento-modal__box"
+                            data-erp-lanc-params
+                            data-compra-id="{{ (int) $this->lancamentoModalCompraId }}"
+                            wire:ignore
+                        >
                             <h3>Parâmetros</h3>
                             <label class="erp-compras-lancamento-modal__check">
-                                <input type="checkbox" wire:model.live="lancamentoParamAjustaPreco">
+                                <input
+                                    type="checkbox"
+                                    data-erp-lanc-param="ajusta_preco"
+                                    @checked($this->lancamentoParamAjustaPreco)
+                                >
                                 Ajusta Preço de Venda
                             </label>
                             <label class="erp-compras-lancamento-modal__check">
-                                <input type="checkbox" wire:model.live="lancamentoParamGerarFinanceiro">
+                                <input
+                                    type="checkbox"
+                                    data-erp-lanc-param="gerar_financeiro"
+                                    @checked($this->lancamentoParamGerarFinanceiro)
+                                >
                                 Gerar Financeiro
                             </label>
                             <label class="erp-compras-lancamento-modal__check">
-                                <input type="checkbox" wire:model.live="lancamentoParamGeraEstoque">
+                                <input
+                                    type="checkbox"
+                                    data-erp-lanc-param="gera_estoque"
+                                    @checked($this->lancamentoParamGeraEstoque)
+                                >
                                 Gera Estoque
                             </label>
                         </div>
@@ -816,6 +923,7 @@
                                                 readonly
                                                 tabindex="-1"
                                                 value="{{ $totalVal }}"
+                                                data-erp-lanc-total="{{ $item['key'] }}"
                                                 @class(['is-total' => $item['key'] === 'total'])
                                             >
                                         @endif
@@ -827,140 +935,35 @@
                 </section>
             </div>
         </div>
-    </div>
-@endif
-
-@if ($this->lancamentoLotesModalOpen)
-    <div class="erp-lookup-modal erp-compras-lotes-modal" style="z-index:100050;">
-        <div class="erp-lookup-modal__backdrop" wire:click="fecharLancamentoLotesModal"></div>
         <div
-            class="erp-compras-lotes-modal__dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="erp-compras-lotes-title"
-            wire:click.stop
+            id="erp-compras-lanc-col-menu"
+            class="erp-compras-lancamento-modal__col-menu"
+            hidden
+            wire:ignore
+            role="menu"
+            aria-label="Configurar colunas"
         >
-            <header class="erp-compras-lotes-modal__titlebar">
-                <div class="erp-compras-lotes-modal__title-block">
-                    <span id="erp-compras-lotes-title" class="erp-compras-lotes-modal__title">Lotes e validade</span>
-                    <span class="erp-compras-lotes-modal__subtitle" title="{{ $this->lancamentoLotesProdutoLabel }}">
-                        {{ $this->lancamentoLotesProdutoLabel }}
-                    </span>
-                </div>
-                <button
-                    type="button"
-                    class="erp-compras-lotes-modal__close"
-                    wire:click="fecharLancamentoLotesModal"
-                    title="Fechar"
-                    aria-label="Fechar"
-                >✕</button>
-            </header>
-
-            <div class="erp-compras-lotes-modal__body">
-                <div class="erp-compras-lotes-modal__summary">
-                    <div class="erp-compras-lotes-modal__summary-qtd">
-                        <span class="erp-compras-lotes-modal__summary-label">Qtd. da entrada</span>
-                        <strong class="erp-compras-lotes-modal__summary-value">{{ $this->lancamentoLotesQtdEsperada }}</strong>
-                    </div>
-                    <p class="erp-compras-lotes-modal__summary-note">
-                        Informe um ou mais lotes. A soma das quantidades deve bater exatamente com a entrada.
-                    </p>
-                </div>
-
-                <div class="erp-compras-lotes-modal__grid-wrap">
-                    <table class="erp-compras-lotes-modal__grid">
-                        <thead>
-                            <tr>
-                                <th scope="col">Lote</th>
-                                <th scope="col">Validade</th>
-                                <th scope="col" class="is-num">Qtd</th>
-                                <th scope="col" class="is-action"><span class="sr-only">Ações</span></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @forelse ($this->lancamentoLotesDraft as $li => $loteRow)
-                                <tr wire:key="lanc-lote-{{ $li }}">
-                                    <td>
-                                        <input
-                                            type="text"
-                                            class="erp-compras-lotes-modal__input"
-                                            wire:model="lancamentoLotesDraft.{{ $li }}.lote"
-                                            maxlength="60"
-                                            placeholder="Código do lote"
-                                            autocomplete="off"
-                                        >
-                                    </td>
-                                    <td>
-                                        <input
-                                            type="text"
-                                            class="erp-compras-lotes-modal__input"
-                                            wire:model="lancamentoLotesDraft.{{ $li }}.data_validade"
-                                            placeholder="dd/mm/aaaa"
-                                            data-mask="date-br"
-                                            autocomplete="off"
-                                        >
-                                    </td>
-                                    <td class="is-num">
-                                        <input
-                                            type="text"
-                                            class="erp-compras-lotes-modal__input erp-compras-lotes-modal__input--num"
-                                            wire:model="lancamentoLotesDraft.{{ $li }}.quantidade"
-                                            data-mask="quantity3"
-                                            autocomplete="off"
-                                        >
-                                    </td>
-                                    <td class="is-action">
-                                        <button
-                                            type="button"
-                                            class="erp-compras-lotes-modal__remove"
-                                            wire:click="removerLancamentoLoteLinha({{ $li }})"
-                                            title="Remover linha"
-                                            aria-label="Remover linha"
-                                        >✕</button>
-                                    </td>
-                                </tr>
-                            @empty
-                                <tr>
-                                    <td colspan="4" class="erp-compras-lotes-modal__empty">
-                                        Nenhum lote informado. Use <strong>+ Lote</strong> para adicionar.
-                                    </td>
-                                </tr>
-                            @endforelse
-                        </tbody>
-                    </table>
-                </div>
-
-                <footer class="erp-compras-lotes-modal__footer">
-                    <button
-                        type="button"
-                        class="erp-compras-lotes-modal__btn erp-compras-lotes-modal__btn--ghost"
-                        wire:click="adicionarLancamentoLoteLinha"
-                    >+ Lote</button>
-                    <div class="erp-compras-lotes-modal__footer-actions">
-                        @if ($this->lancamentoLotesPodeDesabilitarAtual())
-                            <button
-                                type="button"
-                                class="erp-compras-lotes-modal__btn erp-compras-lotes-modal__btn--ghost"
-                                wire:click="desabilitarLancamentoLoteProduto"
-                                title="Desfaz o Habilitar se clicou sem querer"
-                            >Desabilitar controle</button>
-                        @endif
-                        <button
-                            type="button"
-                            class="erp-compras-lotes-modal__btn erp-compras-lotes-modal__btn--danger"
-                            wire:click="fecharLancamentoLotesModal"
-                        >Cancelar</button>
-                        <button
-                            type="button"
-                            class="erp-compras-lotes-modal__btn erp-compras-lotes-modal__btn--primary"
-                            wire:click="salvarLancamentoLotesModal"
-                        >Salvar</button>
-                    </div>
-                </footer>
+            <div data-erp-lanc-menu-panel="coluna">
+                <button type="button" role="menuitemradio" data-erp-lanc-col-mode="interno">Código interno</button>
+                <button type="button" role="menuitemradio" data-erp-lanc-col-mode="referencia">Referência</button>
+                <button type="button" role="menuitemradio" data-erp-lanc-col-mode="barras">Código de barras</button>
+                <button type="button" role="menuitem" data-erp-lanc-col-hide="1">Ocultar coluna</button>
+            </div>
+            <div data-erp-lanc-menu-panel="simples" hidden>
+                <button type="button" role="menuitem" data-erp-lanc-col-hide="1">Ocultar coluna</button>
+            </div>
+            <div data-erp-lanc-menu-panel="produto" hidden>
+                <button type="button" role="menuitem" data-erp-lanc-col-restore="codigo">Exibir coluna Código</button>
+                <button type="button" role="menuitem" data-erp-lanc-col-restore="referencia">Exibir coluna Referência</button>
+                <button type="button" role="menuitem" data-erp-lanc-col-toggle="lotes">Ocultar Lotes</button>
+                <button type="button" role="menuitem" data-erp-lanc-col-toggle="atacado">Ocultar Atacado</button>
+                <button type="button" role="menuitem" data-erp-lanc-col-toggle="especial">Ocultar Especial</button>
             </div>
         </div>
     </div>
 @endif
+
+@include('filament.components.erp.compras.lotes-modal')
 
 <script>
     (function () {
@@ -976,18 +979,22 @@
             );
         }
 
+        function oculto(modal, grupo) {
+            return String(modal.getAttribute('data-erp-lanc-hide-' + grupo) || '0') === '1';
+        }
         function proximo(modal, col, rowIndex) {
             const existe = (c, i) => !! findInput(modal, c, i);
             if (col === 'qtd') return { col: 'mg_venda', index: rowIndex };
             if (col === 'mg_venda') return { col: 'venda', index: rowIndex };
             if (col === 'venda') {
                 if (existe('mg_venda', rowIndex + 1)) return { col: 'mg_venda', index: rowIndex + 1 };
-                return existe('mg_atacado', 0) ? { col: 'mg_atacado', index: 0 } : null;
+                if (! oculto(modal, 'atacado') && existe('mg_atacado', 0)) return { col: 'mg_atacado', index: 0 };
+                return ! oculto(modal, 'especial') && existe('mg_especial', 0) ? { col: 'mg_especial', index: 0 } : null;
             }
             if (col === 'mg_atacado') return { col: 'atacado', index: rowIndex };
             if (col === 'atacado') {
                 if (existe('mg_atacado', rowIndex + 1)) return { col: 'mg_atacado', index: rowIndex + 1 };
-                return existe('mg_especial', 0) ? { col: 'mg_especial', index: 0 } : null;
+                return ! oculto(modal, 'especial') && existe('mg_especial', 0) ? { col: 'mg_especial', index: 0 } : null;
             }
             if (col === 'mg_especial') return { col: 'especial', index: rowIndex };
             if (col === 'especial') {
@@ -996,23 +1003,29 @@
             return null;
         }
 
-        function focar(modal, col, index) {
+        function usuarioTrocouCampo(modal, input) {
+            const active = document.activeElement;
+            return !!(active && active !== input && modal.contains(active) && active.matches && active.matches('input[data-erp-lanc-enter], input[data-erp-lanc-totais]'));
+        }
+
+        function focar(modal, col, index, soSeAindaNoAlvo) {
             const input = findInput(modal, col, index);
             if (! input || input.disabled) return;
-            const tr = input.closest('tr');
-            const body = tr && tr.closest('tbody');
-            if (body) {
-                body.querySelectorAll('.erp-compras-lancamento-modal__row--selected').forEach(function (r) {
-                    r.classList.remove('erp-compras-lancamento-modal__row--selected');
-                });
-                tr.classList.add('erp-compras-lancamento-modal__row--selected');
-            }
+            if (soSeAindaNoAlvo && usuarioTrocouCampo(modal, input)) return;
+            input.removeAttribute('readonly');
             try {
                 input.focus({ preventScroll: true });
-                input.select();
             } catch (e) {
-                try { input.focus(); input.select(); } catch (e2) {}
+                try { input.focus(); } catch (e2) {}
             }
+            const tr = input.closest('tr');
+            const body = tr && tr.closest('tbody');
+            if (body && tr && ! tr.classList.contains('erp-compras-lancamento-modal__row--selected')) {
+                const prev = body.querySelector('.erp-compras-lancamento-modal__row--selected');
+                if (prev && prev !== tr) prev.classList.remove('erp-compras-lancamento-modal__row--selected');
+                tr.classList.add('erp-compras-lancamento-modal__row--selected');
+            }
+            setTimeout(function () { try { input.select(); } catch (e3) {} }, 0);
         }
 
         document.addEventListener('keydown', function (event) {
@@ -1040,8 +1053,8 @@
             var next = proximo(modal, col, rowIndex);
             if (next) {
                 focar(modal, next.col, next.index);
-                setTimeout(function () { focar(modal, next.col, next.index); }, 0);
-                setTimeout(function () { focar(modal, next.col, next.index); }, 80);
+                setTimeout(function () { focar(modal, next.col, next.index, true); }, 0);
+                setTimeout(function () { focar(modal, next.col, next.index, true); }, 80);
             }
         }, true);
 

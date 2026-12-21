@@ -3,6 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Support\Erp\ErpAccess;
+use App\Support\Erp\ProductEmpresaPrecoService;
 use App\Filament\Resources\AjustaPrecoResource\Pages;
 use App\Models\Product;
 use BackedEnum;
@@ -77,19 +78,19 @@ class AjustaPrecoResource extends Resource
                 TextColumn::make('pct_lucro')
                     ->label('% Lucro')
                     ->alignEnd()
-                    ->formatStateUsing(fn ($state): string => number_format((float) $state, 2, ',', '.')),
+                    ->formatStateUsing(fn ($state, Product $record): string => number_format(static::precoGrade($record, 'pct_lucro'), 2, ',', '.')),
                 TextColumn::make('preco_venda')
                     ->label('Pr. Varejo')
                     ->alignEnd()
-                    ->formatStateUsing(fn ($state): string => number_format((float) $state, 2, ',', '.')),
+                    ->formatStateUsing(fn ($state, Product $record): string => number_format(static::precoGrade($record, 'preco_venda'), 2, ',', '.')),
                 TextColumn::make('preco_atacado')
                     ->label('Pr. Atacado')
                     ->alignEnd()
-                    ->formatStateUsing(fn ($state): string => number_format((float) $state, 2, ',', '.')),
+                    ->formatStateUsing(fn ($state, Product $record): string => number_format(static::precoGrade($record, 'preco_atacado'), 2, ',', '.')),
                 TextColumn::make('preco_especial')
                     ->label('Pr. Especial')
                     ->alignEnd()
-                    ->formatStateUsing(fn ($state): string => number_format((float) $state, 2, ',', '.')),
+                    ->formatStateUsing(fn ($state, Product $record): string => number_format(static::precoGrade($record, 'preco_especial'), 2, ',', '.')),
             ])
             ->defaultSort('codigo')
             ->striped()
@@ -107,5 +108,16 @@ class AjustaPrecoResource extends Resource
         return [
             'index' => Pages\ListAjustaPrecos::route('/'),
         ];
+    }
+
+    protected static function precoGrade(Product $record, string $field): float
+    {
+        $empresaId = (int) (session('erp_empresa_id') ?? 0);
+        $prices = app(ProductEmpresaPrecoService::class)->resolve(
+            $record,
+            $empresaId > 0 ? $empresaId : null,
+        );
+
+        return (float) ($prices[$field] ?? 0);
     }
 }

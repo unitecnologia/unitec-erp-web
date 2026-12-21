@@ -172,9 +172,10 @@ final class NfeVendaLoteEmissionService
             }
 
             $ibptTexto = trim((string) ($totais['ibpt_texto'] ?? ''));
-            $obs = trim((string) ($payload['obs_contribuinte'] ?? ''));
+            $mensagensLegais = app(\App\Support\Erp\Fiscal\FiscalMensagensLegais::class);
+            $obs = $mensagensLegais->removerIbptDoTexto(trim((string) ($payload['obs_contribuinte'] ?? '')));
 
-            if ($ibptTexto !== '' && $obs !== '' && ! str_contains($obs, 'Lei 12.741')) {
+            if ($ibptTexto !== '' && $obs !== '') {
                 $obs = rtrim($obs, " .\n").'. '.$ibptTexto;
             } elseif ($ibptTexto !== '' && $obs === '') {
                 $obs = $ibptTexto;

@@ -10,7 +10,7 @@
  * Full scan permanece em load inicial e livewire:navigated.
  */
 (function initErpNoBrowserHints() {
-    const VERSION = 'v8-scoped-morph-scan';
+    const VERSION = 'v9-produto-lock';
 
     if (window.__erpNoBrowserHintsVersion === VERSION) {
         return;
@@ -180,8 +180,14 @@
             }
         }
 
+        const produtoTravado = () => element instanceof HTMLInputElement
+            && element.hasAttribute('data-erp-lanc-produto-lock')
+            && element.getAttribute('data-erp-lanc-produto-editing') !== '1';
+
         if (element.dataset.erpNoAutofillBound === '1') {
-            if (isFocused) {
+            if (produtoTravado()) {
+                element.setAttribute('readonly', 'readonly');
+            } else if (isFocused) {
                 element.removeAttribute('readonly');
             }
 
@@ -190,11 +196,16 @@
 
         element.dataset.erpNoAutofillBound = '1';
 
-        if (! element.hasAttribute('readonly') && ! isFocused) {
+        if (produtoTravado() || (! element.hasAttribute('readonly') && ! isFocused)) {
             element.setAttribute('readonly', 'readonly');
         }
 
         const unlock = () => {
+            if (produtoTravado()) {
+                element.setAttribute('readonly', 'readonly');
+                return;
+            }
+
             element.removeAttribute('readonly');
         };
 

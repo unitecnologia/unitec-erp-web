@@ -1,12 +1,6 @@
 @php
     use App\Support\Erp\ErpContext;
 
-    $jsPath = public_path('js/erp-produtos-form.js');
-    $precifEnterPath = public_path('js/erp-precif-enter-v5.js');
-    $jsVersion = max(
-        file_exists($jsPath) ? (int) filemtime($jsPath) : time(),
-        file_exists($precifEnterPath) ? (int) filemtime($precifEnterPath) : 0,
-    );
     $masksJsPath = public_path('js/erp-masks.js');
     $masksJsVersion = file_exists($masksJsPath) ? filemtime($masksJsPath) : time();
 
@@ -210,4 +204,4 @@
     $cclassImportJsVersion = file_exists($cclassImportJsPath) ? filemtime($cclassImportJsPath) : time();
 @endphp
 <script src="{{ asset('js/erp-cclass-trib-import.js') }}?v={{ $cclassImportJsVersion }}" defer></script>
-<script src="{{ asset('js/erp-produtos-form.js') }}?v={{ $jsVersion }}" defer></script>
+@include('filament.components.erp.produtos.form.script')

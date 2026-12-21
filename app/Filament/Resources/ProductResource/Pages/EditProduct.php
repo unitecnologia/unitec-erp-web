@@ -5,7 +5,9 @@ namespace App\Filament\Resources\ProductResource\Pages;
 use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Pages\Concerns\ErpProductFormPage;
 use App\Models\Product;
+use App\Support\Erp\ErpFormReturnUrl;
 use App\Support\Erp\ErpScreen;
+use App\Support\Erp\ProductListReturnContext;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 
@@ -22,6 +24,10 @@ class EditProduct extends EditRecord
         }
 
         parent::mount($record);
+
+        if ($this->isMainProductListReturn()) {
+            ProductListReturnContext::rememberFromRequest();
+        }
 
         ErpScreen::set('Cadastro de Produtos');
         $this->ensureProductFormEmpresaId();
@@ -52,23 +58,41 @@ class EditProduct extends EditRecord
             return $this->urlWithPdvEmbed(ProductResource::getUrl('index'));
         }
 
+        if ($this->isMainProductListReturn() && $this->record instanceof Product) {
+            return ProductListReturnContext::exactFilterUrl(
+                (int) $this->record->id,
+                (string) $this->record->codigo,
+                (bool) $this->record->ativo,
+            );
+        }
+
         return $this->erpFormReturnRedirectUrl($this->getProductListRedirectUrl());
     }
 
     protected function afterSave(): void
     {
         $this->syncProductChildRecords($this->record);
-        // Sem syncProductFormData completo (getState + fill + reservas sempre).
-        $this->refreshProductFormAfterSave();
 
         if ($this->record instanceof Product) {
             // Um único uso do record já persistido — evita 2× fresh().
             app(\App\Support\Erp\ProductLoteService::class)->garantirLoteInicial($this->record);
+        }
 
-            // Lotes só na UI se a aba estiver aberta (gravação de lote é modal próprio).
-            if ($this->activeFormTab === 'lotes') {
+        $returnToMainList = $this->isMainProductListReturn();
+
+        if (! $returnToMainList) {
+            // Sem syncProductFormData completo (getState + fill + reservas sempre).
+            $this->refreshProductFormAfterSave();
+
+            if ($this->record instanceof Product && $this->activeFormTab === 'lotes') {
                 $this->loadProductLotes($this->record);
             }
+        } elseif ($this->record instanceof Product) {
+            ProductListReturnContext::flashSavedProduct([
+                'id' => (int) $this->record->id,
+                'codigo' => (string) $this->record->codigo,
+                'ativo' => (bool) $this->record->ativo,
+            ]);
         }
 
         Notification::make()
@@ -77,5 +101,47 @@ class EditProduct extends EditRecord
             ->send();
 
         $this->flashOrcamentoReturnContextAfterProductSave();
+    }
+
+    public function cancelForm(): void
+    {
+        if ($this->productExitConfirmOpen) {
+            return;
+        }
+
+        if ($this->productFormHasUnsavedChanges()) {
+            $this->productExitConfirmOpen = true;
+
+            return;
+        }
+
+        $this->leaveProductForm();
+    }
+
+    protected function leaveProductForm(): void
+    {
+        if ($this->isMainProductListReturn()) {
+            ProductListReturnContext::markReturning();
+            $this->redirectErpAdmin(ProductListReturnContext::redirectUrlAfterCancel());
+
+            return;
+        }
+
+        parent::leaveProductForm();
+    }
+
+    protected function isMainProductListReturn(): bool
+    {
+        if ($this->embedsInPdv || $this->embedsInOrcamento || $this->embedsInNotaFornecedor || $this->embedsInOsOverlay) {
+            return false;
+        }
+
+        $returnUrl = $this->resolveErpFormReturnUrl();
+
+        if (ErpFormReturnUrl::isOrcamentoUrl($returnUrl) || ErpFormReturnUrl::isMonitorUrl($returnUrl)) {
+            return false;
+        }
+
+        return true;
     }
 }

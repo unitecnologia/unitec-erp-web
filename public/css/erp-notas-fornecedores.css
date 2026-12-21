@@ -168,7 +168,7 @@
     overflow: hidden;
 }
 
-/* Larguras das 10 colunas (1ª = seleção, 2ª = situação, 3ª = total, demais na sequência) */
+/* Larguras das 11 colunas (1ª = seleção, 2ª = situação, 3ª = nº compra, 4ª = total, demais na sequência) */
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(1),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(1) {
     width: 2.1rem !important;
@@ -190,6 +190,18 @@
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(3),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(3),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-compra-numero,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-compra-numero,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-compra_numero,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-compra_numero {
+    width: 6.5rem !important;
+    min-width: 6.5rem !important;
+    max-width: 7.25rem !important;
+    white-space: nowrap;
+}
+
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(4),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(4),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-total,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-total {
     width: 6.75rem !important;
@@ -206,8 +218,8 @@
     width: 100%;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(4),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(4),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(5),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(5),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-nome,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-nome {
     width: auto !important;
@@ -226,15 +238,12 @@
     white-space: nowrap;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(5),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(5) {
-    width: 5.25rem !important;
-    min-width: 5.25rem !important;
-    max-width: 5.5rem !important;
-}
-
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(6),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(6) {
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(6),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-data-entrada,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-data-entrada,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-data_entrada,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-data_entrada {
     width: 5.25rem !important;
     min-width: 5.25rem !important;
     max-width: 5.5rem !important;
@@ -242,6 +251,17 @@
 
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(7),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(7),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-data-emissao,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-data-emissao,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-data_emissao,
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-data_emissao {
+    width: 5.25rem !important;
+    min-width: 5.25rem !important;
+    max-width: 5.5rem !important;
+}
+
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(8),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(8),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-numero,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-numero {
     width: 3.6rem !important;
@@ -249,8 +269,8 @@
     max-width: 3.9rem !important;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(8),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(8),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(9),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(9),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-chave,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-chave {
     width: calc(36ch + 1cm + 1.5mm) !important;
@@ -274,11 +294,11 @@
     text-overflow: ellipsis;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(9),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(9),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(10),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(10),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-cnpj,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-cnpj {
-    /* Sobrescreve regra da NF-e (17ch no 9º filho) */
+    /* Sobrescreve regra da NF-e (largura de protocolo no filho correspondente) */
     width: calc(7.75rem - 2cm + 3cm) !important;
     min-width: calc(7.75rem - 2cm + 3cm) !important;
     max-width: calc(7.75rem - 2cm + 3cm) !important;
@@ -291,8 +311,8 @@
     white-space: nowrap;
 }
 
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(10),
-.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(10),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell:nth-child(11),
+.erp-nfe-page.erp-notas-fornecedores-page .fi-ta-row .fi-ta-cell:nth-child(11),
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-header-cell-nsu,
 .erp-nfe-page.erp-notas-fornecedores-page .fi-ta-cell-nsu {
     width: 4.75rem !important;

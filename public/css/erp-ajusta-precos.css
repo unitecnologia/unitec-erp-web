@@ -324,6 +324,42 @@
     margin-bottom: 0;
 }
 
+.erp-ajusta-precos__sel-limit {
+    font-size: 0.58rem;
+    color: #475569;
+    margin-left: 0.35rem;
+}
+
+.erp-ajusta-precos__confirm {
+    margin-top: 0.28rem;
+    padding: 0.35rem 0.45rem;
+    border: 1px solid #94a3b8;
+    background: #f8fafc;
+}
+
+.erp-ajusta-precos__confirm.is-zero {
+    border-color: #b45309;
+    background: #fff7ed;
+}
+
+.erp-ajusta-precos__confirm-title {
+    font-size: 0.62rem;
+    font-weight: 700;
+    color: #1e3a8a;
+    text-transform: uppercase;
+}
+
+.erp-ajusta-precos__confirm-text {
+    margin: 0.18rem 0 0.28rem;
+    font-size: 0.68rem;
+    color: #1e293b;
+}
+
+.erp-ajusta-precos__confirm-actions {
+    display: flex;
+    gap: 0.28rem;
+}
+
 @media (max-width: 1100px) {
     .fi-body:has(.erp-ajusta-precos-page) .fi-main > *,
     .fi-main:has(.erp-ajusta-precos-page) > :has(.erp-ajusta-precos-page) {

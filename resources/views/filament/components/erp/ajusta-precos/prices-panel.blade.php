@@ -37,13 +37,13 @@
                             <input type="number" step="0.01" class="erp-ajusta-precos__prices-input" wire:model="precosPainel.{{ $index }}.preco_venda" @disabled(! $canUpdate)>
                         </td>
                         <td>
-                            <input type="number" step="0.01" class="erp-ajusta-precos__prices-input" wire:model="precosPainel.{{ $index }}.pct_lucro_atacado" @disabled(! $canUpdate) title="Calculado a partir do custo; ao salvar usa o preço atacado">
+                            <input type="number" step="0.01" class="erp-ajusta-precos__prices-input" wire:model="precosPainel.{{ $index }}.pct_lucro_atacado" @disabled(! $canUpdate) title="Se alterar a margem, o preço de atacado é recalculado pelo custo">
                         </td>
                         <td>
                             <input type="number" step="0.01" class="erp-ajusta-precos__prices-input" wire:model="precosPainel.{{ $index }}.preco_atacado" @disabled(! $canUpdate)>
                         </td>
                         <td>
-                            <input type="number" step="0.01" class="erp-ajusta-precos__prices-input" wire:model="precosPainel.{{ $index }}.pct_lucro_especial" @disabled(! $canUpdate) title="Calculado a partir do custo; ao salvar usa o preço especial">
+                            <input type="number" step="0.01" class="erp-ajusta-precos__prices-input" wire:model="precosPainel.{{ $index }}.pct_lucro_especial" @disabled(! $canUpdate) title="Se alterar a margem, o preço especial é recalculado pelo custo">
                         </td>
                         <td>
                             <input type="number" step="0.01" class="erp-ajusta-precos__prices-input" wire:model="precosPainel.{{ $index }}.preco_especial" @disabled(! $canUpdate)>

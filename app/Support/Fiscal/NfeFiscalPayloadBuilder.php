@@ -193,25 +193,30 @@ final class NfeFiscalPayloadBuilder
 
         $informacoesContribuinte = trim((string) ($nfe->obs_contribuinte ?? ''));
         $informacoesFisco = trim((string) ($nfe->obs_fisco ?? ''));
+        $ibptLookup = app(\App\Support\Erp\Fiscal\IbptLookupService::class);
         $valorTotTrib = round(
             (float) ($nfe->trib_fed ?? 0) + (float) ($nfe->trib_est ?? 0) + (float) ($nfe->trib_mun ?? 0),
             2,
         );
-        $textoIbpt = '';
+        $ibptAgg = $ibptLookup->agregarItens(
+            $nfe->itens->map(static fn (NfeItem $item): array => [
+                'trib_fed' => (float) ($item->trib_fed ?? 0),
+                'trib_est' => (float) ($item->trib_est ?? 0),
+                'trib_mun' => (float) ($item->trib_mun ?? 0),
+                'trib_imp' => (float) ($item->trib_imp ?? 0),
+            ])->all()
+        );
 
-        if ($valorTotTrib <= 0 && $informacoesContribuinte === '') {
-            $ibptAgg = app(\App\Support\Erp\Fiscal\IbptLookupService::class)->agregarItens(
-                $nfe->itens->map(static fn (NfeItem $item): array => [
-                    'trib_fed' => (float) ($item->trib_fed ?? 0),
-                    'trib_est' => (float) ($item->trib_est ?? 0),
-                    'trib_mun' => (float) ($item->trib_mun ?? 0),
-                    'trib_imp' => (float) ($item->trib_imp ?? 0),
-                ])->all()
-            );
+        if ($valorTotTrib <= 0) {
             $valorTotTrib = (float) $ibptAgg['v_tot_trib'];
-            $textoIbpt = app(\App\Support\Erp\Fiscal\IbptLookupService::class)
-                ->formatarTextoLei12741($ibptAgg);
+        } else {
+            $ibptAgg['trib_fed'] = (float) ($nfe->trib_fed ?? 0);
+            $ibptAgg['trib_est'] = (float) ($nfe->trib_est ?? 0);
+            $ibptAgg['trib_mun'] = (float) ($nfe->trib_mun ?? 0);
+            $ibptAgg['v_tot_trib'] = $valorTotTrib;
         }
+
+        $textoIbpt = $ibptLookup->formatarTextoLei12741($ibptAgg);
 
         $mensagensLegais = app(\App\Support\Erp\Fiscal\FiscalMensagensLegais::class);
         $creditoSn = $mensagensLegais->resumirCreditoSnDosItens($nfe->itens);

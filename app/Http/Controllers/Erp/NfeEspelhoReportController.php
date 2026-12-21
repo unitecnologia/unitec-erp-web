@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Erp;
 
 use App\Models\Nfe;
 use App\Support\Erp\Nfe\NfeEspelhoReportService;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
@@ -33,9 +32,8 @@ class NfeEspelhoReportController
         $filename = 'espelho-nfe-' . preg_replace('/\D/', '', (string) $nfe->numero) . '.pdf';
 
         if ($request->boolean('pdf')) {
-            return Pdf::loadView('reports.nfe-espelho-pdf', $data)
-                ->setPaper('a4', 'portrait')
-                ->stream($filename);
+            return app(\App\Support\Erp\Nfe\NfeDanfeReportService::class)
+                ->streamDanfePdf($data, 'reports.nfe-espelho-pdf', $filename);
         }
 
         return view('reports.nfe-espelho', $data);

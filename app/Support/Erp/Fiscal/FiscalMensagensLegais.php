@@ -87,14 +87,14 @@ final class FiscalMensagensLegais
      */
     public function comporInfCpl(string $textoUsuario, array $mensagensLegais, string $textoIbpt = ''): string
     {
-        $usuario = $this->stripMensagensLegaisDoTexto(trim($textoUsuario), $mensagensLegais);
+        $usuario = $this->removerMensagensAutomaticasDoTexto(trim($textoUsuario), $mensagensLegais);
         $legais = $this->uniquePreserveOrder(array_values(array_filter(
             array_map(static fn (string $m): string => trim($m), $mensagensLegais),
             static fn (string $m): bool => $m !== '',
         )));
         $ibpt = trim($textoIbpt);
 
-        if ($ibpt !== '' && $this->textoContemIbpt($usuario)) {
+        if ($ibpt !== '' && $this->contemIbpt($usuario)) {
             $ibpt = '';
         }
 
@@ -168,12 +168,59 @@ final class FiscalMensagensLegais
         );
     }
 
+    public function contemIbpt(string $texto): bool
+    {
+        if ($texto === '') {
+            return false;
+        }
+
+        return (bool) preg_match('/Lei\s*12\.741/iu', $texto)
+            || (bool) preg_match('/Trib\.?\s*Aprox\.?/iu', $texto);
+    }
+
+    public function removerIbptDoTexto(string $texto): string
+    {
+        if ($texto === '') {
+            return '';
+        }
+
+        $resultado = $texto;
+        $padroes = [
+            // Unitec / Lei 12.741
+            '/\s*Trib\.?\s*Aprox\.?\s*Federal:\s*R\$\s*[\d\.\,]+\s*\|\s*Estadual:\s*R\$\s*[\d\.\,]+\s*\|\s*Municipal:\s*R\$\s*[\d\.\,]+\s*\|\s*Total:\s*R\$\s*[\d\.\,]+\.\s*Fonte:\s*.+?Lei\s*12\.741(?:\/2012)?\.?/iu',
+            '/\s*Trib\.?\s*Aprox\.?\s*Total\s*R\$\s*[\d\.\,]+\.\s*Lei\s*12\.741(?:\/2012)?\.?/iu',
+            // Legado Delphi: Trib. Aprox. Federal = ... Fonte: IBPT
+            '/\s*Trib\.?\s*Aprox\.?\s*Federal\s*=\s*[\d\.\,]+\s*Nacional\s*=\s*[\d\.\,]+\s*Municipal\s*=\s*[\d\.\,]+\s*Importa\S*\s*=\s*[\d\.\,]+\s*Fonte:\s*\S+/iu',
+        ];
+
+        foreach ($padroes as $padrao) {
+            $resultado = preg_replace($padrao, ' ', $resultado) ?? $resultado;
+        }
+
+        return $this->normalizarEspacosObs($resultado);
+    }
+
+    /**
+     * Remove só blocos automáticos reconhecíveis (IBPT, Simples, crédito SN, DIFAL gerado).
+     * Observações manuais que não casam com esses padrões permanecem.
+     *
+     * @param  list<string>  $mensagensLegais
+     */
+    public function removerMensagensAutomaticasDoTexto(string $texto, array $mensagensLegais = []): string
+    {
+        $resultado = $this->removerIbptDoTexto($texto);
+        $resultado = $this->stripMensagensLegaisDoTexto($resultado, $mensagensLegais);
+        $resultado = $this->removerDifalAutomaticoDoTexto($resultado);
+
+        return $this->normalizarEspacosObs($resultado);
+    }
+
     /**
      * @param  list<string>  $mensagensLegais
      */
     private function stripMensagensLegaisDoTexto(string $texto, array $mensagensLegais): string
     {
-        if ($texto === '' || $mensagensLegais === []) {
+        if ($texto === '') {
             return $texto;
         }
 
@@ -193,19 +240,46 @@ final class FiscalMensagensLegais
             ) ?? $resultado;
         }
 
-        // Remove também a forma canônica do crédito SN (valores variáveis).
-        $resultado = preg_replace(
-            '/\s*PERMITE O APROVEITAMENTO DO CRÉDITO DE ICMS NO VALOR DE R\$\s*[\d.,]+;\s*CORRESPONDENTE À ALÍQUOTA DE [\d.,]+%\s*,\s*NOS TERMOS DO ART\.\s*23 DA LEI COMPLEMENTAR Nº\s*123,\s*DE 2006\.\s*/iu',
-            ' ',
-            $resultado,
-        ) ?? $resultado;
+        $padroesLegais = [
+            '/\s*DOCUMENTO EMITIDO POR ME OU EPP OPTANTE PELO SIMPLES NACIONAL\.?\s*/iu',
+            '/\s*N[AÁÀÃÂĂÄ]O GERA DIREITO A CR[EÉ]DITO FISCAL DE IPI\.?\s*/iu',
+            '/\s*NOS TERMOS DO ART\.?\s*23 DA LEI COMPLEMENTAR N\S{0,3}\s*123,\s*DE 2006\.?\s*/iu',
+            '/\s*ESTABELECIMENTO IMPEDIDO DE RECOLHER O ICMS\/ISS PELO SIMPLES NACIONAL,\s*NOS TERMOS DO §\s*1[º°O.]?\s*DO ART\.?\s*20 DA LEI COMPLEMENTAR N\S{0,3}\s*123,\s*DE 2006\.?\s*/iu',
+            '/\s*PERMITE O APROVEITAMENTO DO CR[EÉ]DITO DE ICMS NO VALOR DE R\$\s*[\d.,]+;\s*CORRESPONDENTE\s*[ÀA]\s*AL[IÍ]QUOTA DE [\d.,]+%\s*,\s*NOS TERMOS DO ART\.\s*23 DA LEI COMPLEMENTAR N\S{0,3}\s*123,\s*DE 2006\.\s*/iu',
+        ];
 
-        return trim(preg_replace('/\s{2,}/u', ' ', $resultado) ?? $resultado);
+        foreach ($padroesLegais as $padrao) {
+            $resultado = preg_replace($padrao, ' ', $resultado) ?? $resultado;
+        }
+
+        return $this->normalizarEspacosObs($resultado);
     }
 
-    private function textoContemIbpt(string $texto): bool
+    private function removerDifalAutomaticoDoTexto(string $texto): string
     {
-        return str_contains($texto, 'Lei 12.741') || str_contains($texto, 'Trib. aprox.');
+        if ($texto === '') {
+            return '';
+        }
+
+        $resultado = $texto;
+        $padroes = [
+            '/\s*DIFAL\/ICMS UF DESTINO:\s*R\$\s*[\d\.\,]+(?:\s*\|\s*FCP UF DESTINO:\s*R\$\s*[\d\.\,]+)?\.?/iu',
+            '/\s*Emenda Constitucional 87\/2015\.?\s*Conv\S{0,4}nio ICMS 93\/2015\.?/iu',
+            '/\s*Valor de ICMS para UF de destino R\$\s*[\d\.\,]+\.?/iu',
+        ];
+
+        foreach ($padroes as $padrao) {
+            $resultado = preg_replace($padrao, ' ', $resultado) ?? $resultado;
+        }
+
+        return $this->normalizarEspacosObs($resultado);
+    }
+
+    private function normalizarEspacosObs(string $texto): string
+    {
+        $texto = preg_replace('/\s{2,}/u', ' ', $texto) ?? $texto;
+
+        return trim($texto);
     }
 
     private function normalizeModelo(string $modelo): string

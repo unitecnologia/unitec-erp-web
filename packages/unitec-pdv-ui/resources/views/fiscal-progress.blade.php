@@ -13,6 +13,7 @@
 @endphp
 <div
     class="erp-pdv-fiscal-progress"
+    wire:key="erp-pdv-fiscal-progress"
     aria-live="polite"
     aria-busy="false"
     role="status"

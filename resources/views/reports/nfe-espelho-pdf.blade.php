@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <title>Espelho — NF-e {{ $numeroNota }}</title>
-    @include('reports.partials.compra-danfe-styles')
+    @include('reports.partials.nfe-danfe-rtc-styles')
     <style>
         .nfe-espelho-banner {
             margin-bottom: 4px;
@@ -23,8 +23,8 @@
         }
     </style>
 </head>
-<body style="margin:0;padding:0;">
+<body class="danfe-pdf" style="margin:0;padding:0;">
     @include('reports.partials.nfe-espelho-banner')
-    @include('reports.partials.compra-danfe-body')
+    @include('reports.partials.nfe-danfe-rtc-body')
 </body>
 </html>

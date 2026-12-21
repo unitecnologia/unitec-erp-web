@@ -452,17 +452,14 @@ class WhatsAppGatewayManager
 \$dir = Split-Path -Parent \$log
 if (-not (Test-Path \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null }
 Add-Content -Path \$log -Value ("{0} --- start {1} index.js LOG_LEVEL=warn" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), '{$nodeEscaped}')
-# UseShellExecute=false para herdar NODE_OPTIONS (IPv4). Em IPv6 o Baileys sobe sem gerar QR.
+# NODE_OPTIONS (IPv4): em IPv6 o Baileys sobe sem gerar QR.
 # LOG_LEVEL=warn: o .env do Laravel usa "warning" e o pino encerra o processo.
-\$psi = New-Object System.Diagnostics.ProcessStartInfo
-\$psi.FileName = '{$nodeEscaped}'
-\$psi.Arguments = 'index.js'
-\$psi.WorkingDirectory = '{$workEscaped}'
-\$psi.UseShellExecute = \$false
-\$psi.CreateNoWindow = \$true
-\$psi.EnvironmentVariables['NODE_OPTIONS'] = '--dns-result-order=ipv4first'
-\$psi.EnvironmentVariables['LOG_LEVEL'] = 'warn'
-\$p = [System.Diagnostics.Process]::Start(\$psi)
+\$env:NODE_OPTIONS = '--dns-result-order=ipv4first'
+\$env:LOG_LEVEL = 'warn'
+# Start-Process sem redirecionamento (ShellExecute): o Node herda o ambiente acima, mas não as alças
+# deste processo nem as do artisan/atualizador que o chamou. Com UseShellExecute=false o Node segurava
+# a saída do atualizador e a atualização ficava parada em 99%.
+\$p = Start-Process -FilePath '{$nodeEscaped}' -ArgumentList 'index.js' -WorkingDirectory '{$workEscaped}' -WindowStyle Hidden -PassThru
 if (-not \$p) { exit 1 }
 Start-Sleep -Milliseconds 800
 if (\$p.HasExited) {

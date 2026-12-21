@@ -101,15 +101,17 @@
                     </button>
                 </li>
 
-                <li>
-                    <button type="button" role="menuitem" wire:click="openBuscaPrecoModal" @disabled(! $caixaAberto)>
-                        <span class="erp-pdv-options__ico" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13 21a2 2 0 0 1-2.8 0l-6.2-6.2a2 2 0 0 1-.6-1.4V5a2 2 0 0 1 2-2h5.4a2 2 0 0 1 1.4.6l6.4 6.4a2 2 0 0 1 0 2.8Z"/><circle cx="8.5" cy="8.5" r="1"/></svg>
-                        </span>
-                        <span class="erp-pdv-options__txt">Consulta Preço</span>
-                        <kbd>Ctrl+L</kbd>
-                    </button>
-                </li>
+                @if ($this->pdvExibirResumoCaixa)
+                    <li>
+                        <button type="button" role="menuitem" wire:click="openPdvModal('resumo')" @disabled(! $caixaAberto)>
+                            <span class="erp-pdv-options__ico" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M7 6V4.8A1.8 1.8 0 0 1 8.8 3h6.4A1.8 1.8 0 0 1 17 4.8V6"/><path d="M3 11h18"/><circle cx="12" cy="15" r="1.6"/></svg>
+                            </span>
+                            <span class="erp-pdv-options__txt">Resumo de Caixa</span>
+                            <kbd>F8</kbd>
+                        </button>
+                    </li>
+                @endif
 
                 @if ($this->pdvUsaTef)
                     <li>

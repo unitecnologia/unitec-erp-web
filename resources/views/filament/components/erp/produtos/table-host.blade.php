@@ -6,6 +6,7 @@
         :search-fields-active="$this->searchFieldsActive"
         :view-filter="$this->viewFilter"
         :per-page="(int) ($this->tableRecordsPerPage ?? 50)"
+        :highlighted-record-id="$this->highlightedRecordId"
         wire:key="erp-product-list-table-host"
     />
 </div>

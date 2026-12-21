@@ -164,21 +164,27 @@ final class NfceCupomPrintDocument implements PrintDocument
 
         EscPosCupomStyle::fontA($p);
         $p->textRaw(str_repeat('-', $w)."\n");
-        $p->textRaw(EscPosCharset::encode('Subtotal: R$ '.number_format((float) $venda->subtotal, 2, ',', ''))."\n");
+        $totaisCupom = is_array($data['danfeTotais'] ?? null) ? $data['danfeTotais'] : [];
+        $subtotalCupom = (float) ($totaisCupom['subtotal'] ?? $venda->subtotal);
+        $descontoCupom = (float) ($totaisCupom['desconto'] ?? $venda->desconto);
+        $acrescimoCupom = (float) ($totaisCupom['acrescimo'] ?? $venda->acrescimo);
+        $totalNfce = (float) ($totaisCupom['valor_pagar'] ?? $data['totalNfceImpressao'] ?? $venda->total);
+        $trocoCupom = (float) ($totaisCupom['troco'] ?? $venda->troco);
+        $p->textRaw(EscPosCharset::encode('Subtotal: R$ '.number_format($subtotalCupom, 2, ',', ''))."\n");
 
-        if ((float) $venda->desconto > 0) {
-            $p->textRaw(EscPosCharset::encode('Desconto: R$ '.number_format((float) $venda->desconto, 2, ',', ''))."\n");
+        if ($descontoCupom > 0) {
+            $p->textRaw(EscPosCharset::encode('Desconto: R$ '.number_format($descontoCupom, 2, ',', ''))."\n");
         }
-        if ((float) $venda->acrescimo > 0) {
-            $p->textRaw(EscPosCharset::encode('Acrescimo: R$ '.number_format((float) $venda->acrescimo, 2, ',', ''))."\n");
+        if ($acrescimoCupom > 0) {
+            $p->textRaw(EscPosCharset::encode('Acrescimo: R$ '.number_format($acrescimoCupom, 2, ',', ''))."\n");
         }
 
         $p->setEmphasis(true);
-        $p->textRaw(EscPosCharset::encode('TOTAL NFC-e: R$ '.number_format((float) $venda->total, 2, ',', ''))."\n");
+        $p->textRaw(EscPosCharset::encode('TOTAL NFC-e: R$ '.number_format($totalNfce, 2, ',', ''))."\n");
         $p->setEmphasis(false);
 
-        if ((float) $venda->troco > 0) {
-            $p->textRaw(EscPosCharset::encode('Troco: R$ '.number_format((float) $venda->troco, 2, ',', ''))."\n");
+        if ($trocoCupom > 0) {
+            $p->textRaw(EscPosCharset::encode('Troco: R$ '.number_format($trocoCupom, 2, ',', ''))."\n");
         }
 
         $economizado = (float) ($data['economizado'] ?? 0);
@@ -191,6 +197,17 @@ final class NfceCupomPrintDocument implements PrintDocument
         if ($venda->pagamentos->isNotEmpty()) {
             foreach ($venda->pagamentos as $pagamento) {
                 $p->textRaw(EscPosCharset::encode($pagamento->linhaCupom())."\n");
+            }
+        }
+
+        $rtcLinhas = $data['rtcDanfeLinhas'] ?? [];
+        if (is_array($rtcLinhas) && $rtcLinhas !== []) {
+            foreach ($rtcLinhas as $linhaRtc) {
+                $linhaRtc = trim((string) $linhaRtc);
+                if ($linhaRtc === '') {
+                    continue;
+                }
+                $p->textRaw(EscPosCharset::encode($linhaRtc)."\n");
             }
         }
 

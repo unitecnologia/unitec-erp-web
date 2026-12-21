@@ -5,12 +5,14 @@ namespace App\Filament\Resources\NotaFornecedorResource\Pages;
 use App\Filament\Concerns\InteractsWithErpListPage;
 use App\Filament\Concerns\ManagesImportarXmlModal;
 use App\Filament\Resources\NotaFornecedorResource;
+use App\Models\Compra;
 use App\Models\Empresa;
 use App\Models\NotaFornecedor;
 use App\Models\VendasParametro;
 use App\Support\Erp\Compra\CancelarCompraService;
 use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpScreen;
+use App\Support\Erp\ErpTimezone;
 use App\Support\Fiscal\DistribuicaoDfeConfig;
 use App\Support\Fiscal\DistribuicaoDfeMensagens;
 use App\Support\Fiscal\DistribuicaoDfeService;
@@ -42,12 +44,8 @@ class ListNotasFornecedores extends ListRecords
     #[Url(as: 'q')]
     public string $localSearch = '';
 
-    public string $localSearchDe = '';
-
-    public string $localSearchAte = '';
-
     #[Url(as: 'campo')]
-    public string $searchColumn = 'data_emissao';
+    public string $searchColumn = 'numero';
 
     #[Url(as: 'status')]
     public string $statusFilter = 'todas';
@@ -93,13 +91,17 @@ class ListNotasFornecedores extends ListRecords
 
         ErpScreen::set('Notas de Fornecedores');
 
-        // Datas vazias = sem filtro de período (lista tudo).
         $this->periodoDe = $this->normalizePeriodDate($this->periodoDe) ?? '';
         $this->periodoAte = $this->normalizePeriodDate($this->periodoAte) ?? '';
+
+        if ($this->periodoDe === '' && $this->periodoAte === '') {
+            $hoje = ErpTimezone::toLocal();
+            $this->periodoAte = $hoje->toDateString();
+            $this->periodoDe = $hoje->copy()->subDays(29)->toDateString();
+        }
+
         $this->periodoDeApplied = $this->normalizePeriodDate($this->periodoDeApplied) ?? $this->periodoDe;
         $this->periodoAteApplied = $this->normalizePeriodDate($this->periodoAteApplied) ?? $this->periodoAte;
-        $this->localSearchDe = $this->normalizePeriodDate($this->localSearchDe) ?? '';
-        $this->localSearchAte = $this->normalizePeriodDate($this->localSearchAte) ?? '';
 
         $this->statusFilter = $this->normalizeStatusFilter($this->statusFilter);
         $this->searchColumn = $this->normalizeSearchColumn($this->searchColumn);
@@ -110,20 +112,18 @@ class ListNotasFornecedores extends ListRecords
             'erp-hydrate-nf-forn-dates',
             de: $this->periodoDe,
             ate: $this->periodoAte,
-            deEmissao: $this->localSearchDe,
-            ateEmissao: $this->localSearchAte,
         );
     }
 
     protected function normalizeSearchColumn(string $column): string
     {
-        if ($column === 'data_entrada') {
-            return 'periodo_entrada';
+        if (in_array($column, ['data_entrada', 'periodo_entrada', 'data_emissao'], true)) {
+            return 'numero';
         }
 
         return array_key_exists($column, $this->filterFieldOptions())
             ? $column
-            : 'data_emissao';
+            : 'numero';
     }
 
     /**
@@ -132,8 +132,6 @@ class ListNotasFornecedores extends ListRecords
     protected function filterFieldOptions(): array
     {
         return [
-            'periodo_entrada' => 'Período (Data Entrada)',
-            'data_emissao' => 'Data Emissão',
             'numero' => 'Número',
             'chave' => 'Chave',
             'cnpj' => 'CNPJ',
@@ -166,8 +164,8 @@ class ListNotasFornecedores extends ListRecords
         // (acaoF4) entre Confirmar e Ler XML conforme a nota marcada.
         // create/edit/delete/refresh ficam nulos para o F2–F5 não caírem em método inexistente.
         return [
-            'searchInput' => '.erp-nfe__period-from, .erp-nfe__search-text, .erp-nfe__search-date-from',
-            'searchFocusKey' => 'F12',
+            'searchInput' => '.erp-nfe__period-from, .erp-nfe__search-text',
+            'searchFocusKey' => '',
             // Seleção só pela flag: clique em célula não marca nem destaca a linha.
             'rowSelection' => false,
             'create' => null,
@@ -536,20 +534,31 @@ class ListNotasFornecedores extends ListRecords
     {
         $table = (new NotaFornecedor())->getTable();
 
-        return $this->buildListQuery()->select([
-            "{$table}.id",
-            "{$table}.empresa_id",
-            "{$table}.data_entrada",
-            "{$table}.data_emissao",
-            "{$table}.numero",
-            "{$table}.chave",
-            "{$table}.cnpj",
-            "{$table}.nome",
-            "{$table}.nsu",
-            "{$table}.total",
-            "{$table}.status",
-            "{$table}.compra_id",
-        ]);
+        $compras = (new Compra())->getTable();
+
+        // Número da compra em subquery: uma consulta da grade, sem N+1 por linha.
+        return $this->buildListQuery()
+            ->select([
+                "{$table}.id",
+                "{$table}.empresa_id",
+                "{$table}.data_entrada",
+                "{$table}.data_emissao",
+                "{$table}.numero",
+                "{$table}.chave",
+                "{$table}.cnpj",
+                "{$table}.nome",
+                "{$table}.nsu",
+                "{$table}.total",
+                "{$table}.status",
+                "{$table}.compra_id",
+            ])
+            ->selectSub(
+                Compra::query()
+                    ->select("{$compras}.numero")
+                    ->whereColumn("{$compras}.id", "{$table}.compra_id")
+                    ->limit(1),
+                'compra_numero',
+            );
     }
 
     protected function buildListQuery(): Builder
@@ -563,51 +572,19 @@ class ListNotasFornecedores extends ListRecords
             $query->where('status', $this->statusFilter);
         }
 
-        if ($this->isPeriodoEntradaFilter()) {
-            if ($de = $this->normalizePeriodDate($this->periodoDeApplied)) {
-                $query->whereDate('data_entrada', '>=', $de);
-            }
+        if ($de = $this->normalizePeriodDate($this->periodoDeApplied)) {
+            $query->whereDate('data_entrada', '>=', $de);
+        }
 
-            if ($ate = $this->normalizePeriodDate($this->periodoAteApplied)) {
-                $query->whereDate('data_entrada', '<=', $ate);
-            }
-        } elseif ($this->isDateSearchColumn()) {
-            $this->applyLocalSearchByDateRange($query);
-        } elseif (filled($this->localSearch)) {
+        if ($ate = $this->normalizePeriodDate($this->periodoAteApplied)) {
+            $query->whereDate('data_entrada', '<=', $ate);
+        }
+
+        if (filled($this->localSearch)) {
             $this->applyLocalSearch($query, $this->localSearch);
         }
 
         return $query;
-    }
-
-    protected function isDateSearchColumn(): bool
-    {
-        return $this->searchColumn === 'data_emissao';
-    }
-
-    protected function isPeriodoEntradaFilter(): bool
-    {
-        return $this->searchColumn === 'periodo_entrada';
-    }
-
-    protected function applyLocalSearchByDateRange(Builder $query): void
-    {
-        $de = $this->normalizePeriodDate($this->localSearchDe);
-        $ate = $this->normalizePeriodDate($this->localSearchAte);
-
-        if ($de === null && $ate === null) {
-            return;
-        }
-
-        $column = 'data_emissao';
-
-        if ($de !== null) {
-            $query->whereDate($column, '>=', $de);
-        }
-
-        if ($ate !== null) {
-            $query->whereDate($column, '<=', $ate);
-        }
     }
 
     protected function normalizePeriodDate(?string $value): ?string
@@ -792,35 +769,8 @@ class ListNotasFornecedores extends ListRecords
 
     public function applyFilter(): void
     {
-        if ($this->isPeriodoEntradaFilter()) {
-            $this->applyPeriodFilter();
-
-            return;
-        }
-
-        if ($this->isDateSearchColumn()) {
-            $this->localSearchDe = $this->normalizePeriodDate($this->localSearchDe) ?? '';
-            $this->localSearchAte = $this->normalizePeriodDate($this->localSearchAte) ?? '';
-
-            if (
-                filled($this->localSearchDe)
-                && filled($this->localSearchAte)
-                && $this->localSearchDe > $this->localSearchAte
-            ) {
-                [$this->localSearchDe, $this->localSearchAte] = [$this->localSearchAte, $this->localSearchDe];
-            }
-        }
-
-        $this->clearListSelection();
-        $this->resetPage();
-        $this->resetTable();
-    }
-
-    public function applyPeriodFilter(): void
-    {
         $this->periodoDe = $this->normalizePeriodDate($this->periodoDe) ?? '';
         $this->periodoAte = $this->normalizePeriodDate($this->periodoAte) ?? '';
-
         $this->periodoDeApplied = $this->periodoDe;
         $this->periodoAteApplied = $this->periodoAte;
 
@@ -842,30 +792,40 @@ class ListNotasFornecedores extends ListRecords
             'erp-hydrate-nf-forn-dates',
             de: $this->periodoDe,
             ate: $this->periodoAte,
-            deEmissao: $this->localSearchDe,
-            ateEmissao: $this->localSearchAte,
         );
+    }
+
+    public function applyPeriodFilter(): void
+    {
+        $this->applyFilter();
+    }
+
+    public function applyPeriodFilterAuto(?string $de = null, ?string $ate = null, ?int $seq = null): void
+    {
+        if ($de !== null) {
+            $this->periodoDe = trim($de);
+        }
+
+        if ($ate !== null) {
+            $this->periodoAte = trim($ate);
+        }
+
+        $this->applyFilter();
     }
 
     public function updatedSearchColumn(): void
     {
         $this->searchColumn = $this->normalizeSearchColumn($this->searchColumn);
         $this->localSearch = '';
-        $this->localSearchDe = '';
-        $this->localSearchAte = '';
         $this->clearListSelection();
         $this->resetPage();
         $this->resetTable();
 
-        if ($this->isPeriodoEntradaFilter()) {
-            $this->dispatch(
-                'erp-hydrate-nf-forn-dates',
-                de: $this->periodoDe,
-                ate: $this->periodoAte,
-                deEmissao: '',
-                ateEmissao: '',
-            );
-        }
+        $this->dispatch(
+            'erp-hydrate-nf-forn-dates',
+            de: $this->periodoDe,
+            ate: $this->periodoAte,
+        );
     }
 
     public function openNotaFornecedorVisualizar(int $notaId): void

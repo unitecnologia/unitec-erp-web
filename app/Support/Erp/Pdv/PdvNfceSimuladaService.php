@@ -7,6 +7,7 @@ use App\Models\PdvVenda;
 use App\Support\Erp\Compra\CompraDanfeReportService;
 use App\Support\Erp\ErpTimezone;
 use App\Support\Erp\Nfce\NfceConsumidorIdentificado;
+use App\Support\Erp\Nfce\NfceDanfeXmlRtcTotais;
 use App\Support\ForcaVendas\ForcaVendasPairing;
 use Illuminate\Support\Carbon;
 
@@ -56,6 +57,9 @@ final class PdvNfceSimuladaService
         $vendedorNome = trim((string) ($venda->vendedor_nome ?: $venda->vendedor?->nome ?: ''));
         $itemHeaderLines = PdvDavCupomLayout::itemHeaderLines($w);
         $descricaoCompleta = PdvConfig::make($empresa)->nfceDescricaoCompleta();
+        $rtcDanfe = NfceDanfeXmlRtcTotais::fromDocumento($documento, $w);
+        $danfeTotais = NfceDanfeXmlRtcTotais::totaisImpressao($rtcDanfe, $venda);
+        $totalNfceImpressao = $danfeTotais['valor_pagar'];
 
         $data = [
             'venda' => $venda,
@@ -96,6 +100,14 @@ final class PdvNfceSimuladaService
             'tribEst' => $ibpt['trib_est'],
             'tribMun' => $ibpt['trib_mun'],
             'vTotTrib' => $ibpt['v_tot_trib'],
+            'totalNfceImpressao' => $totalNfceImpressao,
+            'danfeTotais' => $danfeTotais,
+            'danfeSubtotal' => $danfeTotais['subtotal'],
+            'danfeDesconto' => $danfeTotais['desconto'],
+            'danfeAcrescimo' => $danfeTotais['acrescimo'],
+            'danfeTroco' => $danfeTotais['troco'],
+            'rtcDanfe' => $rtcDanfe,
+            'rtcDanfeLinhas' => $rtcDanfe['linhas'],
             'economizado' => PdvDavCupomLayout::totalDescontosEconomizados($venda),
             'bobinaWidth' => $w,
             'itemHeader' => $itemHeaderLines[0] ?? PdvDavCupomLayout::itemHeaderLine($w),

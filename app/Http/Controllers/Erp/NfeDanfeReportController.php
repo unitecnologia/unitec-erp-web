@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Erp;
 
 use App\Models\Nfe;
 use App\Support\Erp\Nfe\NfeDanfeReportService;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
@@ -29,9 +28,7 @@ class NfeDanfeReportController
         $filename = 'danfe-nfe-' . preg_replace('/\D/', '', (string) $nfe->numero) . '.pdf';
 
         if ($request->boolean('pdf')) {
-            return Pdf::loadView('reports.nfe-danfe-pdf', $data)
-                ->setPaper('a4', 'portrait')
-                ->stream($filename);
+            return $service->streamDanfePdf($data, 'reports.nfe-danfe-pdf', $filename);
         }
 
         return view('reports.nfe-danfe', $data);

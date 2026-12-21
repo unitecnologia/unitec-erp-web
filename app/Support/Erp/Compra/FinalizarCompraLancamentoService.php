@@ -5,10 +5,13 @@ namespace App\Support\Erp\Compra;
 use App\Models\CaixaConta;
 use App\Models\CaixaLancamento;
 use App\Models\Compra;
+use App\Models\Empresa;
 use App\Models\Estoque;
 use App\Models\FormaPagamento;
 use App\Models\PlanoConta;
 use App\Models\Product;
+use App\Models\ProductEmpresaPreco;
+use App\Support\Erp\ProductEmpresaPrecoService;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
 use App\Support\Erp\BrDecimal;
 use App\Support\Erp\EmpresaParametros;
@@ -34,11 +37,15 @@ final class FinalizarCompraLancamentoService
 {
     public const OPERACAO = 'FINALIZAR_LANCAMENTO_COMPRA';
 
+    /** products.descricao no MySQL do ERP. */
+    public const DESCRICAO_MAX = 191;
+
     public function __construct(
         private readonly ProductEstoqueSaldoService $saldos = new ProductEstoqueSaldoService(),
         private readonly ContaPagarCadastroService $contasPagar = new ContaPagarCadastroService(),
         private readonly ErpOperacaoLogService $operacaoLog = new ErpOperacaoLogService(),
         private readonly ProductPriceHistoryRecorder $priceHistory = new ProductPriceHistoryRecorder(),
+        private readonly ProductEmpresaPrecoService $empresaPrecos = new ProductEmpresaPrecoService(),
     ) {}
 
     /**
@@ -55,6 +62,7 @@ final class FinalizarCompraLancamentoService
         bool $geraEstoque,
         ?array $parcelasFinanceiro = null,
         ?float $totalOverride = null,
+        bool $atualizarDescricaoCadastro = false,
     ): Compra {
         if ($compra->status === Compra::STATUS_CANCELADA) {
             throw new DomainException('Compra cancelada não pode ser finalizada.');
@@ -70,6 +78,10 @@ final class FinalizarCompraLancamentoService
 
         $compra->loadMissing(['itens.product', 'fornecedor']);
         $empresaId = $compra->empresa_id ? (int) $compra->empresa_id : null;
+        $syncCadastro = $this->deveSincronizarCadastro($empresaId);
+        if (! $syncCadastro && (! $empresaId || $empresaId <= 0)) {
+            throw new DomainException('Compra sem empresa. Em multiempresa os preços só podem ser gravados na empresa da nota.');
+        }
         if ($gerarFinanceiro) {
             try {
                 app(\App\Support\Erp\Financeiro\CaixaAbertoGuard::class)
@@ -82,6 +94,8 @@ final class FinalizarCompraLancamentoService
 
         $lotesFinalizados = [];
         $caixaLancamentoIds = [];
+        $empresaPrecosAnteriores = [];
+        $empresaPrecosResolvidosAnteriores = [];
 
         DB::transaction(function () use (
             $compra,
@@ -92,8 +106,13 @@ final class FinalizarCompraLancamentoService
             $estoqueId,
             $parcelasFinanceiro,
             $totalOverride,
+            $atualizarDescricaoCadastro,
+            $empresaId,
+            $syncCadastro,
             &$lotesFinalizados,
             &$caixaLancamentoIds,
+            &$empresaPrecosAnteriores,
+            &$empresaPrecosResolvidosAnteriores,
         ): void {
             $travada = Compra::query()->whereKey($compra->id)->lockForUpdate()->first();
 
@@ -107,6 +126,10 @@ final class FinalizarCompraLancamentoService
 
             $this->sincronizarItensDoLancamento($compra, $rows);
             $compra->load('itens.product');
+
+            if ($atualizarDescricaoCadastro) {
+                $this->aplicarDescricoesProduto($rows);
+            }
 
             $totalItens = round((float) $compra->itens->sum('total'), 2);
             $total = $totalOverride !== null && $totalOverride > 0
@@ -138,7 +161,18 @@ final class FinalizarCompraLancamentoService
                 ];
             }
 
-            if ($ajustaPreco) {
+            $empresaPrecosAnteriores = $this->snapshotPrecosEmpresa($empresaId, array_keys($precosAnteriores));
+
+            if (! $syncCadastro && $empresaId) {
+                foreach (array_keys($precosAnteriores) as $productId) {
+                    $product = Product::query()->find($productId);
+                    if ($product) {
+                        $empresaPrecosResolvidosAnteriores[$productId] = $this->empresaPrecos->resolve($product, $empresaId);
+                    }
+                }
+            }
+
+            if ($ajustaPreco && $syncCadastro) {
                 $this->aplicarPrecosVenda($compra, $rows);
             }
 
@@ -203,7 +237,7 @@ final class FinalizarCompraLancamentoService
 
                 $product = Product::query()->find($item->product_id);
 
-                if ($product) {
+                if ($product && $syncCadastro) {
                     $product->update([
                         'preco_compra' => $custo,
                         'preco_custo' => $custo,
@@ -212,19 +246,42 @@ final class FinalizarCompraLancamentoService
                 }
             }
 
+            $this->sincronizarPrecosEmpresa($compra, $rows, $ajustaPreco, array_keys($precosAnteriores));
+
             foreach ($precosAnteriores as $productId => $anterior) {
                 $product = Product::query()->find($productId);
                 if (! $product) {
                     continue;
                 }
 
+                if ($syncCadastro) {
+                    $this->priceHistory->recordSalePricesIfChanged(
+                        product: $product,
+                        forma: ProductPriceHistoryRecorder::FORMA_COMPRA,
+                        varejoAnterior: $anterior['varejo'],
+                        atacadoAnterior: $anterior['atacado'],
+                        especialAnterior: $anterior['especial'],
+                        custoAnterior: $anterior['custo'],
+                        usuario: $usuario,
+                        compraId: (int) $compra->id,
+                    );
+
+                    continue;
+                }
+
+                $depois = $this->empresaPrecos->resolve($product, $empresaId);
+                $antes = $empresaPrecosResolvidosAnteriores[$productId] ?? $anterior;
                 $this->priceHistory->recordSalePricesIfChanged(
                     product: $product,
                     forma: ProductPriceHistoryRecorder::FORMA_COMPRA,
-                    varejoAnterior: $anterior['varejo'],
-                    atacadoAnterior: $anterior['atacado'],
-                    especialAnterior: $anterior['especial'],
-                    custoAnterior: $anterior['custo'],
+                    varejoAnterior: (float) ($antes['preco_venda'] ?? $antes['varejo'] ?? 0),
+                    atacadoAnterior: (float) ($antes['preco_atacado'] ?? $antes['atacado'] ?? 0),
+                    especialAnterior: (float) ($antes['preco_especial'] ?? $antes['especial'] ?? 0),
+                    custoAnterior: (float) ($antes['preco_custo'] ?? $antes['custo'] ?? 0),
+                    varejoNovo: (float) ($depois['preco_venda'] ?? 0),
+                    atacadoNovo: (float) ($depois['preco_atacado'] ?? 0),
+                    especialNovo: (float) ($depois['preco_especial'] ?? 0),
+                    custoNovo: (float) ($depois['preco_custo'] ?? 0),
                     usuario: $usuario,
                     compraId: (int) $compra->id,
                 );
@@ -257,6 +314,8 @@ final class FinalizarCompraLancamentoService
                 'parcelas' => $parcelasFinanceiro !== null ? count($parcelasFinanceiro) : ($gerarFinanceiro ? 1 : 0),
                 'lotes' => $lotesFinalizados,
                 'caixa_lancamentos' => $caixaLancamentoIds,
+                'empresa_precos_anteriores' => $empresaPrecosAnteriores,
+                'sincroniza_cadastro' => $syncCadastro,
             ],
             empresaId: $empresaId,
         );
@@ -484,6 +543,52 @@ final class FinalizarCompraLancamentoService
     }
 
     /**
+     * Atualiza só products.descricao dos produtos cuja descrição da grade mudou.
+     * Não altera código, vínculo, XML nem itens fiscais.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     */
+    private function aplicarDescricoesProduto(array $rows): void
+    {
+        $byProduct = [];
+
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $productId = (int) ($row['product_id'] ?? 0);
+            if ($productId <= 0) {
+                continue;
+            }
+
+            $descricao = mb_strtoupper(trim((string) ($row['produto'] ?? '')), 'UTF-8');
+            if ($descricao === '') {
+                throw new DomainException('A descrição do produto não pode ficar vazia.');
+            }
+
+            if (mb_strlen($descricao) > self::DESCRICAO_MAX) {
+                throw new DomainException('A descrição do produto deve ter no máximo '.self::DESCRICAO_MAX.' caracteres.');
+            }
+
+            $byProduct[$productId] = $descricao;
+        }
+
+        foreach ($byProduct as $productId => $descricao) {
+            $product = Product::query()->find($productId);
+            if (! $product) {
+                continue;
+            }
+
+            if (trim((string) $product->descricao) === $descricao) {
+                continue;
+            }
+
+            $product->update(['descricao' => $descricao]);
+        }
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $rows
      */
     private function aplicarPrecosVenda(Compra $compra, array $rows): void
@@ -541,6 +646,179 @@ final class FinalizarCompraLancamentoService
 
             $product->update($updates);
         }
+    }
+
+    /**
+     * @param  list<int>  $productIds
+     * @return array<int, array{existia: bool, precos: array<string, float>}>
+     */
+    private function snapshotPrecosEmpresa(?int $empresaId, array $productIds): array
+    {
+        if (! $empresaId || $productIds === [] || ! Schema::hasTable('product_empresa_precos')) {
+            return [];
+        }
+
+        $rows = ProductEmpresaPreco::query()
+            ->where('empresa_id', $empresaId)
+            ->whereIn('product_id', $productIds)
+            ->get()
+            ->keyBy('product_id');
+
+        $snap = [];
+
+        foreach ($productIds as $productId) {
+            $productId = (int) $productId;
+            $row = $rows->get($productId);
+            $precos = [];
+
+            if ($row instanceof ProductEmpresaPreco) {
+                foreach (ProductEmpresaPrecoService::FIELDS as $field) {
+                    $precos[$field] = round((float) ($row->{$field} ?? 0), 2);
+                }
+            }
+
+            $snap[$productId] = [
+                'existia' => $row instanceof ProductEmpresaPreco,
+                'precos' => $precos,
+            ];
+        }
+
+        return $snap;
+    }
+
+    /**
+     * Empresa única: cadastro e overlay ficam iguais.
+     * Multiempresa: só o overlay da empresa da nota, sem alterar o cadastro geral.
+     */
+    private function deveSincronizarCadastro(?int $empresaId): bool
+    {
+        if (! $empresaId || $empresaId <= 0) {
+            return Empresa::query()->where('ativo', true)->count() <= 1;
+        }
+
+        return Empresa::query()->where('ativo', true)->count() === 1
+            && Empresa::query()->where('ativo', true)->whereKey($empresaId)->exists();
+    }
+
+    /**
+     * PDV lê product_empresa_precos. Grava custo/preço da compra só na empresa da nota.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     * @param  list<int>  $productIds
+     */
+    private function sincronizarPrecosEmpresa(Compra $compra, array $rows, bool $ajustaPreco, array $productIds): void
+    {
+        $empresaId = (int) ($compra->empresa_id ?? 0);
+
+        if ($empresaId <= 0 || $productIds === [] || ! Schema::hasTable('product_empresa_precos')) {
+            return;
+        }
+
+        $precosLancamento = $this->precosDoLancamento($compra, $rows, $ajustaPreco);
+
+        foreach ($productIds as $productId) {
+            $product = Product::query()->find((int) $productId);
+
+            if (! $product) {
+                continue;
+            }
+
+            $overlay = ProductEmpresaPreco::query()
+                ->where('product_id', $product->id)
+                ->where('empresa_id', $empresaId)
+                ->first();
+
+            $prices = $overlay
+                ? [
+                    'preco_compra' => (float) $overlay->preco_compra,
+                    'pct_custos' => (float) $overlay->pct_custos,
+                    'preco_custo' => (float) $overlay->preco_custo,
+                    'pct_lucro' => (float) $overlay->pct_lucro,
+                    'preco_venda' => (float) $overlay->preco_venda,
+                    'preco_atacado' => (float) $overlay->preco_atacado,
+                    'preco_especial' => (float) $overlay->preco_especial,
+                ]
+                : $this->empresaPrecos->extractFromProduct($product);
+
+            $lancado = $precosLancamento[(int) $product->id] ?? null;
+
+            if (is_array($lancado) && ($lancado['custo'] ?? 0) > 0) {
+                $prices['preco_compra'] = round((float) $lancado['custo'], 2);
+                $prices['preco_custo'] = round((float) $lancado['custo'], 2);
+            }
+
+            if ($ajustaPreco && is_array($lancado)) {
+                if (($lancado['preco_venda'] ?? 0) > 0) {
+                    $prices['preco_venda'] = round((float) $lancado['preco_venda'], 2);
+                }
+                if (($lancado['preco_atacado'] ?? 0) > 0) {
+                    $prices['preco_atacado'] = round((float) $lancado['preco_atacado'], 2);
+                }
+                if (($lancado['preco_especial'] ?? 0) > 0) {
+                    $prices['preco_especial'] = round((float) $lancado['preco_especial'], 2);
+                }
+            }
+
+            $this->empresaPrecos->upsert($product, $empresaId, $prices);
+        }
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     * @return array<int, array{custo: float, preco_venda: float, preco_atacado: float, preco_especial: float}>
+     */
+    private function precosDoLancamento(Compra $compra, array $rows, bool $ajustaPreco): array
+    {
+        $out = [];
+
+        foreach ($compra->itens as $item) {
+            $productId = (int) ($item->product_id ?? 0);
+            if ($productId <= 0) {
+                continue;
+            }
+
+            $custo = (float) $item->valor_unitario;
+            $atual = $out[$productId] ?? [
+                'custo' => 0.0,
+                'preco_venda' => 0.0,
+                'preco_atacado' => 0.0,
+                'preco_especial' => 0.0,
+            ];
+
+            if ($custo > 0) {
+                $atual['custo'] = $custo;
+            }
+
+            $out[$productId] = $atual;
+        }
+
+        if (! $ajustaPreco) {
+            return $out;
+        }
+
+        foreach ($rows as $index => $row) {
+            $productId = (int) ($row['product_id'] ?? 0);
+            if ($productId <= 0) {
+                $item = $compra->itens->values()->get($index);
+                $productId = (int) ($item?->product_id ?? 0);
+            }
+            if ($productId <= 0) {
+                continue;
+            }
+
+            $atual = $out[$productId] ?? [
+                'custo' => 0.0,
+                'preco_venda' => 0.0,
+                'preco_atacado' => 0.0,
+                'preco_especial' => 0.0,
+            ];
+            $atual['preco_venda'] = BrDecimal::parse($row['preco_venda'] ?? 0, 4);
+            $atual['preco_atacado'] = BrDecimal::parse($row['preco_atacado'] ?? 0, 4);
+            $atual['preco_especial'] = BrDecimal::parse($row['preco_especial'] ?? 0, 4);
+            $out[$productId] = $atual;
+        }
+
+        return $out;
     }
 
     private function resolveEstoqueId(?int $empresaId): ?int

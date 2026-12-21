@@ -2,8 +2,6 @@
     $pageSizeOptions = [25, 50, 100];
 
     $filterFields = [
-        'periodo_entrada' => 'Período (Data Entrada)',
-        'data_emissao' => 'Data Emissão',
         'numero' => 'Número',
         'chave' => 'Chave',
         'cnpj' => 'CNPJ',
@@ -75,8 +73,6 @@
                 const fields = {
                     periodoDe: String(payload.de ?? component?.get?.('periodoDe') ?? '').trim(),
                     periodoAte: String(payload.ate ?? component?.get?.('periodoAte') ?? '').trim(),
-                    localSearchDe: String(payload.deEmissao ?? component?.get?.('localSearchDe') ?? '').trim(),
-                    localSearchAte: String(payload.ateEmissao ?? component?.get?.('localSearchAte') ?? '').trim(),
                 };
 
                 Object.entries(fields).forEach(([field, isoValue]) => {

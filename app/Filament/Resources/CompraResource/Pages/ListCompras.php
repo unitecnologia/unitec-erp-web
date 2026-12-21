@@ -19,8 +19,10 @@ use App\Models\NotaFornecedorItem;
 use App\Models\Person;
 use App\Models\Product;
 use App\Support\Erp\BrDecimal;
+use App\Support\Erp\EmpresaParametros;
 use App\Support\Erp\Compra\CancelarCompraService;
 use App\Support\Erp\Compra\CompraLancamentoDraftService;
+use App\Support\Erp\Compra\CompraLancamentoGridCodigoPreferences;
 use App\Support\Erp\Compra\FinalizarCompraLancamentoService;
 use App\Support\Erp\Compra\ReabrirCompraLancamentoService;
 use App\Support\Erp\ErpContext;
@@ -72,6 +74,9 @@ class ListCompras extends ListRecords
 
     public ?int $lancamentoModalCompraId = null;
 
+    /** Nota com XML original para o DANFE do lançamento; null = DANFE da compra. */
+    public ?int $lancamentoDanfeNotaId = null;
+
     public bool $lancamentoRomaneio = false;
 
     public string $lancamentoRomaneioFornecedorBusca = '';
@@ -107,6 +112,20 @@ class ListCompras extends ListRecords
 
     /** @var array<int, array<string, string>> */
     public array $lancamentoModalRows = [];
+
+    public string $lancamentoGridColCodigo = CompraLancamentoGridCodigoPreferences::MODO_INTERNO;
+
+    public string $lancamentoGridColReferencia = CompraLancamentoGridCodigoPreferences::MODO_REFERENCIA;
+
+    public bool $lancamentoGridColCodigoOculta = false;
+
+    public bool $lancamentoGridColReferenciaOculta = false;
+
+    public bool $lancamentoGridColLotesOculta = false;
+
+    public bool $lancamentoGridColAtacadoOculta = false;
+
+    public bool $lancamentoGridColEspecialOculta = false;
 
     public string $lancamentoModalValorCompra = '0,00';
 
@@ -206,6 +225,9 @@ class ListCompras extends ListRecords
 
     /** Evita Enter duplicado na Qtd no mesmo request. */
     protected bool $lancamentoQtdCommitting = false;
+
+    /** Sequência do patch da grade: resposta atrasada não sobrescreve valor mais novo. */
+    public int $lancamentoGridPatchSeq = 0;
 
     /** Stub usado pelo trait ManagesProductPrecificacao. */
     public array $data = [];
@@ -669,6 +691,7 @@ JS);
         $nfeKeyParts = $this->extractNfeKeyParts($compra->chave_nfe);
 
         $this->lancamentoModalCompraId = $compra->id;
+        $this->lancamentoDanfeNotaId = $this->resolveLancamentoDanfeNotaId($compra);
         $this->lancamentoRomaneio = $this->isCompraRomaneio($compra);
         $this->lancamentoModalStatus = $status;
         $this->lancamentoModalHeader = [
@@ -684,6 +707,7 @@ JS);
             'data_emissao' => $compra->data_emissao?->format('d/m/Y') ?? '—',
             'data_entrada' => $compra->data_entrada?->format('d/m/Y') ?? '—',
         ];
+        $this->restaurarLancamentoGridCodigoPreferencias();
         $this->lancamentoModalRows = $this->buildLancamentoModalRows($compra);
         $this->lancamentoModalTotais = $this->buildLancamentoModalTotais($compra);
         $this->lancamentoMargemEscopo = 'item';
@@ -691,7 +715,9 @@ JS);
         $this->lancamentoMargemPercentAtacado = '0,00';
         $this->lancamentoMargemPercentEspecial = '0,00';
         $this->lancamentoParamAjustaPreco = true;
-        $this->lancamentoParamGerarFinanceiro = true;
+        $this->lancamentoParamGerarFinanceiro = $modo === 'alterando'
+            ? EmpresaParametros::gerarFinanceiroComprasPadrao($compra->empresa_id ? (int) $compra->empresa_id : null)
+            : true;
         $this->lancamentoParamGeraEstoque = true;
         $this->lancamentoFinalizando = false;
         $this->lancamentoModalItemIndex = 0;
@@ -1147,7 +1173,9 @@ JS);
         }
 
         $compra->refresh()->load(['itens' => fn ($query) => $query->latest('id')->with('product')]);
-        $this->lancamentoModalRows = $this->buildLancamentoModalRows($compra, $this->lancamentoModalRows);
+        $this->lancamentoModalRows = $this->sincronizarDescricoesProdutoLancamento(
+            $this->buildLancamentoModalRows($compra, $this->lancamentoModalRows),
+        );
         $this->lancamentoModalTotais = $this->buildLancamentoModalTotais($compra);
         $this->sincronizarTotalRomaneio();
         $this->lancamentoModalItemIndex = 0;
@@ -1187,14 +1215,10 @@ JS);
 
         $this->lancamentoSkipPrecoBlur = false;
 
-        if ($this->lancamentoModalItemIndex === $index) {
-            $this->skipRender();
-
-            return;
-        }
-
         $this->lancamentoModalItemIndex = $index;
         $this->refreshLancamentoMargemFromRows();
+        // Seleção e painel de margem já foram atualizados no navegador.
+        $this->skipRender();
     }
 
     public function openLancamentoPrecificacao(int $index): void
@@ -1254,6 +1278,7 @@ JS);
             $this->touchPrecificacao();
             $this->productPrecificacaoOpen = true;
             $this->dispatch('erp-precif-focus', id: 'precif-compra');
+            $this->dispatchLancamentoPrecificacaoHtml();
 
             return;
         }
@@ -1277,6 +1302,35 @@ JS);
             'preco_atacado' => BrDecimal::parse($row['preco_atacado'] ?? $product->preco_atacado ?? 0, 2),
             'preco_especial' => BrDecimal::parse($row['preco_especial'] ?? $product->preco_especial ?? 0, 2),
         ]);
+        $this->dispatchLancamentoPrecificacaoHtml();
+    }
+
+    /**
+     * Abre a precificação sem remontar a grade do lançamento.
+     */
+    protected function dispatchLancamentoPrecificacaoHtml(): void
+    {
+        if (! $this->productPrecificacaoOpen) {
+            return;
+        }
+
+        $this->skipRender();
+        $this->dispatch(
+            'erp-lanc-precif-html',
+            html: $this->renderLancamentoPrecificacaoModalHtml(),
+        );
+    }
+
+    protected function renderLancamentoPrecificacaoModalHtml(): string
+    {
+        $extend = app(\Livewire\Mechanisms\ExtendBlade\ExtendBlade::class);
+        $extend->startLivewireRendering($this);
+
+        try {
+            return view('filament.components.erp.produtos.form.precificacao-modal')->render();
+        } finally {
+            $extend->endLivewireRendering();
+        }
     }
 
     /**
@@ -1348,8 +1402,10 @@ JS);
 
         // Lançamento: não recalcular custo pelas linhas % da modal (muitas vezes 0
         // enquanto a margem/praticado já estão preenchidos) — isso zerava o Aplicar.
+        $before = $this->snapshotLancamentoGridValues();
         $this->applyPrecificacaoToHost();
         $this->closeProductPrecificacao();
+        $this->dispatchLancamentoGridPatch($before, false);
 
         Notification::make()
             ->title('Precificação aplicada.')
@@ -1456,6 +1512,13 @@ JS);
         $this->lancamentoPrecificacaoRowIndex = null;
         $this->resetPrecificacaoEnterGuard();
         $this->dispatch('erp-precif-reset');
+
+        if (! $this->lancamentoModalOpen) {
+            return;
+        }
+
+        $this->skipRender();
+        $this->dispatch('erp-lanc-precif-close');
     }
 
     protected function formatBrDecimal(mixed $value, int $decimals = 2): string
@@ -1513,7 +1576,9 @@ JS);
 
         $next = $this->proximoCampoLancamento($col, $index);
 
-        if ($col === 'qtd') {
+        if ($col === 'produto') {
+            $this->commitLancamentoDescricao($index, $value);
+        } elseif ($col === 'qtd') {
             $this->commitQtdAndGoNext($index, $value);
         } else {
             $this->commitLancamentoPrecoAndGoNext(
@@ -1523,10 +1588,6 @@ JS);
                 $next['col'] ?? $col,
                 $next['index'] ?? $index,
             );
-        }
-
-        if ($next !== null) {
-            $this->dispatch('erp-lanc-focus', col: $next['col'], index: $next['index']);
         }
     }
 
@@ -1539,21 +1600,123 @@ JS);
         $existe = fn (int $i): bool => $i >= 0 && $i <= $last;
 
         return match ($col) {
+            'produto' => ['col' => 'qtd', 'index' => $rowIndex],
             'qtd' => ['col' => 'mg_venda', 'index' => $rowIndex],
             'mg_venda' => ['col' => 'venda', 'index' => $rowIndex],
             'venda' => $existe($rowIndex + 1)
                 ? ['col' => 'mg_venda', 'index' => $rowIndex + 1]
-                : ($last >= 0 ? ['col' => 'mg_atacado', 'index' => 0] : null),
+                : $this->proximoGrupoAposVenda($last),
             'mg_atacado' => ['col' => 'atacado', 'index' => $rowIndex],
             'atacado' => $existe($rowIndex + 1)
                 ? ['col' => 'mg_atacado', 'index' => $rowIndex + 1]
-                : ($last >= 0 ? ['col' => 'mg_especial', 'index' => 0] : null),
+                : $this->proximoGrupoAposAtacado($last),
             'mg_especial' => ['col' => 'especial', 'index' => $rowIndex],
             'especial' => $existe($rowIndex + 1)
                 ? ['col' => 'mg_especial', 'index' => $rowIndex + 1]
                 : null,
             default => null,
         };
+    }
+
+    /**
+     * @return array{col: string, index: int}|null
+     */
+    protected function proximoGrupoAposVenda(int $last): ?array
+    {
+        if ($last < 0) {
+            return null;
+        }
+
+        if (! $this->lancamentoGridColAtacadoOculta) {
+            return ['col' => 'mg_atacado', 'index' => 0];
+        }
+
+        return $this->proximoGrupoAposAtacado($last);
+    }
+
+    /**
+     * @return array{col: string, index: int}|null
+     */
+    protected function proximoGrupoAposAtacado(int $last): ?array
+    {
+        if ($last < 0 || $this->lancamentoGridColEspecialOculta) {
+            return null;
+        }
+
+        return ['col' => 'mg_especial', 'index' => 0];
+    }
+
+    public function podeEditarDescricaoProdutoLancamento(): bool
+    {
+        return $this->erpCan('produtos.update');
+    }
+
+    /**
+     * Grava a descrição só na grade/rascunho. O cadastro muda apenas no Finalizar.
+     */
+    public function commitLancamentoDescricao(int $index, string $value): void
+    {
+        if (! isset($this->lancamentoModalRows[$index])) {
+            return;
+        }
+
+        if ($this->lancamentoModalStatus === 'FECHADA' || $this->lancamentoModalStatus === 'CANCELADA') {
+            return;
+        }
+
+        if (! $this->podeEditarDescricaoProdutoLancamento()) {
+            $this->skipRender();
+
+            return;
+        }
+
+        $anterior = trim((string) ($this->lancamentoModalRows[$index]['produto'] ?? ''));
+        $descricao = $this->normalizarDescricaoProdutoLancamento($value);
+
+        if ($descricao === '') {
+            Notification::make()
+                ->title('Descrição obrigatória')
+                ->body('A descrição do produto não pode ficar vazia.')
+                ->warning()
+                ->send();
+            $this->dispatchLancamentoDescricaoPatch();
+            $this->skipRender();
+
+            return;
+        }
+
+        if (mb_strlen($descricao) > FinalizarCompraLancamentoService::DESCRICAO_MAX) {
+            Notification::make()
+                ->title('Descrição longa demais')
+                ->body('A descrição do produto deve ter no máximo '.FinalizarCompraLancamentoService::DESCRICAO_MAX.' caracteres.')
+                ->warning()
+                ->send();
+            $this->dispatchLancamentoDescricaoPatch();
+            $this->skipRender();
+
+            return;
+        }
+
+        $productId = (int) ($this->lancamentoModalRows[$index]['product_id'] ?? 0);
+        if ($productId <= 0) {
+            $this->skipRender();
+
+            return;
+        }
+
+        if ($descricao === $anterior) {
+            $this->aplicarDescricaoProdutoNasLinhas($productId, $descricao);
+            $this->skipRender();
+
+            return;
+        }
+
+        $before = $this->snapshotLancamentoGridValues();
+        $this->aplicarDescricaoProdutoNasLinhas($productId, $descricao);
+        $this->lancamentoModalItemIndex = $index;
+        $this->dispatchLancamentoGridPatch($before, false);
+        $this->autosaveLancamentoDraft();
+        $this->skipRender();
     }
 
     /**
@@ -1577,16 +1740,16 @@ JS);
         $this->lancamentoQtdCommitting = true;
 
         $this->lancamentoSkipQtdBlur = true;
+        $before = $this->snapshotLancamentoGridValues();
         $this->lancamentoModalRows[$index]['qtd'] = $qtd;
         $this->aplicarRecalculoVlCustoItem($index);
         $this->aplicarRateioExtrasNoVlCusto();
         $this->sincronizarTotalRomaneio();
         $this->lancamentoModalItemIndex = $index;
-        // Remonta o tbody para refletir 8,000 e o V. Custo diluído na tela.
-        $this->lancamentoGridEpoch++;
         $this->refreshLancamentoMargemFromRows();
-        $this->dispatch('erp-masks-refresh');
+        $this->dispatchLancamentoGridPatch($before, true);
         $this->autosaveLancamentoDraft();
+        $this->skipRender();
     }
 
     /**
@@ -1608,6 +1771,8 @@ JS);
         }
 
         $this->lancamentoSkipPrecoBlur = true;
+
+        $before = $this->snapshotLancamentoGridValues();
 
         if (str_starts_with($col, 'mg_')) {
             $nivel = match ($col) {
@@ -1653,6 +1818,7 @@ JS);
         $focusIndex = isset($this->lancamentoModalRows[$nextIndex]) ? $nextIndex : $index;
         $this->lancamentoModalItemIndex = $focusIndex;
         $this->refreshLancamentoMargemFromRows();
+        $this->dispatchLancamentoGridPatch($before, false);
         $this->autosaveLancamentoDraft();
         // Sem remount: o JS já atualizou o DOM e o foco — evita travada no Enter
         $this->skipRender();
@@ -1877,6 +2043,7 @@ JS);
 
         $this->lancamentoModalOpen = false;
         $this->lancamentoModalCompraId = null;
+        $this->lancamentoDanfeNotaId = null;
         $this->lancamentoRomaneio = false;
         $this->lancamentoRomaneioFornecedorBusca = '';
         $this->lancamentoRomaneioFornecedores = [];
@@ -2043,7 +2210,13 @@ JS);
 
         $freshRows = array_values($estadoAtual['rows']);
         $draftRows = array_values($draft['rows']);
-        $this->lancamentoModalRows = $this->mergeLotesFrescosNoDraftRows($draftRows, $freshRows);
+        $this->lancamentoModalRows = $this->sincronizarDescricoesProdutoLancamento(
+            $this->hidratarCodigosExibicaoLancamento(
+                $this->mergeLotesFrescosNoDraftRows($draftRows, $freshRows),
+                $freshRows,
+            ),
+            $freshRows,
+        );
         $totaisFrescos = $this->lancamentoModalTotais;
         $this->lancamentoModalTotais = is_array($draft['totais'] ?? null) ? $draft['totais'] : $this->lancamentoModalTotais;
 
@@ -2133,6 +2306,316 @@ JS);
         return $draftRows;
     }
 
+    protected function normalizarDescricaoProdutoLancamento(string $value): string
+    {
+        $descricao = trim(preg_replace('/\s+/u', ' ', $value) ?? $value);
+
+        return mb_strtoupper($descricao, 'UTF-8');
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     * @param  list<array<string, mixed>>|null  $freshRows
+     * @return list<array<string, mixed>>
+     */
+    protected function sincronizarDescricoesProdutoLancamento(array $rows, ?array $freshRows = null): array
+    {
+        $freshByItem = [];
+
+        foreach ($freshRows ?? [] as $fresh) {
+            if (! is_array($fresh)) {
+                continue;
+            }
+
+            $itemId = (int) ($fresh['compra_item_id'] ?? 0);
+            if ($itemId > 0) {
+                $freshByItem[$itemId] = $fresh;
+            }
+        }
+
+        $porProduto = [];
+
+        foreach ($rows as $i => $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $descricao = $this->normalizarDescricaoProdutoLancamento((string) ($row['produto'] ?? ''));
+            if ($descricao === '') {
+                $itemId = (int) ($row['compra_item_id'] ?? 0);
+                $fresh = $itemId > 0 ? ($freshByItem[$itemId] ?? null) : null;
+                $descricao = $this->normalizarDescricaoProdutoLancamento((string) ($fresh['produto'] ?? ''));
+            }
+
+            $rows[$i]['produto'] = $descricao !== '' ? $descricao : (string) ($row['produto'] ?? '');
+
+            $productId = (int) ($row['product_id'] ?? 0);
+            if ($productId > 0 && $descricao !== '') {
+                $porProduto[$productId] = $descricao;
+            }
+        }
+
+        foreach ($rows as $i => $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $productId = (int) ($row['product_id'] ?? 0);
+            if ($productId > 0 && isset($porProduto[$productId])) {
+                $rows[$i]['produto'] = $porProduto[$productId];
+            }
+
+            $itemId = (int) ($row['compra_item_id'] ?? 0);
+            $fresh = $itemId > 0 ? ($freshByItem[$itemId] ?? null) : null;
+            if (is_array($fresh) && array_key_exists('produto_origem', $fresh)) {
+                $rows[$i]['produto_origem'] = (string) $fresh['produto_origem'];
+            } elseif (! isset($rows[$i]['produto_origem']) || trim((string) $rows[$i]['produto_origem']) === '') {
+                $rows[$i]['produto_origem'] = (string) ($rows[$i]['produto'] ?? '');
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    public function lancamentoDescricaoProdutoAlterada(array $row): bool
+    {
+        $atual = $this->normalizarDescricaoProdutoLancamento((string) ($row['produto'] ?? ''));
+        $origem = $this->normalizarDescricaoProdutoLancamento((string) ($row['produto_origem'] ?? $atual));
+
+        return $atual !== '' && $origem !== '' && $atual !== $origem;
+    }
+
+    protected function aplicarDescricaoProdutoNasLinhas(int $productId, string $descricao): void
+    {
+        foreach ($this->lancamentoModalRows as $i => $row) {
+            if ((int) ($row['product_id'] ?? 0) !== $productId) {
+                continue;
+            }
+
+            $this->lancamentoModalRows[$i]['produto'] = $descricao;
+        }
+    }
+
+    protected function dispatchLancamentoDescricaoPatch(): void
+    {
+        $this->dispatchLancamentoGridPatch([], false);
+    }
+
+    protected function validarDescricoesLancamentoAntesDeFinalizar(): ?string
+    {
+        if (! $this->podeEditarDescricaoProdutoLancamento()) {
+            return null;
+        }
+
+        foreach ($this->lancamentoModalRows as $row) {
+            if ((int) ($row['product_id'] ?? 0) <= 0) {
+                continue;
+            }
+
+            $descricao = $this->normalizarDescricaoProdutoLancamento((string) ($row['produto'] ?? ''));
+            if ($descricao === '') {
+                return 'A descrição do produto não pode ficar vazia.';
+            }
+
+            if (mb_strlen($descricao) > FinalizarCompraLancamentoService::DESCRICAO_MAX) {
+                return 'A descrição do produto deve ter no máximo '.FinalizarCompraLancamentoService::DESCRICAO_MAX.' caracteres.';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Recoloca código/referência/barras do cadastro na grade. Não altera o produto.
+     *
+     * @param  list<array<string, mixed>>  $draftRows
+     * @param  list<array<string, mixed>>  $freshRows
+     * @return list<array<string, mixed>>
+     */
+    protected function hidratarCodigosExibicaoLancamento(array $draftRows, array $freshRows): array
+    {
+        $freshByItem = [];
+
+        foreach ($freshRows as $fresh) {
+            if (! is_array($fresh)) {
+                continue;
+            }
+
+            $itemId = (int) ($fresh['compra_item_id'] ?? 0);
+            if ($itemId > 0) {
+                $freshByItem[$itemId] = $fresh;
+            }
+        }
+
+        foreach ($draftRows as $i => $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $itemId = (int) ($row['compra_item_id'] ?? 0);
+            $fresh = $itemId > 0 ? ($freshByItem[$itemId] ?? null) : ($freshRows[$i] ?? null);
+
+            if (! is_array($fresh)) {
+                continue;
+            }
+
+            foreach (['codigo', 'codigo_interno', 'codigo_barras', 'referencia', 'produto_origem'] as $campo) {
+                if (array_key_exists($campo, $fresh)) {
+                    $draftRows[$i][$campo] = $fresh[$campo];
+                }
+            }
+        }
+
+        return $draftRows;
+    }
+
+    protected function restaurarLancamentoGridCodigoPreferencias(): void
+    {
+        $prefs = CompraLancamentoGridCodigoPreferences::load();
+        $this->lancamentoGridColCodigo = $prefs[CompraLancamentoGridCodigoPreferences::COL_CODIGO];
+        $this->lancamentoGridColReferencia = $prefs[CompraLancamentoGridCodigoPreferences::COL_REFERENCIA];
+        $this->lancamentoGridColCodigoOculta = (bool) $prefs[CompraLancamentoGridCodigoPreferences::HIDE_CODIGO];
+        $this->lancamentoGridColReferenciaOculta = (bool) $prefs[CompraLancamentoGridCodigoPreferences::HIDE_REFERENCIA];
+        $this->lancamentoGridColLotesOculta = (bool) $prefs[CompraLancamentoGridCodigoPreferences::HIDE_LOTES];
+        $this->lancamentoGridColAtacadoOculta = (bool) $prefs[CompraLancamentoGridCodigoPreferences::HIDE_ATACADO];
+        $this->lancamentoGridColEspecialOculta = (bool) $prefs[CompraLancamentoGridCodigoPreferences::HIDE_ESPECIAL];
+    }
+
+    public function salvarLancamentoGridColunaCodigo(string $coluna, string $modo): void
+    {
+        $coluna = $coluna === CompraLancamentoGridCodigoPreferences::COL_REFERENCIA
+            ? CompraLancamentoGridCodigoPreferences::COL_REFERENCIA
+            : CompraLancamentoGridCodigoPreferences::COL_CODIGO;
+
+        if ($modo === CompraLancamentoGridCodigoPreferences::MODO_OCULTAR) {
+            $this->ocultarLancamentoGridColuna($coluna);
+
+            return;
+        }
+
+        $fallback = $coluna === CompraLancamentoGridCodigoPreferences::COL_REFERENCIA
+            ? CompraLancamentoGridCodigoPreferences::MODO_REFERENCIA
+            : CompraLancamentoGridCodigoPreferences::MODO_INTERNO;
+
+        $modo = CompraLancamentoGridCodigoPreferences::normalizeModo($modo, $fallback);
+
+        if ($coluna === CompraLancamentoGridCodigoPreferences::COL_REFERENCIA) {
+            $this->lancamentoGridColReferencia = $modo;
+            $this->lancamentoGridColReferenciaOculta = false;
+        } else {
+            $this->lancamentoGridColCodigo = $modo;
+            $this->lancamentoGridColCodigoOculta = false;
+        }
+
+        $this->persistirLancamentoGridCodigoPreferencias();
+        $this->skipRender();
+    }
+
+    public function ocultarLancamentoGridColuna(string $coluna): void
+    {
+        $this->definirLancamentoGridColunaOculta($coluna, true);
+        $this->persistirLancamentoGridCodigoPreferencias();
+        $this->skipRender();
+    }
+
+    public function restaurarLancamentoGridColuna(string $coluna): void
+    {
+        if ($coluna === CompraLancamentoGridCodigoPreferences::COL_REFERENCIA
+            || $coluna === CompraLancamentoGridCodigoPreferences::COL_CODIGO
+            || $coluna === CompraLancamentoGridCodigoPreferences::COL_LOTES
+            || $coluna === CompraLancamentoGridCodigoPreferences::COL_ATACADO
+            || $coluna === CompraLancamentoGridCodigoPreferences::COL_ESPECIAL
+        ) {
+            $this->definirLancamentoGridColunaOculta($coluna, false);
+        } else {
+            $this->lancamentoGridColCodigoOculta = false;
+            $this->lancamentoGridColReferenciaOculta = false;
+            $this->lancamentoGridColLotesOculta = false;
+            $this->lancamentoGridColAtacadoOculta = false;
+            $this->lancamentoGridColEspecialOculta = false;
+        }
+
+        $this->persistirLancamentoGridCodigoPreferencias();
+        $this->skipRender();
+    }
+
+    public function alternarLancamentoGridColuna(string $coluna): void
+    {
+        $oculta = match ($coluna) {
+            CompraLancamentoGridCodigoPreferences::COL_REFERENCIA => $this->lancamentoGridColReferenciaOculta,
+            CompraLancamentoGridCodigoPreferences::COL_LOTES => $this->lancamentoGridColLotesOculta,
+            CompraLancamentoGridCodigoPreferences::COL_ATACADO => $this->lancamentoGridColAtacadoOculta,
+            CompraLancamentoGridCodigoPreferences::COL_ESPECIAL => $this->lancamentoGridColEspecialOculta,
+            default => $this->lancamentoGridColCodigoOculta,
+        };
+
+        $this->definirLancamentoGridColunaOculta($coluna, ! $oculta);
+        $this->persistirLancamentoGridCodigoPreferencias();
+        $this->skipRender();
+    }
+
+    protected function definirLancamentoGridColunaOculta(string $coluna, bool $oculta): void
+    {
+        match ($coluna) {
+            CompraLancamentoGridCodigoPreferences::COL_REFERENCIA => $this->lancamentoGridColReferenciaOculta = $oculta,
+            CompraLancamentoGridCodigoPreferences::COL_LOTES => $this->lancamentoGridColLotesOculta = $oculta,
+            CompraLancamentoGridCodigoPreferences::COL_ATACADO => $this->lancamentoGridColAtacadoOculta = $oculta,
+            CompraLancamentoGridCodigoPreferences::COL_ESPECIAL => $this->lancamentoGridColEspecialOculta = $oculta,
+            default => $this->lancamentoGridColCodigoOculta = $oculta,
+        };
+    }
+
+    protected function persistirLancamentoGridCodigoPreferencias(): void
+    {
+        CompraLancamentoGridCodigoPreferences::save(
+            $this->lancamentoGridColCodigo,
+            $this->lancamentoGridColReferencia,
+            $this->lancamentoGridColCodigoOculta,
+            $this->lancamentoGridColReferenciaOculta,
+            null,
+            null,
+            $this->lancamentoGridColLotesOculta,
+            $this->lancamentoGridColAtacadoOculta,
+            $this->lancamentoGridColEspecialOculta,
+        );
+    }
+
+    public function lancamentoGridColunaTitulo(string $coluna): string
+    {
+        $modo = $coluna === CompraLancamentoGridCodigoPreferences::COL_REFERENCIA
+            ? $this->lancamentoGridColReferencia
+            : $this->lancamentoGridColCodigo;
+
+        return CompraLancamentoGridCodigoPreferences::label($modo);
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    public function lancamentoGridColunaValor(array $row, string $coluna): string
+    {
+        $modo = $coluna === CompraLancamentoGridCodigoPreferences::COL_REFERENCIA
+            ? $this->lancamentoGridColReferencia
+            : $this->lancamentoGridColCodigo;
+
+        return CompraLancamentoGridCodigoPreferences::cellValue($row, $modo);
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    public function lancamentoGridColunaTitleAttr(array $row, string $coluna): string
+    {
+        $modo = $coluna === CompraLancamentoGridCodigoPreferences::COL_REFERENCIA
+            ? $this->lancamentoGridColReferencia
+            : $this->lancamentoGridColCodigo;
+
+        return CompraLancamentoGridCodigoPreferences::titleValue($row, $modo);
+    }
+
     protected function lancamentoRowLotesTemConteudo(mixed $lotes): bool
     {
         if (! is_array($lotes) || $lotes === []) {
@@ -2183,6 +2666,10 @@ JS);
 
         foreach ($draftRows as $index => $draftRow) {
             $currentRow = $currentRows[$index] ?? [];
+
+            if (trim((string) ($draftRow['produto'] ?? '')) !== trim((string) ($currentRow['produto'] ?? ''))) {
+                return true;
+            }
 
             foreach ($rowKeys as $key) {
                 $draftValue = BrDecimal::parse($draftRow[$key] ?? 0, 4);
@@ -2246,10 +2733,53 @@ JS);
             return;
         }
 
+        $this->skipRender();
         $this->dispatch(
             'erp-compras-open-danfe',
-            url: route('erp.reports.compra-danfe', ['compra' => $this->lancamentoModalCompraId]),
+            url: $this->urlDanfeLancamento(),
         );
+    }
+
+    public function urlDanfeLancamento(): string
+    {
+        if ($this->lancamentoDanfeNotaId) {
+            return route('erp.reports.nota-fornecedor-danfe', ['nota' => $this->lancamentoDanfeNotaId]);
+        }
+
+        return route('erp.reports.compra-danfe', ['compra' => $this->lancamentoModalCompraId]);
+    }
+
+    /**
+     * Localiza a nota com XML original, sem carregar o longText.
+     */
+    protected function resolveLancamentoDanfeNotaId(Compra $compra): ?int
+    {
+        $comXml = NotaFornecedor::query()
+            ->select('id')
+            ->whereNotNull('xml')
+            ->where('xml', '!=', '');
+
+        $porCompra = (clone $comXml)
+            ->where('compra_id', $compra->id)
+            ->orderByDesc('id')
+            ->value('id');
+
+        if ($porCompra) {
+            return (int) $porCompra;
+        }
+
+        $chave = preg_replace('/\D/', '', (string) ($compra->chave_nfe ?? '')) ?? '';
+
+        if ($chave === '') {
+            return null;
+        }
+
+        $porChave = $comXml
+            ->where('chave', $chave)
+            ->orderByDesc('id')
+            ->value('id');
+
+        return $porChave ? (int) $porChave : null;
     }
 
     public function finalizarCompraLancamento(): void
@@ -2285,6 +2815,17 @@ JS);
                 return;
             }
         }
+
+        $erroDescricao = $this->validarDescricoesLancamentoAntesDeFinalizar();
+        if ($erroDescricao !== null) {
+            Notification::make()
+                ->title('Descrição do produto')
+                ->body($erroDescricao)
+                ->danger()
+                ->send();
+
+            return;
+        }
         if ($this->lancamentoModalStatus === 'CANCELADA') {
             Notification::make()
                 ->title('Compra cancelada')
@@ -2316,16 +2857,21 @@ JS);
         }
 
         $this->lancamentoFinalizarConfirmOpen = true;
+        $this->skipRender();
+        $this->dispatch('erp-compras-finalizar-confirm', open: true);
     }
 
     public function cancelarFinalizarCompraLancamento(): void
     {
         $this->lancamentoFinalizarConfirmOpen = false;
+        $this->skipRender();
+        $this->dispatch('erp-compras-finalizar-confirm', open: false);
     }
 
     public function confirmarFinalizarCompraLancamento(): void
     {
         $this->lancamentoFinalizarConfirmOpen = false;
+        $this->dispatch('erp-compras-finalizar-confirm', open: false);
 
         // Clique repetido / Enter enfileirado após a compra já ter sido finalizada e fechada.
         if (! $this->lancamentoPodeConfirmarFinalizacao()) {
@@ -3170,6 +3716,7 @@ JS);
                 $this->lancamentoParamGeraEstoque,
                 $parcelasFinanceiro,
                 $totalOverride > 0 ? $totalOverride : null,
+                $this->podeEditarDescricaoProdutoLancamento(),
             );
         } catch (DomainException|\InvalidArgumentException $e) {
             $this->lancamentoFinalizando = false;
@@ -3271,11 +3818,14 @@ JS);
                 ->body('Abra a compra em modo Alterando para habilitar lote.')
                 ->warning()
                 ->send();
+            $this->skipRenderLancamentoLotes();
 
             return;
         }
 
         if (! isset($this->lancamentoModalRows[$index])) {
+            $this->skipRenderLancamentoLotes();
+
             return;
         }
 
@@ -3288,6 +3838,7 @@ JS);
                 ->body('Vincule um produto na linha antes de habilitar lote/validade.')
                 ->warning()
                 ->send();
+            $this->skipRenderLancamentoLotes();
 
             return;
         }
@@ -3305,6 +3856,7 @@ JS);
                 ->title('Produto não encontrado')
                 ->danger()
                 ->send();
+            $this->skipRenderLancamentoLotes();
 
             return;
         }
@@ -3338,6 +3890,7 @@ JS);
             ->send();
 
         $this->abrirLancamentoLotesModal($index);
+        $this->dispatchLancamentoLotesCelula($index);
     }
 
     /**
@@ -3352,6 +3905,7 @@ JS);
                 ->body('Abra a compra em modo Alterando para desabilitar lote.')
                 ->warning()
                 ->send();
+            $this->skipRenderLancamentoLotes();
 
             return;
         }
@@ -3359,6 +3913,8 @@ JS);
         $index ??= $this->lancamentoLotesRowIndex;
 
         if ($index === null || ! isset($this->lancamentoModalRows[$index])) {
+            $this->skipRenderLancamentoLotes();
+
             return;
         }
 
@@ -3369,6 +3925,7 @@ JS);
                 ->body($motivo ?? 'Informe ou limpe os lotes antes, ou o controle veio do XML.')
                 ->warning()
                 ->send();
+            $this->skipRenderLancamentoLotes();
 
             return;
         }
@@ -3388,6 +3945,7 @@ JS);
 
         $this->fecharLancamentoLotesModal();
         $this->autosaveLancamentoDraft();
+        $this->dispatchLancamentoLotesCelula($index);
 
         Notification::make()
             ->title('Lote/validade desabilitado')
@@ -3469,11 +4027,15 @@ JS);
     public function abrirLancamentoLotesModal(int $index): void
     {
         if (! isset($this->lancamentoModalRows[$index])) {
+            $this->skipRenderLancamentoLotes();
+
             return;
         }
 
         $row = $this->lancamentoModalRows[$index];
         if (empty($row['controla_lote_validade'])) {
+            $this->skipRenderLancamentoLotes();
+
             return;
         }
 
@@ -3499,6 +4061,7 @@ JS);
         }, $lotes));
 
         $this->lancamentoLotesModalOpen = true;
+        $this->dispatchLancamentoLotesHtml();
     }
 
     public function fecharLancamentoLotesModal(): void
@@ -3506,6 +4069,13 @@ JS);
         $this->lancamentoLotesModalOpen = false;
         $this->lancamentoLotesRowIndex = null;
         $this->lancamentoLotesDraft = [];
+
+        if (! $this->lancamentoModalOpen) {
+            return;
+        }
+
+        $this->skipRender();
+        $this->dispatch('erp-lanc-lotes-close');
     }
 
     public function adicionarLancamentoLoteLinha(): void
@@ -3515,11 +4085,14 @@ JS);
             'data_validade' => '',
             'quantidade' => '0,000',
         ];
+        $this->dispatchLancamentoLotesHtml();
     }
 
     public function removerLancamentoLoteLinha(int $index): void
     {
         if (! isset($this->lancamentoLotesDraft[$index])) {
+            $this->skipRenderLancamentoLotes();
+
             return;
         }
 
@@ -3528,7 +4101,11 @@ JS);
 
         if ($this->lancamentoLotesDraft === []) {
             $this->adicionarLancamentoLoteLinha();
+
+            return;
         }
+
+        $this->dispatchLancamentoLotesHtml();
     }
 
     public function salvarLancamentoLotesModal(): void
@@ -3551,6 +4128,7 @@ JS);
                 ->body($e->getMessage())
                 ->danger()
                 ->send();
+            $this->skipRenderLancamentoLotes();
 
             return;
         }
@@ -3565,11 +4143,64 @@ JS);
 
         $this->fecharLancamentoLotesModal();
         $this->autosaveLancamentoDraft();
+        $this->dispatchLancamentoLotesCelula($index);
 
         Notification::make()
             ->title('Lotes gravados na linha')
             ->success()
             ->send();
+    }
+
+    protected function skipRenderLancamentoLotes(): void
+    {
+        if ($this->lancamentoModalOpen) {
+            $this->skipRender();
+        }
+    }
+
+    protected function dispatchLancamentoLotesHtml(): void
+    {
+        if (! $this->lancamentoLotesModalOpen) {
+            return;
+        }
+
+        $this->skipRender();
+        $this->dispatch(
+            'erp-lanc-lotes-html',
+            html: $this->renderLancamentoLotesModalHtml(),
+        );
+    }
+
+    protected function renderLancamentoLotesModalHtml(): string
+    {
+        $extend = app(\Livewire\Mechanisms\ExtendBlade\ExtendBlade::class);
+        $extend->startLivewireRendering($this);
+
+        try {
+            return view('filament.components.erp.compras.lotes-modal')->render();
+        } finally {
+            $extend->endLivewireRendering();
+        }
+    }
+
+    protected function dispatchLancamentoLotesCelula(int $index): void
+    {
+        if (! isset($this->lancamentoModalRows[$index])) {
+            return;
+        }
+
+        $row = $this->lancamentoModalRows[$index];
+        $controla = ! empty($row['controla_lote_validade']);
+        $count = is_array($row['lotes'] ?? null) ? count($row['lotes']) : 0;
+
+        $this->skipRenderLancamentoLotes();
+        $this->dispatch(
+            'erp-lanc-lotes-celula',
+            index: $index,
+            controla: $controla,
+            product: (int) ($row['product_id'] ?? 0) > 0,
+            label: $controla ? ($count > 0 ? $count.' lote(s)' : 'Informar') : 'Habilitar',
+        );
     }
 
     protected function validarLotesLancamentoAntesDeFinalizar(): ?string
@@ -3614,6 +4245,7 @@ JS);
 
         foreach ($compra->itens as $item) {
             $codigo = $item->product?->codigo;
+            $codigoInterno = trim((string) ($codigo ?? ''));
             $codigoFormatado = '—';
 
             if ($codigo !== null && $codigo !== '') {
@@ -3622,6 +4254,7 @@ JS);
             }
 
             $referencia = trim((string) ($item->product?->referencia ?? ''));
+            $codigoBarras = trim((string) ($item->product?->codigo_barras ?? ''));
             $productId = (int) ($item->product_id ?? 0);
 
             $qtd = (float) $item->quantidade;
@@ -3656,13 +4289,35 @@ JS);
                 }
             }
 
+            $produtoOrigem = (string) ($item->product?->descricao ?? '—');
+            $produto = $produtoOrigem;
+            $preserveItemId = (int) $item->id;
+            if (is_array($preserveFrom)) {
+                foreach ($preserveFrom as $preservedRow) {
+                    if (! is_array($preservedRow)) {
+                        continue;
+                    }
+                    if ((int) ($preservedRow['compra_item_id'] ?? 0) !== $preserveItemId) {
+                        continue;
+                    }
+                    $preservedDesc = $this->normalizarDescricaoProdutoLancamento((string) ($preservedRow['produto'] ?? ''));
+                    if ($preservedDesc !== '') {
+                        $produto = $preservedDesc;
+                    }
+                    break;
+                }
+            }
+
             $rows[] = [
                 'item' => (string) $index++,
                 'compra_item_id' => (int) $item->id,
                 'product_id' => (string) $productId,
                 'codigo' => $codigoFormatado,
+                'codigo_interno' => $codigoInterno,
+                'codigo_barras' => $codigoBarras,
                 'referencia' => $referencia,
-                'produto' => $item->product?->descricao ?? '—',
+                'produto' => $produto,
+                'produto_origem' => $produtoOrigem,
                 'qtd' => number_format($qtd, 3, ',', '.'),
                 'qtd_num' => number_format($qtd, 3, '.', ''),
                 // Preço = valor cheio da nota (linha).
@@ -3883,7 +4538,7 @@ JS);
 
         $this->lancamentoSkipTotaisBlur = true;
         $this->commitLancamentoTotaisExtra($key, $value);
-        // Re-render para atualizar V. Custo na grade; o JS refoca o próximo campo.
+        $this->skipRender();
     }
 
     public function lancamentoTotaisBlur(string $key, string $value): void
@@ -3900,14 +4555,17 @@ JS);
         }
 
         $this->commitLancamentoTotaisExtra($key, $value);
+        $this->skipRender();
     }
 
     protected function commitLancamentoTotaisExtra(string $key, mixed $value): void
     {
+        $before = $this->snapshotLancamentoGridValues();
         $parsed = BrDecimal::parse($value, 2);
         $this->lancamentoModalTotais[$key] = number_format($parsed, 2, ',', '.');
         $this->recalcularTotalLancamentoAposExtras();
         $this->aplicarRateioExtrasNoVlCusto();
+        $this->dispatchLancamentoGridPatch($before, true);
         $this->autosaveLancamentoDraft();
     }
 
@@ -4013,6 +4671,89 @@ JS);
     }
 
     /**
+     * @return array<int, array<string, string>>
+     */
+    protected function snapshotLancamentoGridValues(): array
+    {
+        $snap = [];
+
+        foreach ($this->lancamentoModalRows as $index => $row) {
+            $snap[(int) $index] = $this->lancamentoGridRowDisplayValues($row);
+        }
+
+        return $snap;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, string>
+     */
+    protected function lancamentoGridRowDisplayValues(array $row): array
+    {
+        return [
+            'produto' => (string) ($row['produto'] ?? ''),
+            'qtd' => (string) ($row['qtd'] ?? ''),
+            'vl_custo' => (string) ($row['vl_custo'] ?? ''),
+            'preco_venda' => (string) ($row['preco_venda'] ?? ''),
+            'preco_atacado' => (string) ($row['preco_atacado'] ?? ''),
+            'preco_especial' => (string) ($row['preco_especial'] ?? ''),
+            'margem_varejo' => (string) ($row['margem_varejo'] ?? ''),
+            'margem_atacado' => (string) ($row['margem_atacado'] ?? ''),
+            'margem_especial' => (string) ($row['margem_especial'] ?? ''),
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, string>>  $before
+     */
+    protected function dispatchLancamentoGridPatch(array $before, bool $withTotais, bool $changedFieldsOnly = false): void
+    {
+        $rows = [];
+
+        foreach ($this->lancamentoModalRows as $index => $row) {
+            $display = $this->lancamentoGridRowDisplayValues($row);
+            $previous = $before[(int) $index] ?? null;
+            if ($previous === $display) {
+                continue;
+            }
+
+            if ($changedFieldsOnly) {
+                $changed = ['i' => (int) $index];
+                foreach ($display as $campo => $valor) {
+                    if (! is_array($previous) || ($previous[$campo] ?? null) !== $valor) {
+                        $changed[$campo] = $valor;
+                    }
+                }
+                if (count($changed) === 1) {
+                    continue;
+                }
+                $rows[] = $changed;
+
+                continue;
+            }
+
+            $rows[] = ['i' => (int) $index] + $display;
+        }
+
+        $this->lancamentoGridPatchSeq++;
+        $seq = $this->lancamentoGridPatchSeq;
+
+        if ($withTotais) {
+            $this->dispatch('erp-lanc-grid-patch', rows: $rows, totais: $this->lancamentoModalTotais, seq: $seq);
+
+            return;
+        }
+
+        if ($changedFieldsOnly) {
+            $this->dispatch('erp-lanc-grid-patch', rows: $rows, seq: $seq, margem: true);
+
+            return;
+        }
+
+        $this->dispatch('erp-lanc-grid-patch', rows: $rows, seq: $seq);
+    }
+
+    /**
      * Recalcula o Total da nota após editar frete/seguro/outras,
      * preservando impostos já carregados do XML.
      */
@@ -4068,15 +4809,34 @@ JS);
 
     /**
      * Aplica % de margem sobre V. Custo no nível informado (varejo|atacado|especial).
+     * $pctInformado vem do campo na hora do clique, sem esperar o blur.
      */
-    public function aplicarLancamentoMargem(string $nivel): void
+    public function aplicarLancamentoMargem(string $nivel, mixed $pctInformado = null): void
     {
         if ($this->lancamentoModalStatus === 'FECHADA' || $this->lancamentoModalStatus === 'CANCELADA') {
+            $this->dispatch('erp-lanc-margem-done');
+            $this->skipRender();
+
             return;
         }
 
         if (! in_array($nivel, ['varejo', 'atacado', 'especial'], true)) {
+            $this->dispatch('erp-lanc-margem-done');
+            $this->skipRender();
+
             return;
+        }
+
+        if (is_string($pctInformado) || is_numeric($pctInformado)) {
+            $pctDigitado = trim((string) $pctInformado);
+            if ($pctDigitado !== '') {
+                match ($nivel) {
+                    'varejo' => $this->lancamentoMargemPercentVarejo = $pctDigitado,
+                    'atacado' => $this->lancamentoMargemPercentAtacado = $pctDigitado,
+                    'especial' => $this->lancamentoMargemPercentEspecial = $pctDigitado,
+                    default => null,
+                };
+            }
         }
 
         $pctRaw = match ($nivel) {
@@ -4090,14 +4850,17 @@ JS);
             ? array_keys($this->lancamentoModalRows)
             : [max(0, (int) ($this->lancamentoModalItemIndex ?? 0))];
 
+        $before = $this->snapshotLancamentoGridValues();
+
         foreach ($indices as $index) {
             $this->aplicarMargemPctNaLinha((int) $index, $nivel, (string) $pctRaw);
         }
 
         $this->refreshLancamentoMargemFromRows();
-        $this->lancamentoGridEpoch++;
-        $this->dispatch('erp-masks-refresh');
+        $this->dispatchLancamentoGridPatch($before, false, true);
         $this->autosaveLancamentoDraft();
+        $this->skipRender();
+        $this->dispatch('erp-lanc-margem-done');
 
         Notification::make()
             ->title(match ($nivel) {

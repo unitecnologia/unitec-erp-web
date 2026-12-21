@@ -1497,11 +1497,37 @@
 }
 
 .erp-compras-lancamento-modal__grid {
+    --erp-lanc-w-codigo: 1.45cm;
+    --erp-lanc-w-ref: 1.85cm;
     width: 100%;
     table-layout: fixed;
     border-collapse: separate;
     border-spacing: 0;
-    font-size: 0.72rem;
+    font-size: calc(0.72rem + 2px);
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-col-codigo="barras"] .erp-compras-lancamento-modal__grid {
+    --erp-lanc-w-codigo: 3.55cm;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-col-ref="barras"] .erp-compras-lancamento-modal__grid {
+    --erp-lanc-w-ref: 3.55cm;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-col-codigo="interno"] .erp-compras-lancamento-modal__grid {
+    --erp-lanc-w-codigo: 2.35cm;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-col-ref="interno"] .erp-compras-lancamento-modal__grid {
+    --erp-lanc-w-ref: 2.35cm;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-col-codigo="referencia"] .erp-compras-lancamento-modal__grid {
+    --erp-lanc-w-codigo: 1.85cm;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-col-ref="referencia"] .erp-compras-lancamento-modal__grid {
+    --erp-lanc-w-ref: 1.85cm;
 }
 
 .erp-compras-lancamento-modal__grid th {
@@ -1511,7 +1537,7 @@
     padding: 0.22rem 0.18rem;
     background: linear-gradient(180deg, #1e5a9e 0%, #0f3460 100%);
     color: #fff;
-    font-size: 0.68rem;
+    font-size: calc(0.68rem + 2px);
     font-weight: 700;
     text-align: center;
     white-space: nowrap;
@@ -1519,6 +1545,120 @@
     border-right: 1px solid #2a6bb0;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.erp-compras-lancamento-modal__grid th[data-erp-lanc-col] {
+    cursor: context-menu;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-hide-codigo="1"] .erp-compras-lancamento-modal__grid {
+    --erp-lanc-w-codigo: 0px;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-hide-ref="1"] .erp-compras-lancamento-modal__grid {
+    --erp-lanc-w-ref: 0px;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-hide-codigo="1"] .erp-compras-lancamento-modal__grid th:nth-child(2),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-codigo="1"] .erp-compras-lancamento-modal__grid td:nth-child(2),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-ref="1"] .erp-compras-lancamento-modal__grid th:nth-child(3),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-ref="1"] .erp-compras-lancamento-modal__grid td:nth-child(3) {
+    width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    overflow: hidden;
+    font-size: 0;
+    line-height: 0;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-hide-codigo="1"] .erp-compras-lancamento-modal__grid td:nth-child(2) .erp-compras-lancamento-modal__cell-input,
+.erp-compras-lancamento-modal[data-erp-lanc-hide-ref="1"] .erp-compras-lancamento-modal__grid td:nth-child(3) .erp-compras-lancamento-modal__cell-input {
+    display: none;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-hide-lotes="1"] .erp-compras-lancamento-modal__grid th:nth-child(6),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-lotes="1"] .erp-compras-lancamento-modal__grid td:nth-child(6),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-atacado="1"] .erp-compras-lancamento-modal__grid th:nth-child(11),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-atacado="1"] .erp-compras-lancamento-modal__grid td:nth-child(11),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-atacado="1"] .erp-compras-lancamento-modal__grid th:nth-child(12),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-atacado="1"] .erp-compras-lancamento-modal__grid td:nth-child(12),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-especial="1"] .erp-compras-lancamento-modal__grid th:nth-child(13),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-especial="1"] .erp-compras-lancamento-modal__grid td:nth-child(13),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-especial="1"] .erp-compras-lancamento-modal__grid th:nth-child(14),
+.erp-compras-lancamento-modal[data-erp-lanc-hide-especial="1"] .erp-compras-lancamento-modal__grid td:nth-child(14) {
+    width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    border: 0 !important;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-hide-lotes="1"] .erp-compras-lancamento-modal__grid tbody tr[data-erp-lanc-row] {
+    height: 1.567rem;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-hide-lotes="1"] .erp-compras-lancamento-modal__grid td:nth-child(6) .erp-compras-lancamento-modal__lotes-btn,
+.erp-compras-lancamento-modal[data-erp-lanc-hide-lotes="1"] .erp-compras-lancamento-modal__grid td:nth-child(6) .erp-compras-lancamento-modal__cell-input,
+.erp-compras-lancamento-modal[data-erp-lanc-hide-atacado="1"] .erp-compras-lancamento-modal__grid td:nth-child(11) .erp-compras-lancamento-modal__cell-input,
+.erp-compras-lancamento-modal[data-erp-lanc-hide-atacado="1"] .erp-compras-lancamento-modal__grid td:nth-child(12) .erp-compras-lancamento-modal__money,
+.erp-compras-lancamento-modal[data-erp-lanc-hide-especial="1"] .erp-compras-lancamento-modal__grid td:nth-child(13) .erp-compras-lancamento-modal__cell-input,
+.erp-compras-lancamento-modal[data-erp-lanc-hide-especial="1"] .erp-compras-lancamento-modal__grid td:nth-child(14) .erp-compras-lancamento-modal__money {
+    visibility: hidden;
+}
+
+.erp-compras-lancamento-modal__col-menu {
+    position: fixed;
+    z-index: 100060;
+    min-width: 10.5rem;
+    padding: 0.2rem 0;
+    border: 1px solid #8aa0bb;
+    border-radius: 4px;
+    background: #fff;
+    box-shadow: 0 6px 16px rgb(15 52 96 / 18%);
+}
+
+.erp-compras-lancamento-modal__col-menu[hidden] {
+    display: none;
+}
+
+.erp-compras-lancamento-modal__col-menu button {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0.32rem 0.7rem;
+    border: 0;
+    background: transparent;
+    color: #0f2744;
+    font: inherit;
+    font-size: 0.78rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.erp-compras-lancamento-modal__col-menu button:hover,
+.erp-compras-lancamento-modal__col-menu button.is-active {
+    background: #e8f1fb;
+    color: #0f3460;
+}
+
+.erp-compras-lancamento-modal__col-menu button.is-active {
+    font-weight: 700;
+}
+
+.erp-compras-lancamento-modal__col-menu [data-erp-lanc-menu-panel="coluna"] [data-erp-lanc-col-hide],
+.erp-compras-lancamento-modal__col-menu [data-erp-lanc-col-toggle="lotes"] {
+    border-top: 1px solid #d5e0ee;
+    margin-top: 0.15rem;
+    padding-top: 0.38rem;
+}
+
+.erp-compras-lancamento-modal__col-menu [hidden] {
+    display: none;
 }
 
 .erp-compras-lancamento-modal__grid th:last-child,
@@ -1532,9 +1672,15 @@
 .erp-compras-lancamento-modal__grid th:nth-child(1),
 .erp-compras-lancamento-modal__grid td:nth-child(1) { width: 0.75cm; }
 .erp-compras-lancamento-modal__grid th:nth-child(2),
-.erp-compras-lancamento-modal__grid td:nth-child(2) { width: 1.45cm; }
+.erp-compras-lancamento-modal__grid td:nth-child(2) {
+    width: var(--erp-lanc-w-codigo);
+    min-width: var(--erp-lanc-w-codigo);
+}
 .erp-compras-lancamento-modal__grid th:nth-child(3),
-.erp-compras-lancamento-modal__grid td:nth-child(3) { width: 1.85cm; }
+.erp-compras-lancamento-modal__grid td:nth-child(3) {
+    width: var(--erp-lanc-w-ref);
+    min-width: var(--erp-lanc-w-ref);
+}
 .erp-compras-lancamento-modal__grid th:nth-child(4),
 .erp-compras-lancamento-modal__grid td:nth-child(4) {
     width: auto;
@@ -1566,7 +1712,7 @@
     background: #fff;
     color: #0f3460;
     font: inherit;
-    font-size: 0.68rem;
+    font-size: calc(0.68rem + 2px);
     font-weight: 700;
     line-height: 1;
     box-shadow: inset 0 1px 1px rgb(15 52 96 / 8%);
@@ -1695,12 +1841,14 @@
     justify-content: center;
     width: 100%;
     min-height: 1.2rem;
+    height: 1.282rem;
+    max-height: 1.282rem;
     padding: 0.05rem;
     border: 1px solid #7f98b8;
     border-radius: 3px;
     background: linear-gradient(180deg, #f8fbff 0%, #e4edf8 100%);
     color: #0f3460;
-    font-size: 0.68rem;
+    font-size: calc(0.68rem + 2px);
     font-weight: 800;
     cursor: pointer;
     font-family: inherit;
@@ -1740,13 +1888,16 @@
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
+    height: 1.26rem;
+    max-height: 1.26rem;
     padding: 0.1rem 0.18rem;
     border: 1px solid #8fa8c8;
     border-radius: 2px;
     background: #fff;
     color: #0f172a;
     font: inherit;
-    line-height: 1.2;
+    line-height: 1.1;
+    overflow: hidden;
     box-shadow: inset 0 1px 1px rgb(15 52 96 / 8%);
 }
 
@@ -1764,6 +1915,134 @@
 
 .erp-compras-lancamento-modal__cell-input--desc {
     text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.erp-compras-lancamento-modal__produto {
+    position: relative;
+    display: block;
+    height: 1.26rem;
+    max-height: 1.26rem;
+}
+
+.erp-compras-lancamento-modal__produto .erp-compras-lancamento-modal__cell-input--desc {
+    padding-right: 1.15rem;
+}
+
+.erp-compras-lancamento-modal__produto-input {
+    display: none;
+}
+
+.erp-compras-lancamento-modal__produto--editing .erp-compras-lancamento-modal__produto-input {
+    display: block;
+}
+
+.erp-compras-lancamento-modal__produto--editing [data-erp-lanc-produto-text] {
+    display: none;
+}
+
+.erp-compras-lancamento-modal__produto-edit {
+    position: absolute;
+    top: 50%;
+    right: 0.06rem;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #93c5fd;
+    border-radius: 2px;
+    background: #dbeafe;
+    color: #1e3a8a;
+    cursor: pointer;
+    transform: translateY(-50%);
+    line-height: 0;
+    overflow: hidden;
+}
+
+.erp-compras-lancamento-modal__produto-edit svg {
+    flex: 0 0 auto;
+}
+
+.erp-compras-lancamento-modal__produto-edit .erp-compras-lancamento-modal__produto-edit-pencil {
+    display: block;
+}
+
+.erp-compras-lancamento-modal__produto-edit .erp-compras-lancamento-modal__produto-edit-check {
+    display: none;
+}
+
+.erp-compras-lancamento-modal__produto-edit:hover {
+    border-color: #60a5fa;
+    background: #bfdbfe;
+    color: #1e3a8a;
+}
+
+.erp-compras-lancamento-modal__produto-edit--alterada,
+.erp-compras-lancamento-modal__row--selected .erp-compras-lancamento-modal__produto-edit--alterada {
+    border-color: #86efac;
+    background: #dcfce7;
+    color: #166534;
+}
+
+.erp-compras-lancamento-modal__produto-edit--alterada .erp-compras-lancamento-modal__produto-edit-pencil {
+    display: none;
+}
+
+.erp-compras-lancamento-modal__produto-edit--alterada .erp-compras-lancamento-modal__produto-edit-check {
+    display: block;
+}
+
+.erp-compras-lancamento-modal__produto-edit--alterada:hover,
+.erp-compras-lancamento-modal__row--selected .erp-compras-lancamento-modal__produto-edit--alterada:hover {
+    border-color: #4ade80;
+    background: #bbf7d0;
+    color: #166534;
+}
+
+.erp-compras-lancamento-modal__produto--editing .erp-compras-lancamento-modal__produto-edit {
+    display: none;
+}
+
+.erp-compras-lancamento-modal__row--selected .erp-compras-lancamento-modal__produto-edit {
+    border-color: #93c5fd;
+    background: #dbeafe;
+    color: #1e3a8a;
+}
+
+.erp-compras-lancamento-modal__row--selected .erp-compras-lancamento-modal__produto-edit:hover {
+    border-color: #60a5fa;
+    background: #bfdbfe;
+    color: #1e3a8a;
+}
+
+.erp-compras-lancamento-modal__row--selected .erp-compras-lancamento-modal__produto-edit--alterada {
+    border-color: #86efac;
+    background: #dcfce7;
+    color: #166534;
+}
+
+.erp-compras-lancamento-modal__row--selected .erp-compras-lancamento-modal__produto-edit--alterada:hover {
+    border-color: #4ade80;
+    background: #bbf7d0;
+    color: #166534;
+}
+
+.erp-compras-lancamento-modal__produto-input--editing,
+.erp-compras-lancamento-modal__produto-input--editing:focus {
+    background: #fff !important;
+    color: #0f172a !important;
+    caret-color: #0f172a;
+    cursor: text;
+    border-color: #93c5fd !important;
+    box-shadow: none;
+    text-transform: uppercase;
 }
 
 .erp-compras-lancamento-modal__cell-input--readonly {
@@ -1773,6 +2052,15 @@
     box-shadow: none;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.erp-compras-lancamento-modal[data-erp-lanc-col-codigo="barras"] .erp-compras-lancamento-modal__grid th[data-erp-lanc-col="codigo"],
+.erp-compras-lancamento-modal[data-erp-lanc-col-ref="barras"] .erp-compras-lancamento-modal__grid th[data-erp-lanc-col="referencia"],
+.erp-compras-lancamento-modal[data-erp-lanc-col-codigo="barras"] .erp-compras-lancamento-modal__cell-input[data-erp-lanc-col="codigo"],
+.erp-compras-lancamento-modal[data-erp-lanc-col-ref="barras"] .erp-compras-lancamento-modal__cell-input[data-erp-lanc-col="referencia"] {
+    overflow: hidden;
+    text-overflow: clip;
     white-space: nowrap;
 }
 
@@ -1796,7 +2084,7 @@
 
 .erp-compras-lancamento-modal__money-rs {
     flex: 0 0 auto;
-    font-size: 0.62rem;
+    font-size: calc(0.62rem + 2px);
     font-weight: 700;
     color: #64748b;
     line-height: 1;
@@ -1814,7 +2102,8 @@
 
 .erp-compras-lancamento-modal__money--field {
     min-width: 0;
-    height: auto;
+    height: 1.26rem;
+    max-height: 1.26rem;
     padding: 0 0.12rem 0 0.18rem;
     border: 1px solid #8fa8c8;
     border-radius: 2px;
@@ -1826,6 +2115,8 @@
     flex: 1 1 auto;
     min-width: 0;
     width: auto !important;
+    height: auto !important;
+    max-height: none !important;
     border: 0 !important;
     background: transparent !important;
     box-shadow: none !important;
@@ -1911,6 +2202,18 @@
     border-color: #93c5fd;
     background: rgb(255 255 255 / 14%);
     color: #fff;
+    box-shadow: none;
+}
+
+.erp-compras-lancamento-modal__grid tbody tr .erp-compras-lancamento-modal__produto-input--editing,
+.erp-compras-lancamento-modal__grid tbody tr .erp-compras-lancamento-modal__produto-input--editing:focus,
+.erp-compras-lancamento-modal__grid tbody tr.erp-compras-lancamento-modal__row--selected .erp-compras-lancamento-modal__produto-input--editing,
+.erp-compras-lancamento-modal__grid tbody tr.erp-compras-lancamento-modal__row--selected .erp-compras-lancamento-modal__produto-input--editing:focus {
+    background: #fff !important;
+    color: #0f172a !important;
+    caret-color: #0f172a !important;
+    cursor: text;
+    border-color: #93c5fd !important;
     box-shadow: none;
 }
 
@@ -2181,6 +2484,17 @@
     cursor: not-allowed;
 }
 
+.erp-compras-lancamento-modal__margem-wait {
+    margin: 0.35rem 0 0;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #0f3460;
+}
+
+.erp-compras-lancamento-modal__margem-wait[hidden] {
+    display: none;
+}
+
 .erp-compras-lancamento-modal__totais-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -2260,6 +2574,10 @@
     align-items: center;
     justify-content: center;
     padding: 1rem;
+}
+
+.erp-compras-confirm-modal[hidden] {
+    display: none !important;
 }
 
 .erp-compras-confirm-modal__backdrop {

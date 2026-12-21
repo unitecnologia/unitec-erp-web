@@ -61,7 +61,8 @@
             @forelse ($records as $index => $record)
                 @php
                     $recordKey = $record->getKey();
-                    $rowClass = 'fi-ta-row' . ($index % 2 === 1 ? ' fi-striped' : '');
+                    $selected = $highlightedRecordId !== null && (int) $highlightedRecordId === (int) $recordKey;
+                    $rowClass = 'fi-ta-row' . ($index % 2 === 1 ? ' fi-striped' : '') . ($selected ? ' erp-row-selected' : '');
                 @endphp
                 <tr class="{{ $rowClass }}" data-record-key="{{ $recordKey }}">
                     @if ($isSeriais)

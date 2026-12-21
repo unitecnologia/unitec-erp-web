@@ -1,5 +1,35 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.299 (oficial — canal `update`)
+
+Base anterior: **6.4.1.298** (inclui o hotfix `6.4.1.298` HF1). A liberação aos clientes permanece no portal.
+
+### Cadastro de produtos
+
+- F5 e Salvar gravam as alterações pendentes do formulário (preço, descrição, custo, atacado, especial), inclusive com CEST vazio (consolidado do HF1).
+- Depois de salvar ou cancelar, a lista reabre no mesmo contexto e destaca o produto.
+
+### Compras, notas de fornecedor e preços
+
+- Lançamento de compras: grade com colunas configuráveis, lotes, Enter na grade e parâmetro **Gerar financeiro nas compras por padrão**.
+- Finalizar e reabrir compra respeitam preços da empresa ativa. Reabrir continua bloqueado se houver devolução vinculada.
+- Notas de fornecedor: período inicial dos últimos 30 dias, coluna **Nº Compra** e busca padrão por número.
+- Ajusta Preços trabalha no preço da empresa da sessão, limita a seleção a 500 itens e pede confirmação antes de gravar.
+
+### NF-e, NFC-e e DANFE
+
+- DANFE e espelho da NF-e passam a exibir IBS/CBS/IS a partir do XML autorizado (RTC).
+- Cupom, DANFE A4 e impressão da NFC-e leem os totais RTC do XML gravado.
+- Informações complementares da NF-e incluem o texto da Lei 12.741 quando houver tributo aproximado, sem duplicar o que o operador já escreveu.
+- **F11 Enviar Transportadora**: ZIP das NF-e autorizadas por transportadora e período, com envio por e-mail ou WhatsApp.
+
+### PDV, início e atualização
+
+- Barra do PDV com a marca Unitecnologia, **Busca Preço** na barra e **Resumo de Caixa** em Opções.
+- A home mostra a marca Unitecnologia.
+- A atualização oficial não fica presa em 99% pelo gateway do WhatsApp: espera até 60 s e, se ainda estiver em andamento, conclui o ERP e deixa o upgrade seguir com backup e rollback.
+- Livewire atualizado para 3.8.12.
+
 ## 6.4.1.298 (oficial — canal `update`)
 
 Base anterior: **6.4.1.297** (inclui o hotfix `6.4.1.297` HF1). A liberação aos clientes permanece no portal.

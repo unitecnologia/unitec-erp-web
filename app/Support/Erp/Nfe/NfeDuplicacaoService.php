@@ -113,6 +113,12 @@ final class NfeDuplicacaoService
             $payload['xml'] = null;
             $payload['xml_cancelamento'] = null;
             $payload['motivo_contingencia'] = null;
+            // Nova emissão: conserva observação manual e tira só blocos automáticos reconhecíveis.
+            $obsDuplicada = trim((string) ($payload['obs_contribuinte'] ?? ''));
+            $payload['obs_contribuinte'] = $obsDuplicada === ''
+                ? null
+                : (app(\App\Support\Erp\Fiscal\FiscalMensagensLegais::class)
+                    ->removerMensagensAutomaticasDoTexto($obsDuplicada) ?: null);
 
             $nova = Nfe::query()->create($payload);
             $params->consumeNumeroNfe();

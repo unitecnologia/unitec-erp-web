@@ -51,6 +51,14 @@ class NotaFornecedorResource extends Resource
                     ->view('filament.components.erp.notas-fornecedores.columns.status')
                     ->alignCenter()
                     ->disabledClick(),
+                TextColumn::make('compra_numero')
+                    ->label('Nº Compra')
+                    ->alignCenter()
+                    ->weight(FontWeight::SemiBold)
+                    ->placeholder('')
+                    ->wrap(false)
+                    ->tooltip(fn (?string $state): ?string => filled($state) ? $state : null)
+                    ->formatStateUsing(fn (?string $state): string => filled($state) ? (string) $state : ''),
                 ViewColumn::make('total')
                     ->label('Total')
                     ->view('filament.components.erp.nfe.columns.total')
@@ -97,7 +105,7 @@ class NotaFornecedorResource extends Resource
                     ->weight(FontWeight::SemiBold)
                     ->formatStateUsing(fn (?string $state): string => self::formatNsu($state)),
             ])
-            ->defaultSort('data_entrada', 'desc')
+            ->defaultSort('data_emissao', 'desc')
             ->striped()
             ->searchable(false)
             ->defaultPaginationPageOption(50)

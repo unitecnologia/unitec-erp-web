@@ -58,6 +58,7 @@
                 url.searchParams.delete('q');
             }
 
+            url.searchParams.delete('sel');
             window.history.replaceState(window.history.state, '', url);
         } catch (e) {}
     }
@@ -253,6 +254,14 @@
         submit(input);
     }, true);
 
+    function isSavedProductListReturn() {
+        try {
+            return new URL(window.location.href).searchParams.has('sel');
+        } catch (e) {
+            return false;
+        }
+    }
+
     function focusProductSearch() {
         const input = document.querySelector('[data-erp-produtos-search]');
         if (! input) {
@@ -261,7 +270,36 @@
 
         input.removeAttribute('readonly');
         input.focus();
+
+        if (isMainProductListPage() && isSavedProductListReturn()) {
+            input.select();
+        }
     }
+
+    function isMainProductListPage() {
+        const page = document.querySelector('.erp-produtos-page');
+
+        return !! page && ! page.classList.contains('erp-pdv-embed');
+    }
+
+    window.__erpProdutosEditUrlWithReturn = function (editUrl) {
+        if (! editUrl || editUrl.includes('pdv=1') || ! isMainProductListPage()) {
+            return editUrl;
+        }
+
+        try {
+            const current = new URL(window.location.href);
+            current.searchParams.delete('sel');
+            const query = current.searchParams.toString();
+            const listUrl = current.pathname + (query ? '?' + query : '');
+            const url = new URL(editUrl, window.location.origin);
+            url.searchParams.set('list_return', listUrl);
+
+            return url.pathname + url.search;
+        } catch (e) {
+            return editUrl;
+        }
+    };
 
     function boot() {
         rememberInitialValue();

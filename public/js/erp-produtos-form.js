@@ -235,6 +235,7 @@ function initErpProdutosForm() {
     bindErpProdutosFormKeys();
     bindErpProdutosSaveButtons(page);
     bindErpProdutosLocFields(page);
+    bindErpProdutosEmptyMaskBlurGuard(page);
     bindErpComposicaoKeyboard(page);
     bindSearchCodigoBarras(page);
     bindProductCadastroLookup(page);
@@ -304,31 +305,96 @@ function initErpProdutosFormInputs(page) {
     }
 }
 
-function commitErpProdutosFormInputs(page) {
-    page.querySelectorAll('[data-mask]').forEach((input) => {
-        if (input.dataset.mask === 'date-br') {
-            return;
-        }
+/*
+ * set(live=true) do Livewire 3.8 entra em queuedUpdates, e mergeQueuedUpdates
+ * descarta toda alteração pendente cuja chave "começa" com o VALOR enfileirado.
+ * Um campo vazio (ex.: CEST '') apagava preço, descrição etc. do request do saveForm.
+ * Aqui só se usa set(live=false): o valor vai no diff do próximo request.
+ */
+function stageErpProdutosWireValue(component, input, value) {
+    const field = window.ErpMasks?.getWireField(input);
 
-        if (window.ErpMasks) {
-            if (
-                window.ErpMasks.isBrDecimalMask(input.dataset.mask)
-                || input.dataset.mask === 'integer'
-            ) {
-                input.value = window.ErpMasks.finalizeMaskValue(input);
+    if (! component || ! field || typeof component.set !== 'function') {
+        return;
+    }
+
+    // O blur seguinte (mousedown no Salvar) não reenvia o mesmo valor com live.
+    input.dataset.erpMaskSynced = value;
+
+    const current = component.get(field);
+
+    if (String(current ?? '') === value) {
+        return;
+    }
+
+    component.set(field, value, false);
+}
+
+function commitErpProdutosFormInputs(page) {
+    const component = getErpProdutosComponent();
+    const masks = window.ErpMasks;
+
+    if (masks) {
+        page.querySelectorAll('[data-mask]').forEach((input) => {
+            if (input.dataset.mask === 'date-br') {
+                return;
             }
 
-            window.ErpMasks.apply(input, {
-                allowEmptySync: true,
-                live: true,
-                thousands: window.ErpMasks.isBrDecimalMask(input.dataset.mask),
-            });
-        }
-    });
+            const isDecimal = masks.isBrDecimalMask(input.dataset.mask);
 
-    if (window.ErpDatepicker) {
-        window.ErpDatepicker.commitAllIn(page);
+            if (isDecimal || input.dataset.mask === 'integer') {
+                input.value = masks.finalizeMaskValue(input);
+            }
+
+            masks.apply(input, { sync: false, thousands: isDecimal });
+            stageErpProdutosWireValue(component, input, String(input.value ?? ''));
+        });
     }
+
+    const datepicker = window.ErpDatepicker;
+
+    if (datepicker) {
+        page.querySelectorAll(datepicker.selectors).forEach((input) => {
+            if (input._flatpickr) {
+                datepicker.commitValue(input, input._flatpickr, datepicker.getWireFormat(input), false);
+            }
+        });
+    }
+}
+
+/**
+ * Blur de campo com máscara que fica vazio (ex.: limpar CEST + Tab): o blur global
+ * faria set(live=true) com '' e apagaria as demais alterações pendentes no request.
+ * O valor vazio já está no estado do wire:model e sobe junto com o próximo request.
+ */
+function bindErpProdutosEmptyMaskBlurGuard(page) {
+    if (page.dataset.erpEmptyMaskBlurGuard === '1') {
+        return;
+    }
+
+    page.dataset.erpEmptyMaskBlurGuard = '1';
+
+    page.addEventListener(
+        'blur',
+        (event) => {
+            const input = event.target;
+
+            if (! (input instanceof HTMLInputElement) || ! input.dataset.mask || input.dataset.mask === 'date-br') {
+                return;
+            }
+
+            const masks = window.ErpMasks;
+
+            if (! masks || ! masks.getWireField(input)) {
+                return;
+            }
+
+            if (String(masks.finalizeMaskValue(input) ?? '') === '') {
+                input.dataset.erpMaskSynced = '';
+            }
+        },
+        true,
+    );
 }
 
 function getErpProdutosComponent() {

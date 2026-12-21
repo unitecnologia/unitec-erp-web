@@ -40,6 +40,9 @@ final class EmpresaParametros
     /** Financeiro: "Ignorar financeiro" — permitir faturar com débitos/pendências. */
     public const COLUMN_FINANCEIRO_AGUARDE = 'param_financeiro_aguarde';
 
+    /** Compras: valor inicial de "Gerar Financeiro" ao abrir nota nova. */
+    public const COLUMN_COMPRAS_GERAR_FINANCEIRO_PADRAO = 'param_compras_gerar_financeiro_padrao';
+
     /** Conta BANCO da empresa usada pela API PIX. */
     public const COLUMN_PIX_CAIXA_CONTA_ID = 'param_pix_caixa_conta_id';
 
@@ -305,6 +308,12 @@ final class EmpresaParametros
                 'label' => 'Ignorar financeiro',
                 'hint' => 'Marcado: permite faturar mesmo com débitos ou pendências financeiras do cliente (não quita títulos existentes). Desmarcado: mantém o bloqueio/retenção financeira atual.',
                 'default' => false,
+            ],
+
+            self::COLUMN_COMPRAS_GERAR_FINANCEIRO_PADRAO => [
+                'label' => 'Gerar financeiro nas compras por padrão',
+                'hint' => 'Marcado: notas novas de compra abrem com Gerar Financeiro marcado. Desmarcado: abrem com Gerar Financeiro desmarcado. Na tela da nota o operador pode alterar a flag. Rascunhos já gravados mantêm o valor salvo.',
+                'default' => true,
             ],
         ];
     }
@@ -1717,6 +1726,7 @@ final class EmpresaParametros
             'geral' => 'Ajustes Gerais',
             'fiscal' => 'Ajustes Fiscais',
             'financeiro' => 'Financeiro',
+            'compras' => 'Compras',
             'forca_vendas' => 'Força de Vendas',
             'vendas_internas' => 'Vendas Internas',
             'ordem_servico' => 'Ordem de Serviço',
@@ -2132,6 +2142,10 @@ final class EmpresaParametros
             return 'financeiro';
         }
 
+        if (str_starts_with($field, 'param_compras_')) {
+            return 'compras';
+        }
+
         if (str_starts_with($field, 'param_forca_vendas_')) {
             return 'forca_vendas';
         }
@@ -2175,6 +2189,31 @@ final class EmpresaParametros
         $valor = Empresa::query()
             ->whereKey($empresaId)
             ->value(self::COLUMN_FINANCEIRO_AGUARDE);
+
+        return $valor === null ? $default : (bool) $valor;
+    }
+
+    /**
+     * Compras → "Gerar financeiro nas compras por padrão".
+     * Default true = notas novas abrem com Gerar Financeiro marcado.
+     * Não altera rascunho já gravado nem o parâmetro Financeiro → "Ignorar financeiro".
+     */
+    public static function gerarFinanceiroComprasPadrao(?int $empresaId = null): bool
+    {
+        $default = (bool) (self::permissionFields()[self::COLUMN_COMPRAS_GERAR_FINANCEIRO_PADRAO]['default'] ?? true);
+        $empresaId = (int) ($empresaId ?: ErpContext::currentEmpresaId());
+
+        if ($empresaId <= 0) {
+            return $default;
+        }
+
+        if (! ErpSchema::hasColumn((new Empresa)->getTable(), self::COLUMN_COMPRAS_GERAR_FINANCEIRO_PADRAO)) {
+            return $default;
+        }
+
+        $valor = Empresa::query()
+            ->whereKey($empresaId)
+            ->value(self::COLUMN_COMPRAS_GERAR_FINANCEIRO_PADRAO);
 
         return $valor === null ? $default : (bool) $valor;
     }

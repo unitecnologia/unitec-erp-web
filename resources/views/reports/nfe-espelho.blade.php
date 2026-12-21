@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <title>Espelho — NF-e {{ $numeroNota }}</title>
     <style>
-        @page { margin: 5mm; size: A4 portrait; }
+        @page { margin: 10mm 5mm 8mm 5mm; size: A4 portrait; }
         * { box-sizing: border-box; }
         body { margin: 0; padding: 0; background: #c7d5e8; }
         body.viewer-body--auto-print,
@@ -62,13 +62,14 @@
         }
         .nfe-espelho-banner strong { display: block; font-size: 12px; margin-bottom: 2px; }
         @media print {
+            @page { margin: 10mm 5mm 8mm 5mm; size: A4 portrait; }
             body { background: #fff; }
             .viewer__toolbar { display: none; }
             .viewer__canvas { padding: 0; overflow: visible; }
             .viewer__paper { width: 100%; box-shadow: none; padding: 0; }
         }
     </style>
-    @include('reports.partials.compra-danfe-styles')
+    @include('reports.partials.nfe-danfe-rtc-styles')
 </head>
 <body @class([
     'viewer-body--auto-print' => $autoPrint,
@@ -91,7 +92,7 @@
         <div class="viewer__canvas">
             <div class="viewer__paper">
                 @include('reports.partials.nfe-espelho-banner')
-                @include('reports.partials.compra-danfe-body')
+                @include('reports.partials.nfe-danfe-rtc-body')
             </div>
         </div>
     </div>

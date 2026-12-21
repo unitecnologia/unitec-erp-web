@@ -77,6 +77,12 @@
             display: flex;
             justify-content: space-between;
         }
+        .rtc-totais {
+            margin-top: 4px;
+            white-space: pre;
+            font-size: 9px;
+            line-height: 1.25;
+        }
         .fiscal-qr {
             display: flex;
             align-items: center;
@@ -182,16 +188,16 @@
         </div>
 
         <div class="totais">
-            <div><span>Subtotal</span><span>R$ {{ number_format((float) $venda->subtotal, 2, ',', '') }}</span></div>
-            @if ((float) $venda->desconto > 0)
-                <div><span>Desconto</span><span>R$ {{ number_format((float) $venda->desconto, 2, ',', '') }}</span></div>
+            <div><span>Subtotal</span><span>R$ {{ number_format((float) ($danfeSubtotal ?? $venda->subtotal), 2, ',', '') }}</span></div>
+            @if ((float) ($danfeDesconto ?? $venda->desconto) > 0)
+                <div><span>Desconto</span><span>R$ {{ number_format((float) ($danfeDesconto ?? $venda->desconto), 2, ',', '') }}</span></div>
             @endif
-            @if ((float) $venda->acrescimo > 0)
-                <div><span>Acréscimo</span><span>R$ {{ number_format((float) $venda->acrescimo, 2, ',', '') }}</span></div>
+            @if ((float) ($danfeAcrescimo ?? $venda->acrescimo) > 0)
+                <div><span>Acréscimo</span><span>R$ {{ number_format((float) ($danfeAcrescimo ?? $venda->acrescimo), 2, ',', '') }}</span></div>
             @endif
-            <div class="total-final"><span>TOTAL NFC-e</span><span>R$ {{ number_format((float) $venda->total, 2, ',', '') }}</span></div>
-            @if ((float) $venda->troco > 0)
-                <div><span>Troco</span><span>R$ {{ number_format((float) $venda->troco, 2, ',', '') }}</span></div>
+            <div class="total-final"><span>TOTAL NFC-e</span><span>R$ {{ number_format((float) ($totalNfceImpressao ?? $venda->total), 2, ',', '') }}</span></div>
+            @if ((float) ($danfeTroco ?? $venda->troco) > 0)
+                <div><span>Troco</span><span>R$ {{ number_format((float) ($danfeTroco ?? $venda->troco), 2, ',', '') }}</span></div>
             @endif
             @if (($economizado ?? 0) > 0)
                 <div class="economizou"><span>Voce economizou</span><span>R$ {{ number_format((float) $economizado, 2, ',', '') }}</span></div>
@@ -208,6 +214,14 @@
         @else
             <div class="meta meta--left" style="margin-top: 4px;">
                 <div>Pagamento: {{ $venda->forma_pagamento }}</div>
+            </div>
+        @endif
+
+        @if (! empty($rtcDanfeLinhas) && is_array($rtcDanfeLinhas))
+            <div class="meta meta--left rtc-totais">
+                @foreach ($rtcDanfeLinhas as $linhaRtc)
+                    <div>{{ $linhaRtc }}</div>
+                @endforeach
             </div>
         @endif
 

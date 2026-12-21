@@ -9,7 +9,7 @@
         ];
     @endphp
 
-    <div class="erp-pdv-modal erp-pdv-resumo-modal" role="dialog" aria-labelledby="erp-pdv-resumo-title" aria-modal="true">
+    <div class="erp-pdv-modal erp-pdv-resumo-modal" wire:key="erp-pdv-resumo-modal" role="dialog" aria-labelledby="erp-pdv-resumo-title" aria-modal="true">
         <div class="erp-pdv-modal__backdrop" wire:click="closePdvModal"></div>
 
         <div class="erp-pdv-modal__window erp-pdv-resumo-modal__window">

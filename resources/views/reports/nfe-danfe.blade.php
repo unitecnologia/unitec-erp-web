@@ -101,7 +101,7 @@
 
         @media print {
             @page {
-                margin: 5mm;
+                margin: 10mm 5mm 8mm 5mm;
                 size: A4 portrait;
             }
 
@@ -125,7 +125,7 @@
             }
         }
     </style>
-    @include('reports.partials.compra-danfe-styles')
+    @include('reports.partials.nfe-danfe-rtc-styles')
 </head>
 <body @class(['viewer-body--auto-print' => $autoPrint])>
     <div @class(['viewer', 'viewer--auto-print' => $autoPrint])>
@@ -140,7 +140,7 @@
 
         <div class="viewer__canvas">
             <div class="viewer__paper">
-                @include('reports.partials.compra-danfe-body')
+                @include('reports.partials.nfe-danfe-rtc-body')
             </div>
         </div>
     </div>

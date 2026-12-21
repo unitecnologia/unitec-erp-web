@@ -121,20 +121,29 @@
                 finalizar(input);
             }
 
-            function focar(modal, col, index) {
+            function usuarioTrocouCampo(modal, input) {
+                const active = document.activeElement;
+                return !!(active && active !== input && modal.contains(active) && active.matches && active.matches('input[data-erp-lanc-enter], input[data-erp-lanc-totais]'));
+            }
+
+            function focar(modal, col, index, soSeAindaNoAlvo) {
                 const input = findInput(modal, col, index);
-                if (! input || input.disabled || input.readOnly) return false;
-                const tr = input.closest('tr');
-                const body = tr?.closest('tbody');
-                body?.querySelectorAll('.erp-compras-lancamento-modal__row--selected')
-                    .forEach((r) => r.classList.remove('erp-compras-lancamento-modal__row--selected'));
-                tr?.classList.add('erp-compras-lancamento-modal__row--selected');
+                if (! input || input.disabled) return false;
+                if (soSeAindaNoAlvo && usuarioTrocouCampo(modal, input)) return false;
+                input.removeAttribute('readonly');
                 try {
                     input.focus({ preventScroll: true });
-                    input.select();
                 } catch (e) {
-                    try { input.focus(); input.select(); } catch (e2) { return false; }
+                    try { input.focus(); } catch (e2) { return false; }
                 }
+                const tr = input.closest('tr');
+                const body = tr?.closest('tbody');
+                if (tr && body && ! tr.classList.contains('erp-compras-lancamento-modal__row--selected')) {
+                    const prev = body.querySelector('.erp-compras-lancamento-modal__row--selected');
+                    if (prev && prev !== tr) prev.classList.remove('erp-compras-lancamento-modal__row--selected');
+                    tr.classList.add('erp-compras-lancamento-modal__row--selected');
+                }
+                setTimeout(() => { try { input.select(); } catch (e3) {} }, 0);
                 return true;
             }
 
@@ -161,32 +170,19 @@
                 finalizar(el);
                 if (col.startsWith('mg_')) syncPreco(modal, col, rowIndex, el.value);
 
-                // Qtd: commit no Alpine $wire do input — não gravar/focar aqui.
-                if (col === 'qtd') {
-                    return;
-                }
-
                 const next = proximo(modal, col, rowIndex);
                 window.__erpLancPending = next;
                 if (next) {
                     focar(modal, next.col, next.index);
-                    setTimeout(() => focar(modal, next.col, next.index), 0);
-                    setTimeout(() => focar(modal, next.col, next.index), 50);
-                    setTimeout(() => focar(modal, next.col, next.index), 150);
-                    setTimeout(() => focar(modal, next.col, next.index), 320);
+                    setTimeout(() => focar(modal, next.col, next.index, true), 0);
+                    setTimeout(() => focar(modal, next.col, next.index, true), 50);
+                    setTimeout(() => focar(modal, next.col, next.index, true), 150);
+                    setTimeout(() => focar(modal, next.col, next.index, true), 320);
                 }
             }
 
-            function onFocusEvent(payload) {
-                const detail = Array.isArray(payload) ? payload[0] : payload;
-                const col = detail?.col;
-                const index = detail?.index;
-                if (! col || index === undefined || index === null) return;
-                const modal = document.querySelector('.erp-compras-lancamento-modal');
-                if (! modal) return;
-                window.__erpLancFocusUntil = Date.now() + 2000;
-                window.__erpLancPending = { col, index: Number(index) };
-                focar(modal, col, Number(index));
+            function onFocusEvent() {
+                // Enter já posiciona o foco no navegador. Resposta atrasada não mexe.
             }
 
             document.addEventListener('keydown', onKeydown, true);

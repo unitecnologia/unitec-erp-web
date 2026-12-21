@@ -11,6 +11,8 @@ class ErpUserPreference extends Model
 
     public const KEY_CARGAS_LIST = 'cargas.list';
 
+    public const KEY_COMPRAS_LANCAMENTO_GRID_CODIGOS = 'compras.lancamento.grid_codigos';
+
     protected $table = 'erp_user_preferences';
 
     protected $fillable = [

@@ -3,6 +3,7 @@
 namespace App\Support\Erp\WhatsApp;
 
 use App\Models\Empresa;
+use App\Support\Erp\Node\NodeRole;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\Process\Process;
@@ -37,6 +38,10 @@ final class GatewayDepsUpgrader
 
     private const ESPERA_SESSAO_SEGUNDOS = 90;
 
+    private const ESPERA_SERVICO_SEGUNDOS = 30;
+
+    private const MARCA_TROCA = 'gateway-troca-em-andamento.json';
+
     private const TENTATIVAS_RENAME = 6;
 
     /** @var array<string, mixed> */
@@ -44,9 +49,12 @@ final class GatewayDepsUpgrader
 
     private string $backupAtual = '';
 
+    /** @var array<string, string> arquivo do .incoming usado nesta execução => sha256 */
+    private array $incomingUsado = [];
+
     /**
      * @param  array<string, mixed>  $opcoes  Sobrescritas (testes/sandbox): gatewayRoot, whatsappRoot, nodeExecutable,
-     *                                         stop, start, isHealthy, sessionStatus (callables), esperaSessao
+     *                                         stop, start, isHealthy, sessionStatus (callables), esperaSessao, esperaServico
      */
     public function __construct(
         private readonly WhatsAppGatewayManager $manager,
@@ -139,6 +147,10 @@ final class GatewayDepsUpgrader
      */
     private function executarComLock(bool $forcar, bool $apenasVerificar): array
     {
+        if (! $apenasVerificar) {
+            $this->recuperarTrocaInterrompida();
+        }
+
         $manifesto = $this->lerManifesto();
 
         if ($manifesto === null) {
@@ -231,6 +243,7 @@ final class GatewayDepsUpgrader
         }
 
         try {
+            $this->gravarMarcaTroca();
             $this->trocarCodigoENodeModules();
         } catch (\Throwable $e) {
             $this->reverter($config, $executando, $sessoes);
@@ -247,6 +260,7 @@ final class GatewayDepsUpgrader
             return $this->falhar($manifesto, 'revertido', $erro);
         }
 
+        $this->limparMarcaTroca();
         $this->limparIncoming();
         $this->registrarSucesso($manifesto, executado: true);
         $this->limparBackupsAntigos();
@@ -553,6 +567,10 @@ final class GatewayDepsUpgrader
             if (! @copy($origem, $staging.DIRECTORY_SEPARATOR.$arquivo)) {
                 throw new \RuntimeException('Falha ao preparar '.$arquivo.' para o teste.');
             }
+
+            if (dirname($origem) === $this->incomingDir()) {
+                $this->incomingUsado[$arquivo] = (string) hash_file('sha256', $origem);
+            }
         }
     }
 
@@ -632,6 +650,64 @@ final class GatewayDepsUpgrader
                 $p->stop(5);
             }
         }
+    }
+
+    // ------------------------------------------- troca interrompida
+
+    /**
+     * Marca gravada antes de mexer no node_modules/código vivo e removida só após sucesso ou rollback.
+     * Se o processo morrer no meio (queda de energia, encerramento), a próxima execução restaura a
+     * versão anterior a partir do backup desta tentativa.
+     */
+    private function gravarMarcaTroca(): void
+    {
+        $ok = @file_put_contents($this->marcaTrocaPath(), json_encode([
+            'backup' => $this->backupAtual,
+            'criado_em' => date('c'),
+        ], JSON_UNESCAPED_SLASHES));
+
+        if ($ok === false) {
+            throw new \RuntimeException('Não foi possível gravar a marca de troca; gateway mantido.');
+        }
+    }
+
+    private function limparMarcaTroca(): void
+    {
+        @unlink($this->marcaTrocaPath());
+    }
+
+    private function marcaTrocaPath(): string
+    {
+        return $this->whatsappRoot().DIRECTORY_SEPARATOR.self::MARCA_TROCA;
+    }
+
+    /**
+     * Sessões: a troca não mexe na pasta de sessões; aqui nenhuma é sobrescrita nem reposta
+     * (sessão desconectada pelo usuário não volta).
+     * Sem reinício aqui: no servidor o UnitecErpServer religa o gateway, e o fluxo seguinte
+     * (upgrade de novo ou confirmação da versão) também o sobe.
+     */
+    private function recuperarTrocaInterrompida(): void
+    {
+        $marca = $this->marcaTrocaPath();
+
+        if (! is_file($marca)) {
+            return;
+        }
+
+        $dados = json_decode((string) @file_get_contents($marca), true);
+        $backup = is_array($dados) ? (string) ($dados['backup'] ?? '') : '';
+
+        if ($backup === '' || ! is_dir($backup)) {
+            $this->log('Recuperacao', 'marca de troca sem backup valido; removida');
+            $this->limparMarcaTroca();
+
+            return;
+        }
+
+        $this->log('Recuperacao', 'troca interrompida; restaurando a versao anterior de '.$backup);
+        $this->backupAtual = $backup;
+        $this->reverter($this->configGateway(), false, $this->sessoesComCredenciais());
     }
 
     private function limparStaging(): void
@@ -768,6 +844,7 @@ final class GatewayDepsUpgrader
                 $this->iniciar();
             }
 
+            $this->limparMarcaTroca();
             $this->log('Rollback', 'concluido');
         } catch (\Throwable $e) {
             $this->log('Rollback', 'ERRO: '.$e->getMessage().' backup='.$this->backupAtual);
@@ -800,6 +877,38 @@ final class GatewayDepsUpgrader
         }
 
         return (bool) ($this->manager->restartGateway($empresa)['ok'] ?? false);
+    }
+
+    /**
+     * No servidor o UnitecErpServer religa o gateway sozinho (ciclo de 5 s), inclusive logo após o
+     * reinício do serviço na etapa de runtime. Esperar evita derrubar e subir de novo o Node dele.
+     * Dois Node ao mesmo tempo não conectam as sessões: o index.js só restaura sessões depois do
+     * listen, e o segundo cai com EADDRINUSE antes disso.
+     */
+    private function aguardarGatewayDoServico(int $porta): bool
+    {
+        $limite = (int) ($this->opcoes['esperaServico']
+            ?? (isset($this->opcoes['isHealthy']) || ! NodeRole::servidor() ? 0 : self::ESPERA_SERVICO_SEGUNDOS));
+
+        if ($limite <= 0) {
+            return false;
+        }
+
+        $inicio = time();
+
+        while (time() - $inicio < $limite) {
+            if ($this->gatewayAtivo($porta)) {
+                $this->log('Servico', 'gateway religado pelo UnitecErpServer em '.(time() - $inicio).' s');
+
+                return true;
+            }
+
+            sleep(2);
+        }
+
+        $this->log('Servico', 'gateway nao voltou em '.$limite.' s; iniciando pelo upgrade');
+
+        return false;
     }
 
     private function gatewayAtivo(int $porta, int $tentativas = 1): bool
@@ -927,10 +1036,26 @@ final class GatewayDepsUpgrader
         return $this->gatewayRoot().DIRECTORY_SEPARATOR.$arquivo;
     }
 
+    /**
+     * Remove só os arquivos que esta execução instalou. Se um UPDATE seguinte gravou código novo no
+     * .incoming enquanto o upgrade rodava em segundo plano, ele fica para a próxima execução.
+     */
     private function limparIncoming(): void
     {
         try {
-            File::deleteDirectory($this->incomingDir());
+            $dir = $this->incomingDir();
+
+            foreach ($this->incomingUsado as $arquivo => $hash) {
+                $path = $dir.DIRECTORY_SEPARATOR.$arquivo;
+
+                if (is_file($path) && hash_file('sha256', $path) === $hash) {
+                    @unlink($path);
+                }
+            }
+
+            if (is_dir($dir) && (glob($dir.DIRECTORY_SEPARATOR.'*') ?: []) === []) {
+                @rmdir($dir);
+            }
         } catch (\Throwable) {
         }
     }
@@ -942,6 +1067,10 @@ final class GatewayDepsUpgrader
      */
     private function confirmarVersaoExecutada(array $manifesto, array $config, array $conectadasAntes): ?string
     {
+        if (! $this->gatewayAtivo($config['port'])) {
+            $this->aguardarGatewayDoServico($config['port']);
+        }
+
         if ($this->gatewayAtivo($config['port'])) {
             $info = $this->healthInfo($config);
 

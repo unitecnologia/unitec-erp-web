@@ -4,7 +4,6 @@ namespace App\Support\Erp\Nfe;
 
 use App\Models\Empresa;
 use App\Models\Nfe;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\File;
 
 final class NfeEspelhoReportService
@@ -46,9 +45,7 @@ final class NfeEspelhoReportService
         $numeroDigits = preg_replace('/\D/', '', (string) $nfe->numero) ?: (string) $nfe->id;
         $name = 'ESPELHO-NFE-' . $numeroDigits . '.PDF';
 
-        Pdf::loadView('reports.nfe-espelho-pdf', $data)
-            ->setPaper('a4', 'portrait')
-            ->save($path);
+        $this->danfe->saveDanfePdf('reports.nfe-espelho-pdf', $data, $path);
 
         return [
             'path' => $path,

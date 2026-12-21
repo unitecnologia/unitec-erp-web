@@ -232,6 +232,22 @@
                 </table>
             </div>
 
+            @if (! empty($rtcDanfeItens) && is_array($rtcDanfeItens))
+                {{-- Manual 6.1: totais de IBS/CBS/IS após as formas de pagamento --}}
+                <div class="box">
+                    <div class="box-title">{{ \App\Support\Erp\Nfce\NfceDanfeXmlRtcTotais::TITULO }}</div>
+                    <table class="totais">
+                        <tr><td colspan="2" class="muted">{{ \App\Support\Erp\Nfce\NfceDanfeXmlRtcTotais::SUBTITULO }}</td></tr>
+                        @foreach ($rtcDanfeItens as $itemRtc)
+                            <tr>
+                                <td>{{ $itemRtc['rotulo'] }} R$</td>
+                                <td class="right">{{ $money($itemRtc['valor']) }}</td>
+                            </tr>
+                        @endforeach
+                    </table>
+                </div>
+            @endif
+
             {{-- Divisões IV a VII — Consulta, consumidor, identificação e QR Code --}}
             <div class="box">
                 <table class="fiscal">

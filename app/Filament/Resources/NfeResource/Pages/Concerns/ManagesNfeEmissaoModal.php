@@ -2913,15 +2913,8 @@ trait ManagesNfeEmissaoModal
 
     protected function syncNfeObsContribuinteComIbpt(string $ibptTexto): void
     {
-        $obs = trim((string) ($this->nfeForm['obs_contribuinte'] ?? ''));
-
-        // Remove linha IBPT anterior (formatos antigos e atuais).
-        $obs = trim((string) preg_replace(
-            '/\s*(?:Trib\. aprox\.|Federal:\s*R\$).*?(?:Lei 12\.741\/2012\.?|$)/uis',
-            '',
-            $obs,
-        ));
-        $obs = trim((string) preg_replace('/\s{2,}/u', ' ', $obs));
+        $obs = app(\App\Support\Erp\Fiscal\FiscalMensagensLegais::class)
+            ->removerIbptDoTexto(trim((string) ($this->nfeForm['obs_contribuinte'] ?? '')));
 
         $ibptTexto = trim(preg_replace('/\s+/u', ' ', $ibptTexto) ?? $ibptTexto);
 
@@ -3217,12 +3210,10 @@ trait ManagesNfeEmissaoModal
             return $obs !== '' ? $obs : null;
         }
 
+        $obs = app(\App\Support\Erp\Fiscal\FiscalMensagensLegais::class)->removerIbptDoTexto($obs);
+
         if ($obs === '') {
             return $ibptTexto;
-        }
-
-        if (str_contains($obs, 'Lei 12.741') || str_contains($obs, 'Trib. aprox.')) {
-            return $obs;
         }
 
         return rtrim($obs, " .\n").'. '.$ibptTexto;

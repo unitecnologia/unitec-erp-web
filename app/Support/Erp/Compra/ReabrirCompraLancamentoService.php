@@ -9,8 +9,10 @@ use App\Models\DevolucaoCompra;
 use App\Models\Empresa;
 use App\Models\ErpOperacaoLog;
 use App\Models\Product;
+use App\Models\ProductEmpresaPreco;
 use App\Models\ProductPriceHistory;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
+use App\Support\Erp\ProductEmpresaPrecoService;
 use App\Support\Erp\ErpTimezone;
 use App\Support\Erp\EstoqueMovimentacaoContext;
 use App\Support\Erp\EstoqueMovimentacaoDocumento;
@@ -69,7 +71,10 @@ final class ReabrirCompraLancamentoService
                 $this->estornarEstoque($compra, $estoqueId, $empresa, $params['lotes']);
             }
 
-            $this->restaurarPrecosProdutos($compra, $params['ajusta_preco']);
+            if ($params['sincroniza_cadastro']) {
+                $this->restaurarPrecosProdutos($compra, $params['ajusta_preco']);
+            }
+            $this->restaurarPrecosEmpresa($compra, $params);
 
             if ($params['gerar_financeiro']) {
                 $this->estornarFinanceiro($compra);
@@ -99,7 +104,7 @@ final class ReabrirCompraLancamentoService
     }
 
     /**
-     * @return array{gera_estoque: bool, ajusta_preco: bool, gerar_financeiro: bool, lotes: array<int, mixed>|null, caixa_lancamentos: list<int>}
+     * @return array{gera_estoque: bool, ajusta_preco: bool, gerar_financeiro: bool, lotes: array<int, mixed>|null, caixa_lancamentos: list<int>, empresa_precos_anteriores: array<int|string, mixed>, sincroniza_cadastro: bool}
      */
     private function parametrosFinalizacao(Compra $compra): array
     {
@@ -122,6 +127,13 @@ final class ReabrirCompraLancamentoService
             'caixa_lancamentos' => is_array($detalhes['caixa_lancamentos'] ?? null)
                 ? array_values(array_filter(array_map('intval', $detalhes['caixa_lancamentos'])))
                 : [],
+            'empresa_precos_anteriores' => is_array($detalhes['empresa_precos_anteriores'] ?? null)
+                ? $detalhes['empresa_precos_anteriores']
+                : [],
+            // Finalizações antigas gravavam o cadastro geral.
+            'sincroniza_cadastro' => array_key_exists('sincroniza_cadastro', $detalhes)
+                ? (bool) $detalhes['sincroniza_cadastro']
+                : true,
         ];
     }
 
@@ -327,6 +339,86 @@ final class ReabrirCompraLancamentoService
         }
 
         $destaCompra->delete();
+    }
+
+    /**
+     * @param  array{ajusta_preco: bool, empresa_precos_anteriores: array<int|string, mixed>}  $params
+     */
+    private function restaurarPrecosEmpresa(Compra $compra, array $params): void
+    {
+        $empresaId = (int) ($compra->empresa_id ?? 0);
+
+        if ($empresaId <= 0 || ! \Illuminate\Support\Facades\Schema::hasTable('product_empresa_precos')) {
+            return;
+        }
+
+        $service = new ProductEmpresaPrecoService();
+        $anteriores = $params['empresa_precos_anteriores'];
+        $compra->loadMissing('itens');
+        $productIds = [];
+
+        foreach ($compra->itens as $item) {
+            if ($item->product_id) {
+                $productIds[(int) $item->product_id] = true;
+            }
+        }
+
+        foreach (array_keys($productIds) as $productId) {
+            $product = Product::query()->find($productId);
+
+            if (! $product) {
+                continue;
+            }
+
+            $destaCompra = ProductPriceHistory::query()
+                ->where('product_id', $productId)
+                ->where('compra_id', (int) $compra->id)
+                ->orderByDesc('id')
+                ->first();
+            $ultima = ProductPriceHistory::query()
+                ->where('product_id', $productId)
+                ->orderByDesc('id')
+                ->first();
+
+            if ($destaCompra && $ultima && (int) $ultima->id !== (int) $destaCompra->id) {
+                continue;
+            }
+
+            $snap = $anteriores[$productId] ?? $anteriores[(string) $productId] ?? null;
+
+            if (is_array($snap)) {
+                if (! ($snap['existia'] ?? false)) {
+                    ProductEmpresaPreco::query()
+                        ->where('product_id', $productId)
+                        ->where('empresa_id', $empresaId)
+                        ->delete();
+
+                    continue;
+                }
+
+                $precos = is_array($snap['precos'] ?? null) ? $snap['precos'] : [];
+                if ($precos !== []) {
+                    $service->upsert($product, $empresaId, $precos);
+                }
+
+                continue;
+            }
+
+            // Finalização antiga sem snapshot: alinha o overlay da empresa ao cadastro restaurado.
+            $overlay = ProductEmpresaPreco::query()
+                ->where('product_id', $productId)
+                ->where('empresa_id', $empresaId)
+                ->first();
+
+            if (! $overlay) {
+                continue;
+            }
+
+            $prices = $service->extractFromProduct($product);
+            $prices['pct_custos'] = round((float) $overlay->pct_custos, 2);
+            $prices['pct_lucro'] = round((float) $overlay->pct_lucro, 2);
+            $service->upsert($product, $empresaId, $prices);
+        }
     }
 
     private function estornarFinanceiro(Compra $compra): void

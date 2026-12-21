@@ -12,8 +12,12 @@
 <meta name="erp-asset-version" content="{{ $version }}-{{ \App\Support\Erp\ErpUpdateService::readInstalledVersion() }}">
 {{-- no-browser-hints: só em SCRIPTS_AFTER (AdminPanelProvider) — evita parse/download duplicado. --}}
 @if (ErpPageAssets::resourceSegment() === 'compras')
-    <script src="{{ asset('js/erp-compras.js') }}?v={{ $version }}" defer data-navigate-track></script>
-    <script src="{{ asset('js/erp-compras-lanc-enter.js') }}?v={{ $version }}-v9" data-navigate-track></script>
+    <script src="{{ asset('js/erp-compras.js') }}?v={{ $version }}-v7" defer data-navigate-track></script>
+    <script src="{{ asset('js/erp-compras-lanc-enter.js') }}?v={{ $version }}-v24" data-navigate-track></script>
+    <script src="{{ asset('js/erp-compras-lanc-params.js') }}?v={{ $version }}" defer data-navigate-track></script>
+    <script src="{{ asset('js/erp-compras-lanc-select.js') }}?v={{ $version }}-v5" defer data-navigate-track></script>
+    <script src="{{ asset('js/erp-compras-lanc-grid.js') }}?v={{ $version }}-v9" defer data-navigate-track></script>
+    <script src="{{ asset('js/erp-compras-lanc-colunas.js') }}?v={{ $version }}-v4" defer data-navigate-track></script>
     <script src="{{ asset('js/erp-compras-parcelas.js') }}?v={{ $version }}-v5" data-navigate-track></script>
 @endif
 @if (ErpPageAssets::resourceSegment() === 'contas-receber')

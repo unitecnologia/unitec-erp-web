@@ -14,10 +14,10 @@
         wire:click="marcarOuInverterTodos"
         class="erp-ajusta-precos-actions__btn"
         data-erp-key="F2"
-        title="Marcar todos / inverter (F2)"
+        title="Marcar / inverter a seleção da consulta atual (F2). Limite de 500 produtos."
     >
         <span class="erp-ajusta-precos-actions__icon">☑</span>
-        <span class="erp-ajusta-precos-actions__label"><kbd>F2</kbd> | Marcar</span>
+        <span class="erp-ajusta-precos-actions__label"><kbd>F2</kbd> | Marcar / Inverter</span>
     </button>
     <button
         type="button"
