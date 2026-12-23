@@ -236,6 +236,23 @@
             <div
                 class="erp-pdv__search-field"
                 wire:ignore
+                x-on:erp-pdv-acesso-rapido-consumir-codigo.window="
+                    const detail = $event.detail ?? {};
+                    const capturado = String(
+                        detail.codigoCampo ?? window.__erpPdvArCodigoCapturado ?? ''
+                    );
+                    const atual = $refs.codigo ? String($refs.codigo.value) : String(q ?? '');
+                    if (atual === capturado) {
+                        q = '';
+                        if ($refs.codigo) {
+                            $refs.codigo.value = '';
+                        }
+                    } else if (atual !== '') {
+                        window.__erpPdvArPreserveLocalCodigo = true;
+                    }
+                    window.__erpPdvArPendingOpen = false;
+                    window.__erpPdvArCodigoCapturado = null;
+                "
                 x-data="{
                     q: '',
                     focusCodigo() {
@@ -327,6 +344,17 @@
                                 // Espelha limpeza/descrição. Não sobrescreve =ref nem numérico local.
                                 if (next !== '' && ! this.shouldLiveSyncSearch(next)) {
                                     return;
+                                }
+                                if (next === '') {
+                                    if (window.__erpPdvArPreserveLocalCodigo) {
+                                        window.__erpPdvArPreserveLocalCodigo = false;
+                                        return;
+                                    }
+                                    const capturado = window.__erpPdvArCodigoCapturado;
+                                    const atual = String(this.$refs.codigo ? this.$refs.codigo.value : (this.q ?? ''));
+                                    if (capturado != null && atual !== String(capturado)) {
+                                        return;
+                                    }
                                 }
                                 if (this.q === next) {
                                     return;
@@ -500,7 +528,18 @@
             @include('pdvui::partials.tool-icon', ['name' => 'import'])
             <span class="erp-pdv__tool-label erp-pdv__tool-label--tight">Recuperar venda</span>
         </button>
-        <button type="button" wire:click="openPdvModal('acesso_rapido')" class="erp-pdv__tool-btn" @disabled(! $caixaAberto) title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}">
+        <button
+            type="button"
+            @if (method_exists($this, 'openPdvAcessoRapidoComCodigo'))
+                x-data
+                x-on:click.prevent="$wire.openPdvAcessoRapidoComCodigo(document.getElementById('erp-pdv-search')?.value ?? '', window.nextPdvAcessoRapidoOpenToken?.() ?? 0)"
+            @else
+                wire:click="openPdvModal('acesso_rapido')"
+            @endif
+            class="erp-pdv__tool-btn"
+            @disabled(! $caixaAberto)
+            title="{{ $caixaAberto ? '' : 'Abra o caixa (F2) para usar' }}"
+        >
             @include('pdvui::partials.tool-icon', ['name' => 'acesso-rapido'])
             <kbd class="erp-pdv__tool-fn">F3</kbd>
             <span class="erp-pdv__tool-label erp-pdv__tool-label--tight">Acesso Rápido</span>

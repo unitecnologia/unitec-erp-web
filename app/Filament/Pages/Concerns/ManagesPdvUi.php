@@ -341,6 +341,9 @@ trait ManagesPdvUi
     public function closePdvModal(): void
     {
         if ($this->activeModal === 'acesso_rapido') {
+            $this->pdvAcessoRapidoCodigoCampo = null;
+            \App\Support\Erp\Pdv\PdvAcessoRapidoOpenGuard::rejectUntil();
+            $this->js('window.__erpPdvArPendingOpen = false');
             $this->dispatch('erp-pdv-acesso-rapido-close')->to(\App\Livewire\Erp\PdvAcessoRapidoModal::class);
         }
 

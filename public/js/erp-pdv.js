@@ -86,6 +86,42 @@ window.cyclePdvTipoCodigo = function cyclePdvTipoCodigo() {
     return erpPdvTipoCodigo;
 };
 
+window.__erpPdvArOpenToken = 0;
+window.__erpPdvArPendingOpen = false;
+
+window.nextPdvAcessoRapidoOpenToken = function nextPdvAcessoRapidoOpenToken() {
+    window.__erpPdvArOpenToken = (window.__erpPdvArOpenToken || 0) + 1;
+    window.__erpPdvArPendingOpen = true;
+    window.__erpPdvArPreserveLocalCodigo = false;
+    window.__erpPdvArCodigoCapturado = document.getElementById('erp-pdv-search')?.value ?? '';
+
+    return window.__erpPdvArOpenToken;
+};
+
+window.currentPdvAcessoRapidoOpenToken = function currentPdvAcessoRapidoOpenToken() {
+    return window.__erpPdvArOpenToken || 0;
+};
+
+window.codigoCampoPdvAcessoRapidoEvento = function codigoCampoPdvAcessoRapidoEvento(payload) {
+    if (payload && typeof payload === 'object') {
+        if (payload.codigoCampo != null) {
+            return String(payload.codigoCampo);
+        }
+
+        const first = payload[0];
+
+        if (first && typeof first === 'object' && first.codigoCampo != null) {
+            return String(first.codigoCampo);
+        }
+    }
+
+    if (window.__erpPdvArCodigoCapturado != null) {
+        return String(window.__erpPdvArCodigoCapturado);
+    }
+
+    return '';
+};
+
 /** @type {Record<string, [string, ...unknown[]]>} */
 const ERP_PDV_FN_SHORTCUTS = {
     F1: ['openPdvModal', 'options'],
@@ -230,6 +266,13 @@ function bindErpPdvLivewireEvents() {
     window.Livewire.on('erp-pdv-focus-search', () => {
         window.__erpPdvForceSearchFocusUntil = Date.now() + 2200;
         focusPdvSearchField();
+    });
+
+    window.Livewire.on('erp-pdv-acesso-rapido-consumir-codigo', (payload) => {
+        window.__erpPdvArPendingOpen = false;
+        window.dispatchEvent(new CustomEvent('erp-pdv-acesso-rapido-consumir-codigo', {
+            detail: { codigoCampo: window.codigoCampoPdvAcessoRapidoEvento?.(payload) ?? '' },
+        }));
     });
 
     window.Livewire.on('erp-pdv-read-scale', (payload) => {
@@ -3985,7 +4028,18 @@ function dispatchPdvShortcut(event, component) {
     }
 
     event.preventDefault();
-    component.call(...callArgs);
+
+    // F3: o Código numérico (ex.: 4*) fica local no navegador. Capture antes de abrir o modal.
+    if (event.key === 'F3') {
+        const token = window.nextPdvAcessoRapidoOpenToken?.() ?? 0;
+        component.call(
+            'openPdvAcessoRapidoComCodigo',
+            document.getElementById('erp-pdv-search')?.value ?? '',
+            token,
+        );
+    } else {
+        component.call(...callArgs);
+    }
 
     return true;
 }
@@ -4012,6 +4066,15 @@ function handlePdvKeydown(event) {
 
     // Qualquer tecla no PDV (ex.: F2 Abrir caixa) Ã© gesto vÃ¡lido para esconder a taskbar.
     ensurePdvFullscreenFromUserGesture();
+
+    if (event.key === 'Escape'
+        && (window.__erpPdvArPendingOpen || document.querySelector('[data-erp-pdv-acesso-rapido] .erp-pdv-modal'))) {
+        event.preventDefault();
+        window.__erpPdvArPendingOpen = false;
+        component.call('fecharAcessoRapido', window.currentPdvAcessoRapidoOpenToken?.() ?? 0);
+
+        return;
+    }
 
     if (pdvShouldIgnoreShortcutRepeat(event)) {
         blockPdvMainFunctionKeys(event);

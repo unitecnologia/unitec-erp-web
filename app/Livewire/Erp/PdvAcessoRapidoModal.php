@@ -4,8 +4,8 @@ namespace App\Livewire\Erp;
 
 use App\Models\Grupo;
 use App\Models\PdvAcessoRapido;
-use App\Models\Product;
 use App\Support\Erp\Pdv\PdvAcessoRapidoCatalogService;
+use App\Support\Erp\Pdv\PdvAcessoRapidoOpenGuard;
 use App\Support\Erp\Pdv\TerminalResolver;
 use Filament\Notifications\Notification;
 use Illuminate\Contracts\View\View;
@@ -27,6 +27,9 @@ class PdvAcessoRapidoModal extends Component
     public const SLOTS_DEFAULT = 30;
 
     public const GRUPO_SLOTS = 30;
+
+    /** Reutiliza o catálogo apenas nesta requisição Livewire, sem congelar preços. */
+    protected ?PdvAcessoRapidoCatalogService $catalogCache = null;
 
     public bool $aberto = false;
 
@@ -59,6 +62,15 @@ class PdvAcessoRapidoModal extends Component
     #[On('erp-pdv-acesso-rapido-open')]
     public function openFromParent(): void
     {
+        $openToken = (int) session(PdvAcessoRapidoOpenGuard::LAST_OPEN_KEY, 0);
+
+        if (PdvAcessoRapidoOpenGuard::isRejected($openToken)) {
+            $this->aberto = false;
+            $this->skipRender();
+
+            return;
+        }
+
         $this->acessoRapidoEditando = false;
         $this->acessoRapidoBusca = '';
         $this->acessoRapidoBuscaResults = [];
@@ -92,7 +104,7 @@ class PdvAcessoRapidoModal extends Component
 
     protected function catalog(): PdvAcessoRapidoCatalogService
     {
-        return PdvAcessoRapidoCatalogService::make();
+        return $this->catalogCache ??= PdvAcessoRapidoCatalogService::make();
     }
 
     protected function resolveEmpresaId(): ?int
@@ -112,7 +124,9 @@ class PdvAcessoRapidoModal extends Component
 
         $favoritosItens = $config?->itensNormalizados() ?? [];
 
-        $abas = ($config && $this->catalog()->hasAbasColumn())
+        // configForTerminal() busca a linha completa: a presença do atributo indica
+        // se a coluna existe, inclusive quando é NULL, sem consultar o schema aqui.
+        $abas = ($config && array_key_exists('abas', $config->getAttributes()))
             ? $config->abasNormalizadas()
             : [[
                 'type' => 'favoritos',
@@ -605,7 +619,7 @@ class PdvAcessoRapidoModal extends Component
         $this->acessoRapidoBuscaResults = [];
     }
 
-    public function lancarAcessoRapido(int $pos): void
+    public function lancarAcessoRapido(int $pos, string $codigoCampo = '', int $openToken = 0): void
     {
         if ($this->acessoRapidoEditando) {
             $this->selecionarSlotAcessoRapido($pos);
@@ -625,24 +639,25 @@ class PdvAcessoRapidoModal extends Component
             return;
         }
 
-        $product = Product::query()->find($productId);
-
-        if (! $product || ! $product->ativo) {
-            Notification::make()->title('Produto indisponível.')->warning()->send();
-
-            return;
-        }
-
+        // Validação oficial (ativo, preço, estoque) fica no PDV pai — evita find duplicado.
+        PdvAcessoRapidoOpenGuard::rejectUntil($openToken);
         $this->aberto = false;
         $this->acessoRapidoBusca = '';
         $this->acessoRapidoBuscaResults = [];
         $this->acessoRapidoSlotAlvo = null;
 
-        $this->dispatch('erp-pdv-acesso-rapido-lancar', productId: $productId);
+        $this->dispatch(
+            'erp-pdv-acesso-rapido-lancar',
+            productId: $productId,
+            codigoCampo: $codigoCampo,
+            openToken: $openToken,
+        );
     }
 
     public function fecharAcessoRapido(bool $notifyParent = true): void
     {
+        PdvAcessoRapidoOpenGuard::rejectUntil();
+
         if ($this->acessoRapidoEditando) {
             $this->saveAcessoRapidoToDb();
             $this->acessoRapidoEditando = false;

@@ -1,5 +1,16 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.301 (oficial — canal `update`)
+
+Base anterior: **6.4.1.300**. A liberação aos clientes permanece no portal.
+
+### PDV — Acesso Rápido (F3)
+
+- Quantidade digitada no Código antes do F3 (`3*`, `1,5*`) entra no lançamento, com preço/promoção/atacado na quantidade real.
+- Não reaproveita quantidade, preço ou tabela do item anterior; fecha o modal e devolve o foco ao Código.
+- Abertura atrasada não reabre o F3 depois do lançamento ou do Esc.
+- Limpa o Código só se ainda for o valor capturado no F3; não apaga bip ou digitação nova.
+
 ## 6.4.1.300 (oficial — canal `update`)
 
 Base anterior: **6.4.1.299**. A liberação aos clientes permanece no portal.

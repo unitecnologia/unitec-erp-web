@@ -2197,7 +2197,7 @@ trait ManagesPdvVenda
 
         $parsed = $this->parsePdvSearchTerm($this->pdvSearch);
 
-        if ($parsed['quantidade'] !== null) {
+        if ($this->parsePdvQuantidadePrefix($this->pdvSearch) !== null) {
             return false;
         }
 

@@ -199,6 +199,24 @@ trait ManagesPdvConfig
     }
 
     /**
+     * Quantidade digitada no Código (`4*`, `4*789`, `1,5*`).
+     * Vale mesmo sem o código depois do `*` (Acesso Rápido / clique no atalho).
+     */
+    protected function parsePdvQuantidadePrefix(string $raw): ?float
+    {
+        $raw = trim($raw);
+        $pos = strpos($raw, '*');
+
+        if ($pos === false || $pos === 0) {
+            return null;
+        }
+
+        $quantidade = ErpMoney::parseBr(substr($raw, 0, $pos), 3);
+
+        return $quantidade > 0 ? $quantidade : null;
+    }
+
+    /**
      * @return array{term: string, quantidade: float|null}
      */
     protected function parsePdvSearchTerm(string $raw): array
@@ -210,18 +228,15 @@ trait ManagesPdvConfig
             return ['term' => $raw, 'quantidade' => null];
         }
 
-        $qtyPart = substr($raw, 0, $pos);
         $term = trim(substr($raw, $pos + 1));
 
         if ($term === '') {
             return ['term' => $raw, 'quantidade' => null];
         }
 
-        $quantidade = ErpMoney::parseBr($qtyPart, 3);
-
         return [
             'term' => $term,
-            'quantidade' => $quantidade > 0 ? $quantidade : null,
+            'quantidade' => $this->parsePdvQuantidadePrefix($raw),
         ];
     }
 

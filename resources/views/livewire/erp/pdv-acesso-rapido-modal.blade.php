@@ -191,7 +191,7 @@
                                 'erp-pdv-acesso-rapido__tile-btn',
                                 'has-foto' => $fotoUrl !== '',
                             ])
-                            wire:click="lancarAcessoRapido({{ $i }})"
+                            x-on:click.prevent="$wire.lancarAcessoRapido({{ $i }}, document.getElementById('erp-pdv-search')?.value ?? '', window.currentPdvAcessoRapidoOpenToken?.() ?? 0)"
                         >
                             @if ($fotoUrl !== '')
                                 <span class="erp-pdv-acesso-rapido__foto-wrap" aria-hidden="true">
