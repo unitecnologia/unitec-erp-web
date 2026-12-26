@@ -40,7 +40,10 @@ final class ContadorCloudPortalHookService
             return;
         }
 
-        $this->enfileirarNfce($nfce, $empresa, ContadorCloudDocumentPayloadBuilder::EVENTO_AUTORIZADO);
+        // Regularização de contingência: reenvia a mesma chave como emitida, sem criar outro documento.
+        $force = (string) ($nfce->tipo_emissao ?? '') === '9';
+
+        $this->enfileirarNfce($nfce, $empresa, ContadorCloudDocumentPayloadBuilder::EVENTO_AUTORIZADO, $force);
     }
 
     public function onNfceCancelada(PdvVendaNfce $nfce, Empresa $empresa): void
@@ -54,6 +57,8 @@ final class ContadorCloudPortalHookService
         $this->safeDispatch(
             $empresa,
             $this->payloadBuilder->fromNfce($nfce, $empresa, ContadorCloudDocumentPayloadBuilder::EVENTO_CANCELADO),
+            immediate: true,
+            force: true,
         );
     }
 
@@ -134,14 +139,14 @@ final class ContadorCloudPortalHookService
      * NFC-e emitida: grava o XML na fila persistente e envia ao portal só depois da resposta HTTP,
      * para o PDV liberar a venda e imprimir sem esperar o portal. Falha fica para contador-cloud:retry.
      */
-    private function enfileirarNfce(PdvVendaNfce $nfce, Empresa $empresa, string $evento): void
+    private function enfileirarNfce(PdvVendaNfce $nfce, Empresa $empresa, string $evento, bool $force = false): void
     {
         $documento = null;
 
         try {
             $nfce->loadMissing('pdvVenda');
             $documento = $this->payloadBuilder->fromNfce($nfce, $empresa, $evento);
-            $log = $this->syncService->dispatch($empresa, $documento, immediate: false);
+            $log = $this->syncService->dispatch($empresa, $documento, immediate: false, force: $force);
 
             if ($log !== null && $log->status === ContadorCloudSyncLog::STATUS_PENDING) {
                 ContadorCloudSyncService::agendarEnvioRegistro($log);
@@ -159,10 +164,10 @@ final class ContadorCloudPortalHookService
     /**
      * @param  array<string, mixed>  $documento
      */
-    private function safeDispatch(Empresa $empresa, array $documento, bool $immediate = true): void
+    private function safeDispatch(Empresa $empresa, array $documento, bool $immediate = true, bool $force = false): void
     {
         try {
-            $this->syncService->dispatch($empresa, $documento, $immediate);
+            $this->syncService->dispatch($empresa, $documento, $immediate, $force);
         } catch (\Throwable $exception) {
             Log::error('Portal do Contador: erro inesperado no envio.', [
                 'empresa_id' => $empresa->id,

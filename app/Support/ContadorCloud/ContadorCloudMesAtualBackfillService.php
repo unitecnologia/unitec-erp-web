@@ -239,11 +239,10 @@ final class ContadorCloudMesAtualBackfillService
             $query->where(function ($q) use ($inicio, $fim): void {
                 $q
                     ->whereBetween('autorizada_em', [$inicio, $fim])
-                    ->orWhere(function ($inner) use ($inicio, $fim): void {
-                        $inner->whereNull('autorizada_em')
-                            ->whereBetween('created_at', [$inicio, $fim]);
-                    })
-                    ->orWhereBetween('cancelada_em', [$inicio, $fim]);
+                    ->orWhereBetween('cancelada_em', [$inicio, $fim])
+                    ->orWhereHas('pdvVenda', function ($venda) use ($inicio, $fim): void {
+                        $venda->whereBetween('fechado_em', [$inicio, $fim]);
+                    });
             });
         }
 
@@ -262,6 +261,67 @@ final class ContadorCloudMesAtualBackfillService
                     $this->payloadBuilder->fromNfce($nfce, $empresa, $evento),
                     immediate: false,
                     force: $force || $evento === ContadorCloudDocumentPayloadBuilder::EVENTO_CANCELADO,
+                );
+
+                if ($log !== null && $log->status === ContadorCloudSyncLog::STATUS_PENDING) {
+                    $count++;
+                }
+            });
+
+        $count += $this->enfileirarNfceSubstituicoesCanceladas($empresa, $inicio, $fim, $force);
+
+        return $count;
+    }
+
+    /**
+     * Originais canceladas por substituição não ficam em pdv_venda_nfce; o histórico permanece
+     * em nfce_substituicoes e precisa continuar na mesma chave original.
+     */
+    private function enfileirarNfceSubstituicoesCanceladas(
+        Empresa $empresa,
+        ?Carbon $inicio,
+        ?Carbon $fim,
+        bool $force,
+    ): int {
+        unset($force);
+
+        if (! \Illuminate\Support\Facades\Schema::hasTable('nfce_substituicoes')) {
+            return 0;
+        }
+
+        $count = 0;
+        $query = \Illuminate\Support\Facades\DB::table('nfce_substituicoes')
+            ->where('empresa_id', $empresa->id)
+            ->where('situacao', 'cancelada')
+            ->whereNotNull('chave_original')
+            ->where('chave_original', '!=', '');
+
+        if ($inicio !== null && $fim !== null) {
+            $query->where(function ($q) use ($inicio, $fim): void {
+                $q->whereBetween('regularizada_em', [$inicio, $fim])
+                    ->orWhereIn('pdv_venda_id', function ($venda) use ($inicio, $fim): void {
+                        $venda->select('id')
+                            ->from('pdv_vendas')
+                            ->whereBetween('fechado_em', [$inicio, $fim]);
+                    });
+            });
+        }
+
+        $query
+            ->orderBy('id')
+            ->cursor()
+            ->each(function ($linha) use ($empresa, &$count): void {
+                $documento = $this->payloadBuilder->fromNfceOriginalSubstituida($linha, $empresa);
+
+                if ($documento === null) {
+                    return;
+                }
+
+                $log = $this->syncService->dispatch(
+                    $empresa,
+                    $documento,
+                    immediate: false,
+                    force: true,
                 );
 
                 if ($log !== null && $log->status === ContadorCloudSyncLog::STATUS_PENDING) {

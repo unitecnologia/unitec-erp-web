@@ -21,6 +21,14 @@ final class ContadorCloudPairingClient
         Contador $contador,
         ?string $portalBaseUrl = null,
     ): array {
+        if (ContadorCloudConfig::envioExternoBloqueado()) {
+            return $this->fail(
+                'envio_bloqueado_dev',
+                'Vínculo com o Portal do Contador bloqueado neste ambiente de desenvolvimento.',
+                null,
+            );
+        }
+
         $secret = trim((string) config('contador-cloud.auto_vinculo_secret', ''));
 
         if ($secret === '') {

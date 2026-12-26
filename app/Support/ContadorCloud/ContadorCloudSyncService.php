@@ -41,6 +41,14 @@ final class ContadorCloudSyncService
             return $this->registrarIgnorado($empresa, $documento, 'Tipo de documento desabilitado nos parâmetros.');
         }
 
+        if (! $this->temDataFiscal($documento)) {
+            return $this->registrarIgnorado(
+                $empresa,
+                $documento,
+                'Documento sem data fiscal original (dhEmi/ERP). Envio recusado para não usar a data de sincronização.',
+            );
+        }
+
         if (! $config->enviarXml) {
             unset($documento['xml_base64']);
         }
@@ -227,6 +235,17 @@ final class ContadorCloudSyncService
             return $log->fresh() ?? $log;
         }
 
+        $documento = $this->documentoAtualizadoParaReenvio($empresa, $log, $documento);
+
+        if (! $this->temDataFiscal($documento)) {
+            $log->update([
+                'status' => ContadorCloudSyncLog::STATUS_FAILED,
+                'error_message' => 'Documento sem data fiscal original (dhEmi/ERP). Envio recusado para não usar a data de sincronização.',
+            ]);
+
+            return $log->fresh() ?? $log;
+        }
+
         if (! $config->enviarXml) {
             unset($documento['xml_base64']);
         }
@@ -304,6 +323,46 @@ final class ContadorCloudSyncService
         }
 
         return null;
+    }
+
+    /**
+     * Relê a NFC-e na hora do reenvio para competência, flag de contingência e XML atuais.
+     *
+     * @param  array<string, mixed>  $documento
+     * @return array<string, mixed>
+     */
+    private function documentoAtualizadoParaReenvio(Empresa $empresa, ContadorCloudSyncLog $log, array $documento): array
+    {
+        $refTipo = (string) ($log->referencia_type ?? '');
+        $refId = (int) ($log->referencia_id ?? 0);
+        $evento = (string) ($log->evento ?? ($documento['evento'] ?? ContadorCloudDocumentPayloadBuilder::EVENTO_AUTORIZADO));
+
+        if ($refTipo === 'pdv_venda_nfce' && $refId > 0) {
+            $nfce = PdvVendaNfce::query()->find($refId);
+            if ($nfce) {
+                return $this->payloadBuilder->fromNfce($nfce, $empresa, $evento);
+            }
+        }
+
+        if ($refTipo === 'nfce_substituicao' && $refId > 0 && \Illuminate\Support\Facades\Schema::hasTable('nfce_substituicoes')) {
+            $linha = \Illuminate\Support\Facades\DB::table('nfce_substituicoes')->where('id', $refId)->first();
+            $atual = $linha ? $this->payloadBuilder->fromNfceOriginalSubstituida($linha, $empresa) : null;
+            if (is_array($atual)) {
+                return $atual;
+            }
+        }
+
+        return $documento;
+    }
+
+    /**
+     * @param  array<string, mixed>  $documento
+     */
+    private function temDataFiscal(array $documento): bool
+    {
+        $data = trim((string) ($documento['data_emissao'] ?? ''));
+
+        return $data !== '' && preg_match('/^\d{4}-\d{2}-\d{2}/', $data) === 1;
     }
 
     /**

@@ -127,6 +127,14 @@ trait ManagesEmpresaPortalContadorVinculo
     {
         $config = ContadorCloudConfig::fromFormData($this->data ?? []);
 
+        if (ContadorCloudConfig::envioExternoBloqueado()) {
+            return [
+                'state' => 'disabled',
+                'label' => 'DEV bloqueado',
+                'resumo' => 'Envio ao Portal do Contador bloqueado neste ambiente de desenvolvimento. A instalação do cliente não é afetada.',
+            ];
+        }
+
         if ($config->isActive()) {
             $nome = trim((string) ($this->data['param_portal_contador_contador_nome_portal'] ?? ''));
             $vinculadoEm = $this->record?->param_portal_contador_vinculado_em ?? null;

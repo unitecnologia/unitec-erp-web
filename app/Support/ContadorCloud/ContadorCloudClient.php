@@ -11,6 +11,15 @@ class ContadorCloudClient
      */
     public function syncDocumento(ContadorCloudConfig $config, array $payload): array
     {
+        if (ContadorCloudConfig::envioExternoBloqueado()) {
+            return [
+                'ok' => false,
+                'message' => 'Envio ao Portal do Contador bloqueado neste ambiente de desenvolvimento.',
+                'http_status' => null,
+                'response' => null,
+            ];
+        }
+
         if (! $config->isActive()) {
             return [
                 'ok' => false,
@@ -106,6 +115,13 @@ class ContadorCloudClient
      */
     public function testConnection(ContadorCloudConfig $config): array
     {
+        if (ContadorCloudConfig::envioExternoBloqueado()) {
+            return [
+                'ok' => false,
+                'message' => 'Envio ao Portal do Contador bloqueado neste ambiente de desenvolvimento.',
+            ];
+        }
+
         if (! $config->isConfigured()) {
             return [
                 'ok' => false,

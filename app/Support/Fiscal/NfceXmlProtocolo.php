@@ -57,6 +57,21 @@ final class NfceXmlProtocolo
         return self::tag($protNFe, 'nProt');
     }
 
+    /** dhRecbto do protNFe de autorização. Não lê evento de cancelamento. */
+    public static function dhRecbto(?string $xml): string
+    {
+        $prot = self::protNFe($xml);
+
+        return $prot !== null ? self::tag($prot, 'dhRecbto') : '';
+    }
+
+    public static function cStatProtocolo(?string $xml): string
+    {
+        $prot = self::protNFe($xml);
+
+        return $prot !== null ? self::tag($prot, 'cStat') : '';
+    }
+
     /** digVal do protocolo confere com o DigestValue da NFe assinada local? */
     public static function digestConfere(string $nfe, string $protNFe): bool
     {

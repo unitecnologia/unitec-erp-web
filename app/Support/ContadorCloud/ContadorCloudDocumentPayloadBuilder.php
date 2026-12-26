@@ -9,6 +9,7 @@ use App\Models\Nfse;
 use App\Models\NotaFornecedor;
 use App\Models\PdvVendaNfce;
 use App\Support\Erp\Nfce\NfceConsumidorIdentificado;
+use App\Support\Fiscal\NfceXmlProtocolo;
 
 final class ContadorCloudDocumentPayloadBuilder
 {
@@ -65,9 +66,9 @@ final class ContadorCloudDocumentPayloadBuilder
         $xml = $this->resolveXmlContent($documento);
         $modelo = (string) ($documento['modelo'] ?? '');
         $tpEmis = (int) ($documento['tp_emis'] ?? 1);
+        // tpEmis=9 permanece no XML após autorizar; a flag de contingência segue só o evento/status atual.
         $contingencia = (bool) ($documento['contingencia'] ?? false)
-            || $evento === self::EVENTO_CONTINGENCIA
-            || $tpEmis === 9;
+            || $evento === self::EVENTO_CONTINGENCIA;
 
         $portalTipo = $this->resolvePortalTipo($tipoInterno, $evento);
 
@@ -75,7 +76,7 @@ final class ContadorCloudDocumentPayloadBuilder
             'cnpj' => $this->formatCnpj($this->resolveCnpjEmpresa($tipoInterno, $documento)),
             'tipo' => $portalTipo,
             'numero' => $numero,
-            'dataEmissao' => $dataEmissao !== '' ? $dataEmissao : now()->format('Y-m-d'),
+            'dataEmissao' => $dataEmissao,
             'competencia' => $this->resolveCompetencia($documento, $dataEmissao),
             // Portal (Zod) aceita só "55"|"65" em modelo; NFS-e se identifica por tipo=NFSE_*.
             'modelo' => match ($tipoInterno) {
@@ -226,7 +227,7 @@ final class ContadorCloudDocumentPayloadBuilder
             numero: (string) $nfce->numero,
             serie: (string) $nfce->serie,
             modelo: (string) ($nfce->modelo ?: '65'),
-            dataEmissao: optional($nfce->autorizada_em)?->format('Y-m-d'),
+            dataEmissao: ContadorCloudNfceDataFiscal::dataEmissao($nfce),
             dataEntrada: null,
             cnpjEmitente: $this->onlyDigits((string) $empresa->cnpj),
             cnpjParceiro: $venda ? NfceConsumidorIdentificado::cpfDigits($venda->cpf_nota) : '',
@@ -246,6 +247,58 @@ final class ContadorCloudDocumentPayloadBuilder
         if ($evento === self::EVENTO_CANCELADO && $xmlCancelamento !== '' && $xmlAutorizado !== '') {
             $doc['xml_cancelamento_base64'] = base64_encode($xmlCancelamento);
         }
+
+        return $doc;
+    }
+
+    /**
+     * Original cancelada por substituição: mesma chave original, XML preservado em nfce_substituicoes.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function fromNfceOriginalSubstituida(object $linha, Empresa $empresa): ?array
+    {
+        $chave = preg_replace('/\D/', '', (string) ($linha->chave_original ?? '')) ?? '';
+        if (strlen($chave) !== 44) {
+            return null;
+        }
+
+        $substituta = PdvVendaNfce::query()
+            ->with('pdvVenda.person')
+            ->find((int) ($linha->pdv_venda_nfce_id ?? 0));
+
+        $xmlOriginal = (string) ($linha->xml_original ?? '');
+        $nfe = NfceXmlProtocolo::nfe($xmlOriginal) ?? $xmlOriginal;
+        $xmlCancelamento = (string) ($linha->xml_regularizacao ?? '');
+
+        $original = (new PdvVendaNfce())->forceFill([
+            'pdv_venda_id' => $linha->pdv_venda_id ?? $substituta?->pdv_venda_id,
+            'empresa_id' => $empresa->id,
+            'modelo' => '65',
+            'serie' => (string) ($linha->serie ?? ''),
+            'numero' => (int) ($linha->numero ?? 0),
+            'chave' => $chave,
+            'ambiente' => (int) ($linha->ambiente ?? 1),
+            'tipo_emissao' => '1',
+            'simulada' => false,
+            'status' => PdvVendaNfce::STATUS_CANCELADA,
+            'protocolo' => (string) ($linha->protocolo_original ?? ''),
+            'protocolo_cancelamento' => (string) ($linha->protocolo_regularizacao ?? ''),
+            'xml' => $nfe !== '' ? $nfe : $xmlOriginal,
+            'xml_cancelamento' => $xmlCancelamento,
+            'autorizada_em' => $substituta?->autorizada_em,
+            'cancelada_em' => $linha->regularizada_em ?? null,
+        ]);
+
+        if ($substituta?->pdvVenda) {
+            $original->setRelation('pdvVenda', $substituta->pdvVenda);
+        }
+
+        $doc = $this->fromNfce($original, $empresa, self::EVENTO_CANCELADO);
+        $doc['referencia'] = [
+            'tipo' => 'nfce_substituicao',
+            'id' => (int) ($linha->id ?? 0),
+        ];
 
         return $doc;
     }
@@ -290,7 +343,7 @@ final class ContadorCloudDocumentPayloadBuilder
             numero: $numero,
             serie: (string) $serie,
             modelo: $modelo,
-            dataEmissao: $data !== '' ? $data : now()->format('Y-m-d'),
+            dataEmissao: $data !== '' ? $data : null,
             dataEntrada: null,
             cnpjEmitente: $this->onlyDigits((string) $empresa->cnpj),
             cnpjParceiro: '',
@@ -527,7 +580,7 @@ final class ContadorCloudDocumentPayloadBuilder
             return $matches[1];
         }
 
-        return now()->format('Y-m');
+        return '';
     }
 
     private function buildNomeArquivo(string $chave, string $numero): string

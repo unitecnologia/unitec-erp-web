@@ -72,10 +72,23 @@ readonly class ContadorCloudConfig
     }
 
     /**
+     * DEV local nunca envia documento, vínculo ou teste ao portal de produção.
+     * Cliente (APP_ENV=production) segue o parâmetro da empresa.
+     */
+    public static function envioExternoBloqueado(): bool
+    {
+        return app()->environment('local');
+    }
+
+    /**
      * Conectado de fato: habilitado + credenciais completas (envio efetivo).
      */
     public function isActive(): bool
     {
+        if (self::envioExternoBloqueado()) {
+            return false;
+        }
+
         return $this->habilitar && $this->isConfigured();
     }
 

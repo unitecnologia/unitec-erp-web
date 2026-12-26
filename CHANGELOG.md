@@ -1,5 +1,19 @@
 # Changelog — Unitec ERP
 
+## 6.4.1.302 (oficial — canal `update`)
+
+Base anterior: **6.4.1.301**. A liberação aos clientes permanece no portal.
+
+### Portal do Contador
+
+- Competência da NFC-e passa a usar o `dhEmi` do XML; na ausência, a data fiscal original do ERP. Não usa data de sincronização, `created_at` nem a data do envio.
+- Documento sem data fiscal original deixa de ser enviado, para não cair na competência do dia da transmissão.
+- Cancelamento e regularização de contingência reenviam a mesma chave de acesso, sem duplicar o documento.
+- NFC-e autorizada após contingência vai ao portal como emitida, mesmo com `tpEmis=9` no XML.
+- Originais canceladas por substituição permanecem no histórico e podem ser reenviadas pela chave original.
+- Reenvio relê a NFC-e na hora, com competência, situação e XML atuais.
+- No DEV (`APP_ENV=local`) o envio, o teste e o vínculo com o portal ficam bloqueados. No cliente (`APP_ENV=production`) o parâmetro da empresa continua valendo.
+
 ## 6.4.1.301 (oficial — canal `update`)
 
 Base anterior: **6.4.1.300**. A liberação aos clientes permanece no portal.
