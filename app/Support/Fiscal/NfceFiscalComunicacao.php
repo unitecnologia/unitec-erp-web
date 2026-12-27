@@ -3,6 +3,7 @@
 namespace App\Support\Fiscal;
 
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
+use Unitec\FiscalEngine\Nfce\ScNfceSoapClient;
 
 final class NfceFiscalComunicacao
 {
@@ -44,9 +45,10 @@ final class NfceFiscalComunicacao
     }
 
     /**
-     * Falha antes de a requisição chegar à SEFAZ (DNS, conexão recusada, timeout de conexão, SSL).
-     * Timeout de operação, HTTP de erro ou resposta vazia/inválida NÃO entram: a nota pode ter sido
-     * recebida e a situação é desconhecida até consultar a chave.
+     * Falha antes de a requisição chegar à SEFAZ (DNS, conexão recusada, timeout de conexão, SSL,
+     * corpo da mensagem não enviado por inteiro). Timeout depois do envio completo, HTTP de erro ou
+     * resposta vazia/inválida NÃO entram: a nota pode ter sido recebida e a situação é desconhecida
+     * até consultar a chave.
      */
     public static function naoEnviada(FiscalEngineException $exception): bool
     {
@@ -55,6 +57,10 @@ final class NfceFiscalComunicacao
         }
 
         $message = mb_strtolower($exception->getMessage(), 'UTF-8');
+
+        if (str_contains($message, mb_strtolower(ScNfceSoapClient::MARCADOR_NAO_ENVIADA, 'UTF-8'))) {
+            return true;
+        }
 
         foreach (['ssl_read', 'recv failure', 'connection reset', 'operation timed out'] as $aposEnvio) {
             if (str_contains($message, $aposEnvio)) {

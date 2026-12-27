@@ -18,6 +18,13 @@
     /** Valor pintado pelo sistema (atalho, desconto automático, rebalance); some ao digitar. */
     /** @type {Record<number, number>} */
     const payAutoValues = Object.create(null);
+    /** Ordem da última digitação em cada finalizadora. */
+    /** @type {Record<number, number>} */
+    const payDigitadoEm = Object.create(null);
+    let payDigitacaoSeq = 0;
+    /** Atalho de forma sem resposta: o que for digitado após a tecla vence a resposta. */
+    /** @type {{ sessao: string|null, marca: number, pendentes: number }|null} */
+    let payAtalho = null;
     /** @type {number|null} */
     let lastRebalanceTotal = null;
     /** Abertura do F7 (data-erp-pdv-fin-sessao) dona da memória acima. */
@@ -34,6 +41,10 @@
         Object.keys(payAutoValues).forEach((k) => {
             delete payAutoValues[k];
         });
+        Object.keys(payDigitadoEm).forEach((k) => {
+            delete payDigitadoEm[k];
+        });
+        payAtalho = null;
         lastRebalanceTotal = null;
     }
 
@@ -246,6 +257,25 @@
         }
 
         return Math.abs(parseMoney(el?.value) - payAutoValues[index]) < 0.005;
+    }
+
+    /**
+     * Operador digitou nesta finalizadora depois da tecla de um atalho ainda sem resposta?
+     * Crédito do cliente fica de fora: é limitado ao saldo e vale o valor do servidor.
+     */
+    function digitadoDuranteAtalho(index) {
+        ensurePaySessao();
+        if (! payAtalho || index < 0
+            || ! Object.prototype.hasOwnProperty.call(payDigitadoEm, index)) {
+            return false;
+        }
+
+        const row = document.getElementById('erp-pdv-finalizar-row-' + index);
+        if (row?.getAttribute?.('data-icone') === 'voucher') {
+            return false;
+        }
+
+        return payDigitadoEm[index] > payAtalho.marca;
     }
 
     function isPayManual(el, index) {
@@ -866,7 +896,10 @@
 
         if (payIndex != null && payIndex >= 0 && payValorBr != null && payValorBr !== '') {
             // Atalho / desconto automático: força o valor líquido (sem gerar troco indevido).
-            paintPagamentoValor(Number(payIndex), parseMoney(payValorBr), { force: true });
+            // Digitado após a tecla do atalho: mantém o valor do operador (troco/parcial).
+            if (! digitadoDuranteAtalho(Number(payIndex))) {
+                paintPagamentoValor(Number(payIndex), parseMoney(payValorBr), { force: true });
+            }
             lastRebalanceTotal = computeTotalLiquido(root);
             updateTotaisUi(root, lastRebalanceTotal);
             return;
@@ -936,10 +969,38 @@
         }
 
         const idx = Number(index);
-        if (Number.isInteger(idx) && idx >= 0) {
+        if (Number.isInteger(idx) && idx >= 0 && ! digitadoDuranteAtalho(idx)) {
             paintPagamentoValor(idx, 0, { force: true });
         }
     };
+
+    /**
+     * Tecla de forma de pagamento pressionada. Devolve o F7 dono da marca
+     * (passar para erpPdvAtalhoPagamentoConcluido).
+     */
+    global.erpPdvAtalhoPagamentoIniciado = function () {
+        ensurePaySessao();
+        if (payAtalho && payAtalho.sessao === paySessao) {
+            payAtalho.pendentes++;
+        } else {
+            payAtalho = { sessao: paySessao, marca: payDigitacaoSeq, pendentes: 1 };
+        }
+
+        return paySessao;
+    };
+
+    global.erpPdvAtalhoPagamentoConcluido = function (sessao) {
+        if (! payAtalho || payAtalho.sessao !== sessao) {
+            return;
+        }
+
+        payAtalho.pendentes--;
+        if (payAtalho.pendentes <= 0) {
+            payAtalho = null;
+        }
+    };
+
+    global.erpPdvDigitadoDuranteAtalho = digitadoDuranteAtalho;
 
     global.erpPdvMarkPayAuto = markPayAuto;
     global.erpPdvMarkPayManual = markPayManual;
@@ -1019,6 +1080,7 @@
             if (isPagamentoValorInput(el)) {
                 const index = indexFromPagamentoInput(el);
                 ensurePaySessao();
+                payDigitadoEm[index] = ++payDigitacaoSeq;
                 payTypedValues[index] = String(el.value || '');
                 markPayManual(index);
                 // Sem sync Livewire a cada tecla: commit no blur (wire:model.blur + máscara).

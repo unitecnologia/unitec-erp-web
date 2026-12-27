@@ -144,8 +144,9 @@ const ERP_PDV_CTRL_SHORTCUTS = {
     r: ['openReceberModal'],
     l: ['openBuscaPrecoModal'],
     t: ['moduleStubTef'],
-    i: ['openReimprimirNfceModal'],
-    p: ['openReimprimirModal'],
+    // Reimpressão rápida: mesma tela do Ctrl+O, com o Enter já em NFC-e (Ctrl+I) ou Pedido (Ctrl+P).
+    i: ['openConsultaVendaModal', 'nfce'],
+    p: ['openConsultaVendaModal', 'pedido'],
     o: ['openConsultaVendaModal'],
     s: ['moduleStubMesa', 'Imprimir Pedido'],
     n: ['moduleStubMesa', 'Abrir Mesa'],
@@ -310,6 +311,7 @@ function bindErpPdvLivewireEvents() {
     });
 
     window.Livewire.on('erp-pdv-focus-finalizar-cliente', () => {
+        window.erpPdvFinClienteHoldRestore = false;
         focusPdvFinalizarCliente();
     });
 
@@ -609,18 +611,6 @@ function bindErpPdvLivewireEvents() {
         }, 50);
     });
 
-    window.Livewire.on('erp-pdv-focus-reimprimir', () => {
-        window.setTimeout(() => {
-            document.getElementById('erp-pdv-reimprimir-search')?.focus();
-        }, 50);
-    });
-
-    window.Livewire.on('erp-pdv-focus-reimprimir-nfce', () => {
-        window.setTimeout(() => {
-            document.getElementById('erp-pdv-reimprimir-nfce-search')?.focus();
-        }, 50);
-    });
-
     window.Livewire.on('erp-pdv-focus-consulta-venda', () => {
         window.setTimeout(() => {
             document.getElementById('erp-pdv-consulta-venda-search')?.focus();
@@ -852,8 +842,36 @@ function bindErpPdvLivewireEvents() {
     });
 
     window.Livewire.on('erp-pdv-overlay-closed', () => {
+        window.erpPdvFinClienteHoldRestore = false;
+
+        // F7 ainda aberto: o Livewire devolve o foco ao cliente ou ao pagamento.
+        if (document.getElementById('erp-pdv-finalizar-title')) {
+            return;
+        }
+
         focusPdvSearchField();
     });
+
+    window.Livewire.on('erp-pdv-finalizar-cadastro-cliente-opened', () => {
+        window.erpPdvFinClienteHoldRestore = true;
+        window.setTimeout(() => {
+            document.getElementById('erp-pdv-finalizar-cadastro-sim')?.focus();
+        }, 50);
+    });
+
+    window.Livewire.on('erp-pdv-nfe-request-close', () => {
+        requestPdvNfeOverlayClose();
+    });
+}
+
+function requestPdvNfeOverlayClose() {
+    const iframe = document.querySelector('[data-erp-pdv-overlay-type="nfe"] iframe[data-erp-pdv-overlay-iframe], [data-erp-pdv-overlay-type="nfe"] iframe.erp-pdv-overlay__iframe');
+
+    try {
+        iframe?.contentWindow?.postMessage({ type: 'erp-pdv-nfe-request-close' }, '*');
+    } catch (_) {
+        // ignore
+    }
 }
 
 function getPdvProductOverlayHost() {
@@ -982,6 +1000,7 @@ window.addEventListener('message', (event) => {
 
     component.call('closeProductOverlay');
     component.call('closePersonOverlay');
+    component.call('closeNfeOverlay');
 });
 
 /**
@@ -1045,6 +1064,7 @@ function initErpPdv() {
     bindPdvFiscalTransmitTriggers();
     bindPdvClickGuard();
     bindPdvLaunchStepBack();
+    bindPdvLaunchQtdEnter();
     bindPdvSearchFocusTrap();
     bindPdvPersonOverlayHeight();
 
@@ -1592,6 +1612,101 @@ function bindPdvLaunchStepBack() {
             component.call('voltarPdvLaunchPara', 'qtd');
         }
     }, true);
+}
+
+/** Mesmo parse do ErpMoney::parseBr ("1.234,5" ou "1.5"). */
+function parsePdvLaunchNumero(raw) {
+    const valor = String(raw ?? '').trim();
+
+    if (valor === '') {
+        return 0;
+    }
+
+    const numero = ! valor.includes(',') && /^[+-]?(\d+\.?\d*|\.\d+)$/.test(valor)
+        ? Number(valor)
+        : Number(valor.replace(/\./g, '').replace(',', '.'));
+
+    return Number.isFinite(numero) ? numero : 0;
+}
+
+/** Subtotal Qtde × Preço sem round-trip (a Qtde não usa wire:model.live). */
+function atualizarPdvLaunchSubtotal() {
+    const alvo = document.getElementById('erp-pdv-launch-subtotal');
+
+    if (! alvo) {
+        return;
+    }
+
+    const qtd = Math.max(0, parsePdvLaunchNumero(document.getElementById('erp-pdv-launch-qtd')?.value));
+    const preco = parsePdvLaunchNumero(document.getElementById('erp-pdv-launch-preco')?.value);
+    const total = Math.round((qtd * preco + Number.EPSILON) * 100) / 100;
+
+    alvo.textContent = total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/**
+ * Enter na Qtde: passa destaque e foco ao Preço na hora, quando o servidor marcou
+ * data-erp-pdv-launch-foco-local="1" (preço não depende da quantidade).
+ * O wire:keydown.enter continua gravando a quantidade; por isso só preventDefault.
+ */
+function bindPdvLaunchQtdEnter() {
+    if (window.__erpPdvLaunchQtdEnterBound) {
+        return;
+    }
+
+    window.__erpPdvLaunchQtdEnterBound = true;
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.isComposing) {
+            return;
+        }
+
+        const qtdInput = event.target;
+
+        if (! (qtdInput instanceof HTMLInputElement) || qtdInput.id !== 'erp-pdv-launch-qtd') {
+            return;
+        }
+
+        qtdInput.dataset.erpPdvLaunchLocal = '0';
+
+        const qtdBox = qtdInput.closest('.erp-pdv__total-box');
+        const precoInput = document.getElementById('erp-pdv-launch-preco');
+        const precoBox = precoInput?.closest('.erp-pdv__total-box');
+
+        if (
+            ! qtdBox
+            || ! precoInput
+            || ! precoBox
+            || qtdInput.dataset.erpPdvLaunchFocoLocal !== '1'
+            || ! qtdBox.classList.contains('erp-pdv__total-box--active')
+            || parsePdvLaunchNumero(qtdInput.value) <= 0
+        ) {
+            return;
+        }
+
+        event.preventDefault();
+        qtdInput.dataset.erpPdvLaunchLocal = '1';
+        qtdBox.classList.remove('erp-pdv__total-box--active');
+        precoBox.classList.add('erp-pdv__total-box--active');
+        qtdInput.setAttribute('readonly', 'readonly');
+        atualizarPdvLaunchSubtotal();
+        window.__erpPdvForceSearchFocusUntil = 0;
+        precoInput.removeAttribute('readonly');
+
+        try {
+            precoInput.focus({ preventScroll: true });
+        } catch (_) {
+            precoInput.focus();
+        }
+
+        precoInput.select?.();
+    }, true);
+
+    document.addEventListener('input', (event) => {
+        if (event.target instanceof HTMLInputElement && event.target.id === 'erp-pdv-launch-qtd') {
+            atualizarPdvLaunchSubtotal();
+        }
+    });
 }
 
 function isPdvScrollbarClick(event, scrollEl) {
@@ -2418,8 +2533,11 @@ function syncPdvHotPathChrome() {
         }
     }
 
-    const foto = meta.getAttribute('data-preview-foto');
+    const foto = meta.getAttribute('data-preview-foto') || '';
     const photoWrap = document.querySelector('[data-erp-pdv-product-photo]');
+    // Só remove quando o hot path trocou para produto sem foto (não encontrado/delegado não mudam o meta).
+    const trocouParaSemFoto = foto === '' && pdvHotPathFotoAplicada !== null && pdvHotPathFotoAplicada !== '';
+    pdvHotPathFotoAplicada = foto;
     if (photoWrap && foto) {
         let img = photoWrap.querySelector('img');
         if (! img) {
@@ -2429,8 +2547,12 @@ function syncPdvHotPathChrome() {
             photoWrap.appendChild(img);
         }
         img.src = foto;
+    } else if (photoWrap && trocouParaSemFoto) {
+        photoWrap.querySelector('img')?.remove();
     }
 }
+
+let pdvHotPathFotoAplicada = null;
 
 function clearPdvFlashLancamentoLocal() {
     const component = findPdvHotPathComponent() || findPdvLivewireComponent();
@@ -3673,10 +3795,24 @@ function dispatchPdvFinalizarAtalho(component, tecla) {
         }
     };
 
-    return pdvEnfileirarFinalizar(sessaoTecla, () => Promise
+    // Digitação a partir desta tecla vence a resposta do atalho (valor e seleção do campo).
+    const marcaAtalho = typeof window.erpPdvAtalhoPagamentoIniciado === 'function'
+        ? window.erpPdvAtalhoPagamentoIniciado()
+        : undefined;
+
+    const fila = pdvEnfileirarFinalizar(sessaoTecla, () => Promise
         .resolve(executarPdvFinalizarAtalho(component, tecla, sessaoTecla, concluir))
         .catch(() => null)
         .finally(concluir));
+
+    if (marcaAtalho !== undefined) {
+        // O foco pós-atalho roda dois quadros após a resposta; a marca só sai depois dele.
+        fila.then(() => window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+            window.erpPdvAtalhoPagamentoConcluido?.(marcaAtalho);
+        })));
+    }
+
+    return fila;
 }
 
 function executarPdvFinalizarAtalho(component, tecla, sessaoTecla, concluir) {
@@ -3806,6 +3942,10 @@ function tryDispatchPdvCtrlShortcut(event) {
         return true;
     }
 
+    if (modalLocked && dispatchPdvConsultaVendaCtrl(event, letter)) {
+        return true;
+    }
+
     if (modalLocked) {
         if (letter && ERP_PDV_CTRL_SHORTCUTS[letter]) {
             event.preventDefault();
@@ -3846,6 +3986,28 @@ function tryDispatchPdvCtrlShortcut(event) {
     event.stopImmediatePropagation();
     component.call(...callArgs);
     event.__erpPdvCtrlHandled = true;
+
+    return true;
+}
+
+/** Dentro do Ctrl+O: Ctrl+P Pedido, Ctrl+I NFC-e, Ctrl+E NF-e da venda marcada. */
+const ERP_PDV_CONSULTA_VENDA_CTRL = {
+    p: 'imprimirPedidoConsultaVenda',
+    i: 'imprimirNfceConsultaVenda',
+    e: 'imprimirNfeConsultaVenda',
+};
+
+function dispatchPdvConsultaVendaCtrl(event, letter) {
+    const method = ERP_PDV_CONSULTA_VENDA_CTRL[letter];
+
+    if (! method || ! document.getElementById('erp-pdv-consulta-venda-search')) {
+        return false;
+    }
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    event.__erpPdvCtrlHandled = true;
+    getErpPdvComponent()?.call(method);
 
     return true;
 }
@@ -4090,6 +4252,12 @@ function handlePdvKeydown(event) {
                 event.preventDefault();
 
                 if (closePdvProductOverlay()) {
+                    return;
+                }
+
+                if (document.querySelector('[data-erp-pdv-overlay-type="nfe"]')) {
+                    requestPdvNfeOverlayClose();
+
                     return;
                 }
 
@@ -5215,6 +5383,59 @@ function handlePdvModalKeydown(event, component, isFormModal) {
 
         return true;
     }
+    const finalizarCadastroConfirm = document.getElementById('erp-pdv-finalizar-cadastro-title');
+
+    if (finalizarCadastroConfirm) {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            const active = document.activeElement;
+
+            if (active?.id === 'erp-pdv-finalizar-cadastro-nao') {
+                component.call('cancelarCadastrarClienteFinalizar');
+            } else {
+                component.call('confirmarCadastrarClienteFinalizar');
+            }
+
+            return true;
+        }
+
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            component.call('cancelarCadastrarClienteFinalizar');
+
+            return true;
+        }
+
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            const sim = document.getElementById('erp-pdv-finalizar-cadastro-sim');
+            const nao = document.getElementById('erp-pdv-finalizar-cadastro-nao');
+
+            if (document.activeElement === nao) {
+                sim?.focus();
+            } else {
+                nao?.focus();
+            }
+
+            return true;
+        }
+
+        if (event.key.toLowerCase() === 's' && ! event.ctrlKey && ! event.altKey && ! event.metaKey) {
+            event.preventDefault();
+            component.call('confirmarCadastrarClienteFinalizar');
+
+            return true;
+        }
+
+        if (event.key.toLowerCase() === 'n' && ! event.ctrlKey && ! event.altKey && ! event.metaKey) {
+            event.preventDefault();
+            component.call('cancelarCadastrarClienteFinalizar');
+
+            return true;
+        }
+
+        return true;
+    }
     const finalizarSairConfirm = document.getElementById('erp-pdv-finalizar-sair-title');
 
     if (finalizarSairConfirm) {
@@ -5798,52 +6019,6 @@ function handlePdvListModalKeydown(event, component) {
         return false;
     }
 
-    const reimprimirSearch = document.getElementById('erp-pdv-reimprimir-search');
-
-    if (reimprimirSearch) {
-        const reimprimirFocused = document.activeElement?.id === 'erp-pdv-reimprimir-search';
-
-        if (reimprimirFocused && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-            event.preventDefault();
-            component.call('moveReimprimirSelection', event.key === 'ArrowDown' ? 1 : -1);
-            scrollPdvModalRowIntoView('erp-pdv-reimprimir-row-');
-
-            return true;
-        }
-
-        if (event.key === 'Enter') {
-            event.preventDefault();
-            component.call('confirmReimprimir');
-
-            return true;
-        }
-
-        return false;
-    }
-
-    const reimprimirNfceSearch = document.getElementById('erp-pdv-reimprimir-nfce-search');
-
-    if (reimprimirNfceSearch) {
-        const reimprimirNfceFocused = document.activeElement?.id === 'erp-pdv-reimprimir-nfce-search';
-
-        if (reimprimirNfceFocused && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-            event.preventDefault();
-            component.call('moveReimprimirNfceSelection', event.key === 'ArrowDown' ? 1 : -1);
-            scrollPdvModalRowIntoView('erp-pdv-reimprimir-nfce-row-');
-
-            return true;
-        }
-
-        if (event.key === 'Enter') {
-            event.preventDefault();
-            component.call('confirmReimprimirNfce');
-
-            return true;
-        }
-
-        return false;
-    }
-
     const consultaVendaSearch = document.getElementById('erp-pdv-consulta-venda-search');
 
     if (consultaVendaSearch) {
@@ -5864,21 +6039,15 @@ function handlePdvListModalKeydown(event, component) {
             return true;
         }
 
-        if (consultaFocused && event.key === ' ') {
-            event.preventDefault();
-            component.call('toggleMarkCurrentConsultaVendaRow');
-
-            return true;
-        }
-
-        if (event.key === 'Enter') {
+        // Espaço e Delete no campo de pesquisa digitam/apagam normalmente.
+        if (event.key === 'Enter' && document.activeElement?.tagName !== 'BUTTON') {
             event.preventDefault();
             component.call('imprimirConsultaVenda');
 
             return true;
         }
 
-        if (event.key === 'Delete') {
+        if (event.key === 'F6' || (event.key === 'Delete' && ! consultaFocused)) {
             event.preventDefault();
             component.call('requestEstornarConsultaVenda');
 
@@ -6465,6 +6634,11 @@ function focusPdvLaunchField(field) {
         // Blade @readonly + erp-no-browser-hints colocam readonly.
         input.removeAttribute('readonly');
 
+        // Enter local na Qtde já focou o Preço: select() apagaria o que o operador digitou.
+        if (field === 'preco' && document.activeElement === input) {
+            return;
+        }
+
         try {
             input.focus({ preventScroll: true });
         } catch (_) {
@@ -6792,6 +6966,14 @@ function focusPdvFinalizarPagamento(index, valor = null) {
         const input = document.getElementById(`erp-pdv-finalizar-valor-${index}`);
 
         if (! input) {
+            return;
+        }
+
+        // Digitado após a tecla do atalho: não repinta nem seleciona (troco/parcial do operador).
+        // Janela da forma (TEF, canhoto, parcelas, PIX) segue com o valor do servidor.
+        if (window.erpPdvDigitadoDuranteAtalho?.(index) && ! isPdvFinalizarNestedOverlayOpen()) {
+            window.erpPdvMarkPayManual?.(index);
+
             return;
         }
 

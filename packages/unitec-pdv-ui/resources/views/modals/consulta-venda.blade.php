@@ -1,13 +1,23 @@
 @if ($this->activeModal === 'consulta_venda')
-    <div class="erp-pdv-modal" role="dialog" aria-label="Consulta de venda" wire:keydown.escape="cancelConsultaVenda">
+    @php
+        $consultaDocs = $this->consultaVendaDetalhe['documentos'] ?? null;
+        $consultaAcao = $this->consultaVendaAcaoPadrao ?? 'documento';
+        $consultaAcaoPrimaria = $consultaAcao === 'documento' ? ($consultaDocs['principal'] ?? null) : $consultaAcao;
+        $consultaBotoes = [
+            'pedido' => ['metodo' => 'imprimirPedidoConsultaVenda', 'label' => 'Pedido', 'kbd' => 'Ctrl+P'],
+            'nfce' => ['metodo' => 'imprimirNfceConsultaVenda', 'label' => 'NFC-e', 'kbd' => 'Ctrl+I'],
+            'nfe' => ['metodo' => 'imprimirNfeConsultaVenda', 'label' => 'NF-e', 'kbd' => 'Ctrl+E'],
+        ];
+    @endphp
+    <div class="erp-pdv-modal" role="dialog" aria-label="Consulta, reimpressão e estorno de venda" wire:keydown.escape="cancelConsultaVenda">
         <div class="erp-pdv-modal__backdrop" wire:click="cancelConsultaVenda"></div>
         <div class="erp-pdv-modal__window erp-pdv-modal__window--wide erp-pdv-modal__window--consulta-venda">
             <header class="erp-pdv-modal__header">
-                <h2>Ctrl+O — Consulta / Estorno de Venda</h2>
+                <h2>Ctrl+O — Consulta / Reimpressão / Estorno</h2>
             </header>
             <div class="erp-pdv-modal__body erp-pdv-consulta-venda">
                 <div class="erp-pdv-consulta-venda__list">
-                    <label class="erp-pdv-modal__label" for="erp-pdv-consulta-venda-search">Número ou vendedor</label>
+                    <label class="erp-pdv-modal__label" for="erp-pdv-consulta-venda-search">Número da venda, NFC-e ou vendedor</label>
                     <input
                         id="erp-pdv-consulta-venda-search"
                         type="text"
@@ -21,6 +31,7 @@
                             <colgroup>
                                 <col class="erp-pdv-consulta-venda__col-flag">
                                 <col class="erp-pdv-consulta-venda__col-numero">
+                                <col class="erp-pdv-consulta-venda__col-documento">
                                 <col class="erp-pdv-consulta-venda__col-forma">
                                 <col class="erp-pdv-consulta-venda__col-total">
                             </colgroup>
@@ -28,6 +39,7 @@
                                 <tr>
                                     <th class="erp-pdv__grid-col-flag" aria-label="Marcar"></th>
                                     <th>Número</th>
+                                    <th>Documento</th>
                                     <th class="erp-pdv-consulta-venda__col-forma-header">FORMA DE PAGAMENTO</th>
                                     <th class="erp-pdv-consulta-venda__cell-total">Total</th>
                                 </tr>
@@ -57,6 +69,7 @@
                                             </span>
                                         </td>
                                         <td class="erp-pdv-consulta-venda__cell-numero">{{ $row['numero'] ?? '—' }}</td>
+                                        <td class="erp-pdv-consulta-venda__cell-documento" title="{{ $row['documento'] ?? '' }}">{{ $row['documento'] ?? '—' }}</td>
                                         <td class="erp-pdv-consulta-venda__cell-forma" title="{{ $row['forma'] ?? '—' }}">{{ $row['forma'] ?? '—' }}</td>
                                         <td class="erp-pdv-consulta-venda__cell-total">
                                             <div class="erp-pdv-consulta-venda__total-line">
@@ -67,7 +80,7 @@
                                     </tr>
                                 @empty
                                     <tr class="erp-pdv__grid-empty">
-                                        <td colspan="4">Nenhuma venda neste caixa.</td>
+                                        <td colspan="5">Nenhuma venda neste caixa.</td>
                                     </tr>
                                 @endforelse
                             </tbody>
@@ -84,6 +97,23 @@
                             <span>Cliente: {{ $this->consultaVendaDetalhe['cliente'] ?? '—' }}</span>
                             <span>Total: R$ {{ $this->consultaVendaDetalhe['total'] ?? '0,00' }}</span>
                         </p>
+
+                        @if ($consultaDocs)
+                            <ul class="erp-pdv-consulta-venda__docs" aria-label="Documentos da venda">
+                                @foreach (['nfe', 'nfce', 'pedido'] as $tipoDoc)
+                                    @continue(! ($consultaDocs[$tipoDoc]['existe'] ?? false))
+                                    <li @class([
+                                        'erp-pdv-consulta-venda__doc',
+                                        'erp-pdv-consulta-venda__doc--bloqueado' => ! ($consultaDocs[$tipoDoc]['disponivel'] ?? false),
+                                    ])>
+                                        <strong>{{ $consultaDocs[$tipoDoc]['rotulo'] ?? '' }}</strong>
+                                        @if (filled($consultaDocs[$tipoDoc]['motivo'] ?? null))
+                                            <small>{{ $consultaDocs[$tipoDoc]['motivo'] }}</small>
+                                        @endif
+                                    </li>
+                                @endforeach
+                            </ul>
+                        @endif
 
                         <div class="erp-pdv-consulta-venda__section">
                             <strong>Itens</strong>
@@ -126,6 +156,33 @@
                                 </table>
                             </div>
                         @endif
+
+                        <dl class="erp-pdv-consulta-venda__resumo" aria-label="Resumo financeiro da venda">
+                            <div class="erp-pdv-consulta-venda__resumo-item">
+                                <dt>Subtotal</dt>
+                                <dd>R$ {{ $this->consultaVendaDetalhe['subtotal'] ?? '0,00' }}</dd>
+                            </div>
+                            <div class="erp-pdv-consulta-venda__resumo-item erp-pdv-consulta-venda__resumo-item--total">
+                                <dt>Total da venda</dt>
+                                <dd>R$ {{ $this->consultaVendaDetalhe['total'] ?? '0,00' }}</dd>
+                            </div>
+                            <div class="erp-pdv-consulta-venda__resumo-item">
+                                <dt>Acréscimo</dt>
+                                <dd>R$ {{ $this->consultaVendaDetalhe['acrescimo'] ?? '0,00' }}</dd>
+                            </div>
+                            <div class="erp-pdv-consulta-venda__resumo-item">
+                                <dt>Valor recebido</dt>
+                                <dd>{{ filled($this->consultaVendaDetalhe['recebido'] ?? null) ? 'R$ '.$this->consultaVendaDetalhe['recebido'] : '—' }}</dd>
+                            </div>
+                            <div class="erp-pdv-consulta-venda__resumo-item">
+                                <dt>Desconto</dt>
+                                <dd>R$ {{ $this->consultaVendaDetalhe['desconto'] ?? '0,00' }}</dd>
+                            </div>
+                            <div class="erp-pdv-consulta-venda__resumo-item erp-pdv-consulta-venda__resumo-item--troco">
+                                <dt>Troco</dt>
+                                <dd>R$ {{ $this->consultaVendaDetalhe['troco'] ?? '0,00' }}</dd>
+                            </div>
+                        </dl>
                     </div>
                 @else
                     <div class="erp-pdv-consulta-venda__detail erp-pdv-consulta-venda__detail--empty">
@@ -134,8 +191,24 @@
                 @endif
             </div>
             <footer class="erp-pdv-modal__footer">
-                <button type="button" wire:click="imprimirConsultaVenda" class="erp-pdv-modal__btn">Imprimir</button>
-                <button type="button" wire:click="requestEstornarConsultaVenda" class="erp-pdv-modal__btn erp-pdv-modal__btn--danger">Estornar</button>
+                @foreach ($consultaBotoes as $tipoDoc => $botao)
+                    <button
+                        type="button"
+                        wire:click="{{ $botao['metodo'] }}"
+                        @disabled(! ($consultaDocs[$tipoDoc]['disponivel'] ?? false))
+                        title="{{ $consultaDocs[$tipoDoc]['motivo'] ?? ($consultaDocs[$tipoDoc]['rotulo'] ?? '') }}"
+                        @class([
+                            'erp-pdv-modal__btn',
+                            'erp-pdv-modal__btn--primary' => $consultaAcaoPrimaria === $tipoDoc && ($consultaDocs[$tipoDoc]['disponivel'] ?? false),
+                        ])
+                    ><kbd>{{ $botao['kbd'] }}</kbd> {{ $botao['label'] }}</button>
+                @endforeach
+                <button
+                    type="button"
+                    wire:click="requestEstornarConsultaVenda"
+                    @disabled(! $consultaDocs)
+                    class="erp-pdv-modal__btn erp-pdv-modal__btn--danger"
+                ><kbd>F6</kbd> Estornar / Cancelar</button>
                 <button type="button" wire:click="cancelConsultaVenda" class="erp-pdv-modal__btn"><kbd>Esc</kbd> Fechar</button>
             </footer>
         </div>

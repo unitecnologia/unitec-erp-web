@@ -18,6 +18,12 @@ final class ScNfceSoapClient
     private const WSDL_NS_INUTILIZACAO = 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeInutilizacao4';
 
     /**
+     * Anexado à falha de comunicação quando o corpo da requisição não saiu inteiro do PDV:
+     * a SEFAZ não tem como ter processado a mensagem.
+     */
+    public const MARCADOR_NAO_ENVIADA = '(requisição não enviada à SEFAZ)';
+
+    /**
      * @param  int|null  $limiteSegundos  espera total (conexão + resposta); null = 30 s de conexão e 60 s no total
      */
     public function autorizar(
@@ -68,12 +74,16 @@ final class ScNfceSoapClient
         );
     }
 
+    /**
+     * @param  int|null  $limiteSegundos  espera total (conexão + resposta); null = 30 s de conexão e 60 s no total
+     */
     public function consultaProtocolo(
         string $endpoint,
         string $xmlConsSitNfe,
         Certificate $certificate,
         string $cUf,
         string $versaoDados = '4.00',
+        ?int $limiteSegundos = null,
     ): string {
         $payload = XmlHelper::stripXmlDeclaration($xmlConsSitNfe);
         $envelope = $this->buildEnvelope(
@@ -88,6 +98,7 @@ final class ScNfceSoapClient
             $envelope,
             $certificate,
             '"' . ScNfceEndpoints::soapActionConsultaProtocolo() . '"',
+            $limiteSegundos,
         );
     }
 
@@ -230,10 +241,14 @@ final class ScNfceSoapClient
                 }
             }
 
+            $corpoEnviado = $response !== false || self::corpoEnviado($ch, $envelope);
             curl_close($ch);
 
             if ($response === false) {
-                throw new FiscalEngineException('Falha na comunicação com a SEFAZ: ' . self::formatCurlError($error));
+                throw new FiscalEngineException(
+                    'Falha na comunicação com a SEFAZ: ' . self::formatCurlError($error)
+                    . ($corpoEnviado ? '' : ' ' . self::MARCADOR_NAO_ENVIADA)
+                );
             }
 
             if ($httpCode !== 200) {
@@ -245,6 +260,16 @@ final class ScNfceSoapClient
             @unlink($tempCombined);
             @unlink($tempKey);
         }
+    }
+
+    /** Bytes do corpo entregues ao socket; menos que o envelope = mensagem incompleta para a SEFAZ. */
+    private static function corpoEnviado(\CurlHandle $ch, string $envelope): bool
+    {
+        $enviados = defined('CURLINFO_SIZE_UPLOAD_T')
+            ? (int) curl_getinfo($ch, CURLINFO_SIZE_UPLOAD_T)
+            : (int) curl_getinfo($ch, CURLINFO_SIZE_UPLOAD);
+
+        return $enviados >= strlen($envelope);
     }
 
     private static function isSslError(string $error): bool

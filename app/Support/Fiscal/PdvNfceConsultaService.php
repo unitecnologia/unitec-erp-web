@@ -6,6 +6,8 @@ use App\Models\Empresa;
 use App\Models\PdvVendaNfce;
 use App\Models\VendasParametro;
 use App\Support\ContadorCloud\ContadorCloudPortalHookService;
+use Illuminate\Support\Facades\Cache;
+use Throwable;
 use Unitec\FiscalEngine\Certificate\Certificate;
 use Unitec\FiscalEngine\Dto\ConsultarNfceRequest;
 use Unitec\FiscalEngine\Dto\ConsultarNfceResponse;
@@ -60,16 +62,54 @@ final class PdvNfceConsultaService
         return $this->aplicarResultado($nfce, $empresa, $response);
     }
 
+    /**
+     * Antes de imprimir o DANFE de uma emissão normal pendente: consulta a chave original e aplica só
+     * resultado conclusivo. Sem resposta, F5 em andamento ou fora da configuração real, nada muda.
+     */
+    public function recuperarAutorizacaoPendente(PdvVendaNfce $nfce, Empresa $empresa, ?int $limiteSegundos = null): PdvVendaNfce
+    {
+        if ($nfce->simulada || blank($nfce->chave) || $nfce->status !== PdvVendaNfce::STATUS_PENDENTE) {
+            return $nfce;
+        }
+
+        $trava = Cache::lock('erp:fiscal:nfce:'.$nfce->id, VendaFiscalLock::TTL_SEGUNDOS);
+
+        if (! $trava->get()) {
+            return $nfce;
+        }
+
+        try {
+            $nfce->refresh();
+            $parametros = VendasParametro::forEmpresa((int) $empresa->id);
+
+            if ($nfce->status !== PdvVendaNfce::STATUS_PENDENTE || ! $this->payloadBuilder->podeOperarReal($parametros, $empresa)) {
+                return $nfce;
+            }
+
+            $response = $this->consultarChave((string) $nfce->chave, $empresa, $parametros, limiteSegundos: $limiteSegundos);
+
+            return $response->autorizada || $response->cancelada || $response->denegada
+                ? $this->aplicarResultado($nfce, $empresa, $response)
+                : $nfce;
+        } catch (Throwable) {
+            return $nfce;
+        } finally {
+            $trava->release();
+        }
+    }
+
     public function consultarChave(
         string $chave,
         Empresa $empresa,
         VendasParametro $parametros,
         ?Certificate $certificate = null,
+        ?int $limiteSegundos = null,
     ): ConsultarNfceResponse {
         return $this->engine->consultarNfce(new ConsultarNfceRequest(
             certificate: $certificate ?? NfceFiscalCertificateResolver::resolve($empresa, $parametros),
             chave: $chave,
             tpAmb: NfceFiscalCertificateResolver::tpAmb($parametros),
+            limiteSegundos: $limiteSegundos,
         ));
     }
 

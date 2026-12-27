@@ -5,6 +5,7 @@ namespace App\Filament\Gestor\Pages\Auth;
 use App\Filament\Pages\Auth\Login as ErpLogin;
 use App\Models\Empresa;
 use App\Support\Erp\RequestOrigin;
+use App\Support\Gestor\GestorMultiEmpresaService;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Support\Enums\Width;
@@ -17,6 +18,8 @@ class GestorLogin extends ErpLogin
 
     public ?string $deviceLimitError = null;
 
+    public ?string $hubReturnUrl = null;
+
     public function mount(): void
     {
         if (Empresa::configuracaoInicialPendente()) {
@@ -24,6 +27,8 @@ class GestorLogin extends ErpLogin
 
             return;
         }
+
+        $this->hubReturnUrl = app(GestorMultiEmpresaService::class)->capturarHubReturnDaRequest();
 
         $flash = session()->pull('device_limit_error');
         $this->deviceLimitError = filled($flash) ? (string) $flash : null;

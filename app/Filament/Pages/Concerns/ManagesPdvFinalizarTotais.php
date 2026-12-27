@@ -2,11 +2,14 @@
 
 namespace App\Filament\Pages\Concerns;
 
+use App\Models\Empresa;
 use App\Models\PdvVenda;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\Nfce\NfceImpressaoFiscal;
 use App\Support\Erp\Pdv\FormaPagamentoDescontoAutomatico;
 use App\Support\Erp\Pdv\PdvNfceCupomPrinter;
+use App\Support\Fiscal\PdvNfceConsultaService;
+use App\Support\Fiscal\PdvNfceEmissionService;
 
 trait ManagesPdvFinalizarTotais
 {
@@ -281,12 +284,53 @@ trait ManagesPdvFinalizarTotais
             return;
         }
 
+        $pagamento = $this->finalizarPagamentos[$index];
+        $dinheiro = FormaPagamentoDescontoAutomatico::isDinheiro($pagamento)
+            || str_contains(mb_strtoupper((string) ($pagamento['forma'] ?? ''), 'UTF-8'), 'DINHEIRO');
+
+        $descontoAntes = [
+            $this->finalizarDescontoAutomaticoAtivo,
+            $this->finalizarForm['desconto_venda'] ?? null,
+            $this->finalizarForm['desconto_venda_pct'] ?? null,
+        ];
+
         $this->aplicarDescontoAutomaticoDaForma($index, false);
         $liquido = $this->finalizarTotalVendaValor();
-        $pagamentos = $this->finalizarPagamentos;
-        $pagamentos[$index]['valor'] = ErpMoney::formatBr($liquido);
-        $this->finalizarPagamentos = $pagamentos;
-        $this->syncDescontoFinalizarNoDom($index, $pagamentos[$index]['valor']);
+
+        // Sem troco fora do dinheiro: a finalizadora fica no total líquido.
+        if (! $dinheiro) {
+            $pagamentos = $this->finalizarPagamentos;
+            $pagamentos[$index]['valor'] = ErpMoney::formatBr($liquido);
+            $this->finalizarPagamentos = $pagamentos;
+            $this->syncDescontoFinalizarNoDom($index, $pagamentos[$index]['valor']);
+
+            return;
+        }
+
+        // Dinheiro: o valor digitado é o recebido (troco) e só vira o líquido quando é exatamente
+        // o total (bruto ou já líquido) com % automático aplicado.
+        if ($this->finalizarDescontoAutomaticoAtivo) {
+            $bruto = round($liquido + ErpMoney::parseBr((string) ($this->finalizarForm['desconto_venda'] ?? '0')), 2);
+
+            if (abs($valorDigitado - $totalAntes) <= 0.009 || abs($valorDigitado - $bruto) <= 0.009) {
+                $pagamentos = $this->finalizarPagamentos;
+                $pagamentos[$index]['valor'] = ErpMoney::formatBr($liquido);
+                $this->finalizarPagamentos = $pagamentos;
+                $this->syncDescontoFinalizarNoDom($index, $pagamentos[$index]['valor']);
+
+                return;
+            }
+        }
+
+        $descontoDepois = [
+            $this->finalizarDescontoAutomaticoAtivo,
+            $this->finalizarForm['desconto_venda'] ?? null,
+            $this->finalizarForm['desconto_venda_pct'] ?? null,
+        ];
+
+        if ($descontoDepois !== $descontoAntes) {
+            $this->syncDescontoFinalizarNoDom();
+        }
     }
 
     /**
@@ -438,13 +482,20 @@ trait ManagesPdvFinalizarTotais
     {
         $venda = PdvVenda::query()->find($vendaId);
 
-        if (PdvNfceCupomPrinter::imprimeComoNfce($venda)) {
+        // Venda fiscal com NFC-e real só imprime o DANFE (ou o motivo do bloqueio), nunca o Pedido no lugar.
+        if (PdvNfceCupomPrinter::imprimeComoNfce($venda)
+            || ($venda?->fiscal && $venda->nfce !== null && ! $venda->nfce->simulada)) {
             $this->imprimirNfceCupomPosVenda($vendaId, $copias ?? $this->pdvConfig()->viasImpressao());
 
             return;
         }
 
-        $copias ??= $this->pdvConfig()->viasPedido();
+        $this->imprimirPedidoPosVenda($vendaId, $copias ?? $this->pdvConfig()->viasPedido());
+    }
+
+    /** Pedido (DAV, não fiscal) explícito: nunca decide sozinho entre NFC-e e Pedido. */
+    protected function imprimirPedidoPosVenda(int $vendaId, int $copias): void
+    {
         $url = route('erp.reports.pdv-cupom', ['venda' => $vendaId, 'auto' => 1]);
         $payload = json_encode(
             PdvNfceCupomPrinter::printPayload($url, $copias, $vendaId),
@@ -462,6 +513,15 @@ trait ManagesPdvFinalizarTotais
     protected function imprimirNfceCupomPosVenda(int $vendaId, int $copias = 1): void
     {
         $venda = PdvVenda::query()->with('nfce')->find($vendaId);
+
+        if ($venda?->nfce !== null && NfceImpressaoFiscal::emissaoNormalPendente($venda->nfce)
+            && ($empresa = Empresa::query()->find($venda->nfce->empresa_id)) !== null) {
+            $venda->setRelation('nfce', (new PdvNfceConsultaService())->recuperarAutorizacaoPendente(
+                $venda->nfce,
+                $empresa,
+                PdvNfceEmissionService::LIMITE_CONSULTA_PDV_SEGUNDOS,
+            ));
+        }
 
         if ($venda && ($bloqueio = NfceImpressaoFiscal::motivoBloqueio($venda->nfce)) !== null) {
             $this->notifyPdvError('Impressão fiscal bloqueada.', $bloqueio);

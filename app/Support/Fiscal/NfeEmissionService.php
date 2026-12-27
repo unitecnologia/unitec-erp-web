@@ -37,6 +37,12 @@ final class NfeEmissionService
             }
         }
 
+        $motivoPdv = app(\App\Support\Erp\Nfe\NfePdvVendaService::class)->motivoTotalDivergenteDaVenda($nfe);
+
+        if ($motivoPdv !== null) {
+            throw new FiscalEngineException($motivoPdv);
+        }
+
         $vendaId = (int) ($nfe->venda_id ?? 0);
 
         if ($vendaId <= 0) {
@@ -86,6 +92,16 @@ final class NfeEmissionService
         FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_ASSINAR);
 
         $prepared = $this->engine->prepararNfeAssinada($request);
+
+        // PDV: grava a chave antes da SEFAZ para consultar a situação se o retorno for incerto.
+        if ((bool) ($nfe->origem_pdv ?? false)) {
+            $nfe->update([
+                'chave' => $prepared['chave'],
+                'cnf' => str_pad((string) $request->ide->cNf, 8, '0', STR_PAD_LEFT),
+                'xml' => $prepared['nfeXml'],
+            ]);
+            $nfe->refresh();
+        }
 
         FiscalTransmitProgress::report($onProgress, FiscalTransmitProgress::STEP_SEFAZ);
 

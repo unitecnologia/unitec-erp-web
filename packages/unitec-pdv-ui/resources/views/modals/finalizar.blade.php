@@ -3,6 +3,7 @@
         $finalizarBackdropAction = match (true) {
             $this->finalizarConfirmSair => 'cancelCloseFinalizar',
             $this->finalizarConfirmImprimir => 'cancelFinalizarImprimir',
+            $this->finalizarConfirmCadastrarCliente => 'cancelarCadastrarClienteFinalizar',
             $this->finalizarSuperTefConfirmNovaCobranca => 'voltarConfirmacaoNovaCobrancaSuperTef',
             $this->finalizarSuperTefResolverAberta => 'voltarResolverPagamentoAnteriorSuperTef',
             default => 'requestCloseFinalizar',
@@ -1162,6 +1163,35 @@
                                 wire:click="confirmFinalizarImprimir(false)"
                                 class="erp-pdv-modal__btn erp-pdv-modal__btn--primary"
                                 id="erp-pdv-finalizar-imprimir-nao"
+                            >Não</button>
+                        </footer>
+                    </div>
+                </div>
+            @endif
+
+            @if ($this->finalizarConfirmCadastrarCliente)
+                <div class="erp-pdv-finalizar__confirm" role="dialog" aria-labelledby="erp-pdv-finalizar-cadastro-title">
+                    <div class="erp-pdv-finalizar__confirm-window erp-pdv-modal__window erp-pdv-modal__window--small">
+                        <header class="erp-pdv-modal__header">
+                            <h2 id="erp-pdv-finalizar-cadastro-title">Cliente</h2>
+                        </header>
+                        <div class="erp-pdv-modal__body">
+                            <p class="erp-pdv-modal__confirm-text">
+                                Cliente não encontrado. Deseja cadastrá-lo agora?
+                            </p>
+                        </div>
+                        <footer class="erp-pdv-modal__footer">
+                            <button
+                                type="button"
+                                wire:click="confirmarCadastrarClienteFinalizar"
+                                class="erp-pdv-modal__btn erp-pdv-modal__btn--primary"
+                                id="erp-pdv-finalizar-cadastro-sim"
+                            >Sim</button>
+                            <button
+                                type="button"
+                                wire:click="cancelarCadastrarClienteFinalizar"
+                                class="erp-pdv-modal__btn"
+                                id="erp-pdv-finalizar-cadastro-nao"
                             >Não</button>
                         </footer>
                     </div>

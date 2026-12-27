@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'transportadora_id',
     'venda_id',
     'pdv_venda_id',
+    'origem_pdv',
     'devolucao_compra_id',
     'ordem_servico_id',
     'chave',
@@ -340,6 +341,7 @@ class Nfe extends Model
             'peso_b' => 'decimal:3',
             'peso_l' => 'decimal:3',
             'estoque_baixado' => 'boolean',
+            'origem_pdv' => 'boolean',
         ];
     }
 }

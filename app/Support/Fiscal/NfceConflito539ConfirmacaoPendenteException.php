@@ -5,9 +5,9 @@ namespace App\Support\Fiscal;
 use RuntimeException;
 
 /**
- * 539 com chave conflitante fora do prazo de consulta (cStat 526): a SEFAZ não
- * confirma o protocolo via webservice. A UI (F5) pede confirmação manual antes
- * de renumerar a NFC-e pendente.
+ * Conflito de numeração (539, número já usado no ERP, ou chave fora do prazo de consulta / cStat 526):
+ * a NFC-e nunca troca de número sozinha. A UI (F5) mostra o conflito e só renumera com a
+ * confirmação explícita do operador.
  */
 final class NfceConflito539ConfirmacaoPendenteException extends RuntimeException
 {
@@ -21,10 +21,11 @@ final class NfceConflito539ConfirmacaoPendenteException extends RuntimeException
         $chaveTxt = filled($chaveConflitante) ? ' Chave conflitante: '.$chaveConflitante.'.' : '';
 
         parent::__construct(
-            'Rejeição 539: conflito de numeração exige confirmação manual. '.$detalhe
+            'Conflito de numeração: '.$detalhe.'.'
             .$chaveTxt
-            .' Confirme na consulta pública da SEFAZ que a chave citada já está autorizada '
-            .'e que esta venda não possui NFC-e/NF-e autorizada; em seguida use F5 para emitir com novo número.',
+            .' A numeração não foi trocada e nada foi enviado. Confira que a chave citada pertence a outro documento '
+            .'(consulta pública da SEFAZ) e que esta venda não possui NFC-e/NF-e autorizada; só então confirme (F5) '
+            .'para emitir com novo número.',
         );
     }
 }

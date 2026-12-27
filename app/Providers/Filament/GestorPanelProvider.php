@@ -5,8 +5,10 @@ namespace App\Providers\Filament;
 use App\Filament\Gestor\Pages\AprovacoesGestorPage;
 use App\Filament\Gestor\Pages\Auth\GestorLogin;
 use App\Filament\Gestor\Pages\DashboardGestorPage;
+use App\Filament\Gestor\Pages\EmpresasGestorPage;
 use App\Filament\Gestor\Pages\EstoqueGestorPage;
 use App\Filament\Gestor\Pages\FinanceiroGestorPage;
+use App\Filament\Gestor\Pages\HubGestorPage;
 use App\Filament\Gestor\Pages\MaisGestorPage;
 use App\Filament\Gestor\Pages\ProdutosGestorPage;
 use App\Filament\Gestor\Pages\VendasGestorPage;
@@ -53,6 +55,8 @@ class GestorPanelProvider extends PanelProvider
                 MaisGestorPage::class,
                 ProdutosGestorPage::class,
                 AprovacoesGestorPage::class,
+                HubGestorPage::class,
+                EmpresasGestorPage::class,
             ])
             ->widgets([])
             ->assets([

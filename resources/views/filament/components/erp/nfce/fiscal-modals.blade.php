@@ -8,15 +8,16 @@
 
         <div class="erp-lookup-modal__window" role="dialog" aria-modal="true" aria-labelledby="erp-nfce-conflito539-title">
             <div class="erp-lookup-modal__titlebar">
-                <span id="erp-nfce-conflito539-title">Confirmar conflito 539 / 526</span>
+                <span id="erp-nfce-conflito539-title">Conflito de numeração (539)</span>
                 <button type="button" class="erp-lookup-modal__close" wire:click="closeNfceFiscalModal" title="Fechar">✕</button>
             </div>
 
             <div class="erp-lookup-modal__body">
                 <p class="erp-nfce-fiscal-modal__hint">
-                    A SEFAZ indicou duplicidade (539), mas a chave conflitante está fora do prazo de consulta
-                    via webservice (cStat 526 — mais de 6 meses). Confirme no portal público da SEFAZ que
-                    aquela chave já está autorizada e que <strong>esta venda não possui NFC-e/NF-e autorizada</strong>.
+                    O número desta NFC-e já está em uso por outra chave. O sistema <strong>não troca a numeração
+                    sozinho</strong>: nada foi enviado. Antes de confirmar, verifique (na consulta pública da SEFAZ,
+                    se necessário) que a chave conflitante pertence a outro documento e que
+                    <strong>esta venda não possui NFC-e/NF-e autorizada</strong>.
                 </p>
 
                 @if (filled($this->nfceConfirmConflito539Chave))
@@ -48,6 +49,56 @@
                     <span class="erp-pcad-actions__icon erp-pcad-actions__icon--save">✓</span>
                     <span wire:loading.remove wire:target="confirmarConflito539ETransmitir" class="erp-pcad-actions__label"><kbd>F5</kbd> | Confirmar e renumerar</span>
                     <span wire:loading wire:target="confirmarConflito539ETransmitir" class="erp-pcad-actions__label">Transmitindo…</span>
+                </button>
+                <button type="button" wire:click="closeNfceFiscalModal" class="erp-pcad-actions__btn" data-erp-key="Escape">
+                    <span class="erp-pcad-actions__icon erp-pcad-actions__icon--exit">✕</span>
+                    <span class="erp-pcad-actions__label"><kbd>ESC</kbd> | Fechar</span>
+                </button>
+            </div>
+        </div>
+    </div>
+@elseif ($this->nfceFiscalModal === 'regularizarOriginal')
+    <div
+        class="erp-lookup-modal erp-nfce-fiscal-modal"
+        wire:keydown.escape.window="closeNfceFiscalModal"
+        wire:keydown.f5.prevent="confirmarRegularizacaoOriginal"
+    >
+        <div class="erp-lookup-modal__backdrop" wire:click="closeNfceFiscalModal"></div>
+
+        <div class="erp-lookup-modal__window" role="dialog" aria-modal="true" aria-labelledby="erp-nfce-regularizar-original-title">
+            <div class="erp-lookup-modal__titlebar">
+                <span id="erp-nfce-regularizar-original-title">Regularizar NFC-e original substituída</span>
+                <button type="button" class="erp-lookup-modal__close" wire:click="closeNfceFiscalModal" title="Fechar">✕</button>
+            </div>
+
+            <div class="erp-lookup-modal__body">
+                <p class="erp-nfce-fiscal-modal__hint">
+                    Esta contingência substituiu uma NFC-e original enviada sem resposta (registro anterior à
+                    mudança do fluxo). Nada foi cancelado nem inutilizado ainda.
+                </p>
+
+                @if (filled($this->nfceRegularizarOriginalMensagem))
+                    <p class="erp-nfce-fiscal-modal__hint">{{ $this->nfceRegularizarOriginalMensagem }}</p>
+                @endif
+
+                <p class="erp-nfce-fiscal-modal__hint">
+                    Ao confirmar, a situação da original é <strong>consultada de novo na SEFAZ</strong> e só então
+                    o evento é enviado. Fechar mantém a original pendente na aba Contingência.
+                </p>
+            </div>
+
+            <div class="erp-lookup-modal__actions erp-pcad-actions">
+                <button
+                    type="button"
+                    wire:click="confirmarRegularizacaoOriginal"
+                    wire:loading.attr="disabled"
+                    wire:target="confirmarRegularizacaoOriginal"
+                    class="erp-pcad-actions__btn"
+                    data-erp-key="F5"
+                >
+                    <span class="erp-pcad-actions__icon erp-pcad-actions__icon--save">✓</span>
+                    <span wire:loading.remove wire:target="confirmarRegularizacaoOriginal" class="erp-pcad-actions__label"><kbd>F5</kbd> | Confirmar</span>
+                    <span wire:loading wire:target="confirmarRegularizacaoOriginal" class="erp-pcad-actions__label">Enviando…</span>
                 </button>
                 <button type="button" wire:click="closeNfceFiscalModal" class="erp-pcad-actions__btn" data-erp-key="Escape">
                     <span class="erp-pcad-actions__icon erp-pcad-actions__icon--exit">✕</span>

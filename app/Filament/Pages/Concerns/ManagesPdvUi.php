@@ -38,8 +38,6 @@ trait ManagesPdvUi
     use ManagesPdvMesas;
     use ManagesPdvAcessoRapido;
     use ManagesPdvReceber;
-    use ManagesPdvReimprimir;
-    use ManagesPdvReimprimirNfce;
     use ManagesPdvRemoverItens;
     use ManagesPdvSerial;
     use ManagesPdvStatusBarSelects;
@@ -82,6 +80,10 @@ trait ManagesPdvUi
     public bool $overlayPersonOpen = false;
 
     public bool $overlayProductOpen = false;
+
+    public bool $overlayNfeOpen = false;
+
+    public ?int $nfeOverlayPdvVendaId = null;
 
     /** @var array<string, string> */
     public array $sangriaForm = [
@@ -212,13 +214,69 @@ trait ManagesPdvUi
     /** list = consulta no índice; create = cadastro rápido (+ Cadastrar Cliente). */
     public string $personOverlayMode = 'list';
 
+    /** CPF/CNPJ (só dígitos) para preencher o cadastro aberto a partir do F7. */
+    public ?string $personOverlayPrefillCpfCnpj = null;
+
     public function getPersonOverlayUrlProperty(): string
     {
         if ($this->personOverlayMode === 'create') {
-            return PersonResource::getUrl('create') . '?tipo=clientes&orcamento=1&os_embed=1';
+            $url = PersonResource::getUrl('create') . '?tipo=clientes&orcamento=1&os_embed=1';
+            $digits = preg_replace('/\D/', '', (string) ($this->personOverlayPrefillCpfCnpj ?? '')) ?? '';
+
+            if (in_array(strlen($digits), [11, 14], true)) {
+                $url .= '&cpf_cnpj=' . $digits;
+            }
+
+            return $url;
         }
 
         return PersonResource::getUrl('index') . '?pdv=1';
+    }
+
+    public function getNfeOverlayUrlProperty(): string
+    {
+        $pdvVendaId = (int) ($this->nfeOverlayPdvVendaId ?? 0);
+
+        if ($pdvVendaId <= 0) {
+            return '';
+        }
+
+        return \App\Support\Erp\Pdv\PdvNfeModelo55::urlOverlay($pdvVendaId);
+    }
+
+    public function abrirOverlayNfePdv(int $pdvVendaId): void
+    {
+        if ($pdvVendaId <= 0) {
+            return;
+        }
+
+        $this->overlayPersonOpen = false;
+        $this->overlayProductOpen = false;
+        $this->nfeOverlayPdvVendaId = $pdvVendaId;
+        $this->overlayNfeOpen = true;
+        $this->dispatch('erp-pdv-overlay-opened', type: 'nfe');
+    }
+
+    public function closeNfeOverlay(): void
+    {
+        if (! $this->overlayNfeOpen) {
+            return;
+        }
+
+        $pdvVendaId = (int) ($this->nfeOverlayPdvVendaId ?? 0);
+
+        $this->overlayNfeOpen = false;
+        $this->nfeOverlayPdvVendaId = null;
+        $this->dispatch('erp-pdv-overlay-closed');
+
+        if (method_exists($this, 'resolverRetornoNfePdv')) {
+            $this->resolverRetornoNfePdv($pdvVendaId);
+
+            return;
+        }
+
+        $this->dispatch('erp-pdv-focus-search');
+        $this->dispatch('erp-pdv-caixa-opened');
     }
 
     public function openPessoasCadastro(): void
@@ -234,6 +292,7 @@ trait ManagesPdvUi
         }
 
         $this->personOverlayMode = 'create';
+        $this->personOverlayPrefillCpfCnpj = null;
         $this->overlayProductOpen = false;
         $this->overlayPersonOpen = true;
         $this->dispatch('erp-pdv-overlay-opened', type: 'person');
@@ -243,9 +302,15 @@ trait ManagesPdvUi
     {
         $this->overlayPersonOpen = false;
         $this->personOverlayMode = 'list';
+        $this->personOverlayPrefillCpfCnpj = null;
+        $this->finalizarClienteDocumentoPendente = '';
         $this->dispatch('erp-pdv-overlay-closed');
 
         if ($clienteId <= 0 || ! method_exists($this, 'aplicarClienteFinalizarPorId')) {
+            if (($this->activeModal ?? null) === 'finalizar') {
+                $this->dispatch('erp-pdv-focus-finalizar-cliente');
+            }
+
             return;
         }
 
@@ -280,6 +345,10 @@ trait ManagesPdvUi
         }
 
         if ($this->overlayPersonOpen ?? false) {
+            return true;
+        }
+
+        if ($this->overlayNfeOpen ?? false) {
             return true;
         }
 
@@ -416,6 +485,12 @@ trait ManagesPdvUi
             return;
         }
 
+        if ($this->overlayNfeOpen) {
+            $this->dispatch('erp-pdv-nfe-request-close');
+
+            return;
+        }
+
         if ($this->pdvConfirmCancelarVenda) {
             $this->cancelCancelarCupom();
 
@@ -476,6 +551,12 @@ trait ManagesPdvUi
                     return;
                 }
 
+                if ($this->finalizarConfirmCadastrarCliente ?? false) {
+                    $this->cancelarCadastrarClienteFinalizar();
+
+                    return;
+                }
+
                 if ($this->finalizarClienteConsulta) {
                     $this->cancelFinalizarClienteConsulta();
 
@@ -520,8 +601,6 @@ trait ManagesPdvUi
                 'importar_pedido' => $this->cancelImportar(),
                 'importar' => $this->cancelImportar(),
                 'receber' => $this->cancelReceber(),
-                'reimprimir' => $this->cancelReimprimir(),
-                'reimprimir_nfce' => $this->cancelReimprimirNfce(),
                 'consulta_venda' => $this->cancelConsultaVenda(),
                 'estorno_venda' => $this->cancelEstornoVenda(),
                 'vendas_espera' => $this->cancelVendaEmEspera(),
@@ -645,7 +724,12 @@ trait ManagesPdvUi
 
         $this->overlayPersonOpen = false;
         $this->personOverlayMode = 'list';
+        $this->personOverlayPrefillCpfCnpj = null;
         $this->dispatch('erp-pdv-overlay-closed');
+
+        if (($this->activeModal ?? null) === 'finalizar') {
+            $this->dispatch('erp-pdv-focus-finalizar-cliente');
+        }
     }
 
     public function openProductOverlay(): void
@@ -691,6 +775,15 @@ trait ManagesPdvUi
             ->body('Integração TEF disponível apenas no PDV desktop. Em implementação no web.')
             ->info()
             ->send();
+    }
+
+    /**
+     * Logo da empresa ativa no espaço da foto (ocioso / produto sem foto).
+     * Usa o memo do request já carregado pela barra inferior: sem consulta extra.
+     */
+    public function pdvLogoEmpresaUrl(): ?string
+    {
+        return ErpContext::currentEmpresa()?->logoUrl();
     }
 
     /**

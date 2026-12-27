@@ -260,6 +260,26 @@
         text-align: right;
     }
 
+    .nfce-relatorio-doc__subst {
+        display: inline-block;
+        margin-left: 1mm;
+        padding: 0 0.8mm;
+        border: 0.5pt solid #b45309;
+        border-radius: 0.8mm;
+        color: #92400e;
+        font-size: 6pt;
+        font-weight: 700;
+        line-height: 1.2;
+    }
+
+    .nfce-relatorio-doc__nota-subst {
+        margin: 1mm auto 0;
+        width: min(100%, 110mm);
+        font-size: 6.5pt;
+        text-align: center;
+        color: #444;
+    }
+
     .nfce-relatorio-doc__empty {
         padding: 8mm 0;
         text-align: center;

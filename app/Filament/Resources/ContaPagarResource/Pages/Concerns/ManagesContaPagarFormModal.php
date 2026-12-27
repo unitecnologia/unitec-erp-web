@@ -17,6 +17,7 @@ use InvalidArgumentException;
 trait ManagesContaPagarFormModal
 {
     use ManagesContaPagarFornecedorRapido;
+    use ManagesContaPagarPlanoContaRapido;
 
     public bool $contaFormModalOpen = false;
 
@@ -127,6 +128,12 @@ trait ManagesContaPagarFormModal
 
     public function closeContaFormModal(): void
     {
+        if ($this->planoContaRapidoModalOpen) {
+            $this->closePlanoContaRapidoModal();
+
+            return;
+        }
+
         if ($this->fornecedorRapidoModalOpen) {
             $this->closeFornecedorRapidoModal();
 
@@ -138,12 +145,19 @@ trait ManagesContaPagarFormModal
         $this->contaFormSalvando = false;
         $this->closeContaFormFornecedorLookup();
         $this->closeFornecedorRapidoModal();
+        $this->closePlanoContaRapidoModal();
         $this->resetErrorBag();
     }
 
     public function handleContaFormEscape(): void
     {
-        if ($this->contaFormSalvando || $this->fornecedorRapidoSalvando) {
+        if ($this->contaFormSalvando || $this->fornecedorRapidoSalvando || $this->planoContaRapidoSalvando) {
+            return;
+        }
+
+        if ($this->planoContaRapidoModalOpen) {
+            $this->closePlanoContaRapidoModal();
+
             return;
         }
 
@@ -164,6 +178,7 @@ trait ManagesContaPagarFormModal
         $this->contaFormSalvando = false;
         $this->closeContaFormFornecedorLookup();
         $this->closeFornecedorRapidoModal();
+        $this->closePlanoContaRapidoModal();
         $this->resetErrorBag();
     }
 
@@ -435,7 +450,7 @@ trait ManagesContaPagarFormModal
 
     private function persistirContaForm(bool $abrirNovo): void
     {
-        if (! $this->contaFormModalOpen || $this->contaFormSalvando || $this->fornecedorRapidoModalOpen) {
+        if (! $this->contaFormModalOpen || $this->contaFormSalvando || $this->fornecedorRapidoModalOpen || $this->planoContaRapidoModalOpen) {
             return;
         }
 
@@ -731,6 +746,7 @@ trait ManagesContaPagarFormModal
         $this->contaFormParcelasPreview = [];
         $this->contaFormParcelasManuais = false;
         $this->closeFornecedorRapidoModal();
+        $this->closePlanoContaRapidoModal();
     }
 
     protected function fillContaFormFromRecord(ContaPagar $conta): void
@@ -759,6 +775,7 @@ trait ManagesContaPagarFormModal
         $this->contaFormParcelasPreview = [];
         $this->contaFormParcelasManuais = false;
         $this->closeFornecedorRapidoModal();
+        $this->closePlanoContaRapidoModal();
     }
 
     protected function contaFormEmpresaAtual(): string

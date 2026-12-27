@@ -122,6 +122,10 @@ trait ManagesNfeItemGrid
 
     public function requestDeleteNfeItem(int $index): void
     {
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         if (! isset($this->nfeModalRows[$index])) {
             Notification::make()
                 ->title('Selecione um item para excluir.')
@@ -169,6 +173,10 @@ trait ManagesNfeItemGrid
 
     public function confirmarNfeInclusaoProduto(?string $termFromInput = null): void
     {
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         // Enter manda o valor do input (evita perder o código pelo debounce do wire:model).
         if ($termFromInput !== null) {
             $fromInput = mb_strtoupper(trim($termFromInput), 'UTF-8');
@@ -317,6 +325,10 @@ trait ManagesNfeItemGrid
 
     public function abrirNfeModalDescontoItem(?string $origem = null): void
     {
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         if ($this->nfeDescontoModalOpen) {
             return;
         }
@@ -599,6 +611,12 @@ trait ManagesNfeItemGrid
         ?string $modoEntrada = null,
         ?string $tipoInformado = null,
     ): void {
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
+            $this->fecharNfeModalDescontoItem();
+
+            return;
+        }
+
         if ($tipoInformado !== null && $tipoInformado !== '') {
             $this->nfeItemAjusteTipo = $tipoInformado === 'acrescimo' ? 'acrescimo' : 'desconto';
         }
@@ -1046,6 +1064,10 @@ trait ManagesNfeItemGrid
 
     public function confirmNfeProdutoSelection(bool $advanceToCfop = false): void
     {
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         $index = $this->nfeSelectedProdutoIndex;
 
         if ($index === null || ! isset($this->nfeProdutoResults[$index])) {
@@ -1125,6 +1147,12 @@ trait ManagesNfeItemGrid
 
     public function confirmPendingNfeItemEntry(): void
     {
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
+            $this->clearNfeItemEntryRow();
+
+            return;
+        }
+
         if ($this->nfeItemPendingProductId === null) {
             return;
         }
@@ -1364,6 +1392,18 @@ trait ManagesNfeItemGrid
             return;
         }
 
+        if (
+            method_exists($this, 'nfeOrigemPdvComercialTravada')
+            && $this->nfeOrigemPdvComercialTravada()
+            && ! in_array($field, ['cfop', 'cst'], true)
+        ) {
+            if (method_exists($this, 'recusarAlteracaoComercialNfePdv')) {
+                $this->recusarAlteracaoComercialNfePdv();
+            }
+
+            return;
+        }
+
         $raw = trim((string) $value);
 
         if (in_array($field, ['valor_unitario', 'quantidade'], true)) {
@@ -1466,6 +1506,10 @@ trait ManagesNfeItemGrid
 
     public function deleteNfeSelectedItem(): void
     {
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         if ($this->nfeModalRows === []) {
             return;
         }
@@ -1488,6 +1532,10 @@ trait ManagesNfeItemGrid
      */
     public function puxarNfeItemParaInclusao(int $index): void
     {
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         if (! isset($this->nfeModalRows[$index])) {
             return;
         }

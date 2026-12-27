@@ -5901,6 +5901,26 @@
     outline-offset: 1px;
 }
 
+/* Original cancelada por substituição: linha só de consulta na aba Cancelados. */
+.erp-nfe-page .erp-nfce-row--substituida {
+    cursor: help;
+}
+
+.erp-nfe-page .erp-nfce__subst-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.35rem;
+    height: 1.15rem;
+    border: 1px solid #fcd34d;
+    border-radius: 4px;
+    background: #fffbeb;
+    color: #92400e;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
 /* ── Modal histórico NF-e ──────────────────────────────────────── */
 
 .erp-nfe-page .erp-nfe-historico-modal {

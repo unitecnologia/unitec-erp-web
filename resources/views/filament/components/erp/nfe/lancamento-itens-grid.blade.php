@@ -1,3 +1,6 @@
+@php
+    $nfePdvTravadaGrade = method_exists($this, 'nfeOrigemPdvComercialTravada') && $this->nfeOrigemPdvComercialTravada();
+@endphp
 <div
     class="erp-lookup-modal__grid-wrap erp-nfe-lancamento-modal__grid-wrap erp-nfe-lancamento-modal__grid-wrap--itens"
     tabindex="-1"
@@ -140,8 +143,8 @@
                     <td>
                         <div
                             class="erp-nfe-lancamento-modal__cell-input erp-nfe-lancamento-modal__cell-input--readonly erp-nfe-lancamento-modal__cell-input--desc erp-nfe-lancamento-modal__cell-input--pull"
-                            title="Duplo clique: voltar para a barra de inclusão"
-                            wire:dblclick.stop="puxarNfeItemParaInclusao({{ $index }})"
+                            title="{{ $nfePdvTravadaGrade ? 'Item da venda do PDV' : 'Duplo clique: voltar para a barra de inclusão' }}"
+                            @if (! $nfePdvTravadaGrade) wire:dblclick.stop="puxarNfeItemParaInclusao({{ $index }})" @endif
                         >{{ $row['descricao'] ?? '' }}</div>
                     </td>
                     <td>
@@ -204,6 +207,7 @@
                                 @mouseup.prevent
                                 class="erp-nfe-lancamento-modal__cell-input erp-nfe-lancamento-modal__cell-input--num erp-nfe-lancamento-modal__money-input"
                                 autocomplete="off"
+                                @if ($nfePdvTravadaGrade) readonly data-erp-locked="1" tabindex="-1" @endif
                             >
                         </div>
                     </td>
@@ -227,6 +231,7 @@
                                 class="erp-nfe-lancamento-modal__cell-input erp-nfe-lancamento-modal__cell-input--num erp-nfe-lancamento-modal__money-input"
                                 autocomplete="off"
                                 title="Desconto do item"
+                                @if ($nfePdvTravadaGrade) readonly data-erp-locked="1" tabindex="-1" @endif
                             >
                         </div>
                     </td>
@@ -250,6 +255,7 @@
                                 class="erp-nfe-lancamento-modal__cell-input erp-nfe-lancamento-modal__cell-input--num erp-nfe-lancamento-modal__money-input"
                                 autocomplete="off"
                                 title="Acréscimo do item"
+                                @if ($nfePdvTravadaGrade) readonly data-erp-locked="1" tabindex="-1" @endif
                             >
                         </div>
                     </td>
@@ -270,6 +276,7 @@
                             @mouseup.prevent
                             class="erp-nfe-lancamento-modal__cell-input erp-nfe-lancamento-modal__cell-input--num"
                             autocomplete="off"
+                            @if ($nfePdvTravadaGrade) readonly data-erp-locked="1" tabindex="-1" @endif
                         >
                     </td>
                     <td>
@@ -289,6 +296,7 @@
                             @mouseup.prevent
                             class="erp-nfe-lancamento-modal__cell-input erp-nfe-lancamento-modal__cell-input--center"
                             autocomplete="off"
+                            @if ($nfePdvTravadaGrade) readonly data-erp-locked="1" tabindex="-1" @endif
                         >
                     </td>
                     <td>

@@ -7,10 +7,8 @@ use App\Models\PdvVendaNfce;
 use App\Models\VendasParametro;
 use App\Support\ContadorCloud\ContadorCloudPortalHookService;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 use Throwable;
 use Unitec\FiscalEngine\Dto\CancelarNfceRequest;
 use Unitec\FiscalEngine\Dto\CancelarNfceResponse;
@@ -20,11 +18,15 @@ use Unitec\FiscalEngine\Exception\FiscalEngineException;
 use Unitec\FiscalEngine\FiscalEngine;
 
 /**
- * Regularização (agendador, fora do caixa) da NFC-e original que ficou sem resposta no fechamento
- * do PDV e foi substituída por contingência com outro número. A venda tem um único registro
- * fiscal (a substituta); esta fila guarda só a original até ela ser resolvida na SEFAZ:
- * autorizada = cancelamento por substituição (110112) depois da substituta autorizada;
- * não recebida = número inutilizado. Estoque, financeiro, caixa e pagamentos não são tocados.
+ * Histórico: NFC-e originais que ficaram sem resposta no fechamento do PDV e foram substituídas por
+ * contingência com outro número. O PDV não cria mais substituições (a original fica pendente com a
+ * mesma chave); esta classe só regulariza registros antigos de nfce_substituicoes.
+ *
+ * Sem agendador: no F5 a substituta é transmitida primeiro e a chave original só é consultada. O
+ * cancelamento por substituição (110112, original autorizada) ou a inutilização (original não recebida)
+ * exige confirmação explícita do operador, que reconsulta a SEFAZ antes do evento. Sem confirmação ou
+ * sem resposta conclusiva, continua pendente e a substituta permanece na aba Contingência. A venda tem
+ * um único registro fiscal (a substituta); estoque, financeiro, caixa e pagamentos não são tocados.
  */
 class NfceSubstituicaoService
 {
@@ -41,12 +43,6 @@ class NfceSubstituicaoService
     /** "Não consta" logo após o envio pode ser a SEFAZ ainda processando: só inutiliza depois disso. */
     private const MINUTOS_ANTES_DE_INUTILIZAR = 10;
 
-    private const LIMITE_POR_EXECUCAO = 10;
-
-    private const ORCAMENTO_SEGUNDOS = 45;
-
-    private const ESPERA_MAXIMA_MINUTOS = 30;
-
     private const JUSTIFICATIVA_SUBSTITUICAO = 'NFC-e substituida por contingencia emitida sem resposta da SEFAZ';
 
     private const JUSTIFICATIVA_VENDA_CANCELADA = 'Venda cancelada; NFC-e enviada sem resposta da SEFAZ e substituida';
@@ -55,84 +51,50 @@ class NfceSubstituicaoService
 
     public function __construct(
         private readonly PdvNfceEmissionService $emissionService = new PdvNfceEmissionService(),
-        private readonly PdvNfceTransmissaoService $transmissaoService = new PdvNfceTransmissaoService(),
         private readonly PdvNfceInutilizacaoService $inutilizacaoService = new PdvNfceInutilizacaoService(),
         private readonly FiscalEngine $engine = new FiscalEngine(),
     ) {}
 
+    /** Início do retorno gravado quando a original exige cancelamento/inutilização: só com confirmação. */
+    public const AGUARDANDO_CONFIRMACAO = 'Aguardando confirmação do operador: ';
+
+    public static function aguardaConfirmacao(?string $ultimoRetorno): bool
+    {
+        return str_starts_with((string) $ultimoRetorno, self::AGUARDANDO_CONFIRMACAO);
+    }
+
     /**
-     * @param  array{chave: string, serie: int, numero: int, ambiente: int, xml: string}  $original
+     * F5 da substituta (já sob a trava fiscal da NFC-e/venda): consulta a original pendente. Cancelamento
+     * ou inutilização só com $confirmado (confirmação explícita do operador, que reconsulta a SEFAZ).
+     * Sem pendência, nada é consultado.
+     *
+     * @return array{situacao: string, numero: int, retorno: string}|null
      */
-    public static function registrar(PdvVendaNfce $substituta, array $original): void
+    public function regularizar(PdvVendaNfce $substituta, bool $confirmado = false): ?array
     {
-        try {
-            DB::table(self::TABELA)->insertOrIgnore([
-                'empresa_id' => (int) $substituta->empresa_id,
-                'pdv_venda_nfce_id' => (int) $substituta->id,
-                'pdv_venda_id' => $substituta->pdv_venda_id,
-                'chave_original' => $original['chave'],
-                'serie' => $original['serie'],
-                'numero' => $original['numero'],
-                'ambiente' => $original['ambiente'],
-                'xml_original' => $original['xml'],
-                'situacao' => self::PENDENTE,
-                'chave_substituta' => (string) $substituta->chave,
-                'proxima_tentativa_em' => now()->addMinute(),
-                'ultimo_retorno' => 'Original enviada sem resposta; substituída pela contingência nº '.$substituta->numero.'.',
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        } catch (Throwable $e) {
-            // Original continua no histórico de tentativas (nfce_tentativas); o caixa não é bloqueado.
-            report($e);
-            Log::error('NFC-e: falha ao registrar a original substituída por contingência.', [
-                'pdv_venda_nfce_id' => $substituta->id,
-                'chave_original' => $original['chave'],
-                'erro' => $e->getMessage(),
-            ]);
+        $linha = DB::table(self::TABELA)
+            ->where('pdv_venda_nfce_id', (int) $substituta->id)
+            ->where('situacao', self::PENDENTE)
+            ->orderBy('id')
+            ->first();
+
+        if ($linha === null) {
+            return null;
         }
+
+        $situacao = $this->processar($linha, $confirmado);
+
+        return [
+            'situacao' => $situacao,
+            'numero' => (int) $linha->numero,
+            'retorno' => (string) DB::table(self::TABELA)->where('id', $linha->id)->value('ultimo_retorno'),
+        ];
     }
 
-    public static function temPendente(): bool
+    public function processar(object $linha, bool $confirmado = false): string
     {
         try {
-            return Schema::hasTable(self::TABELA) && self::pendentesVencidas()->exists();
-        } catch (Throwable) {
-            return false;
-        }
-    }
-
-    public function processarPendentes(): int
-    {
-        $lock = Cache::lock('erp:fiscal:nfce-substituicoes', 600);
-
-        if (! $lock->get()) {
-            return 0;
-        }
-
-        try {
-            $inicio = microtime(true);
-            $processadas = 0;
-
-            foreach (self::pendentesVencidas()->orderBy('proxima_tentativa_em')->orderBy('id')->limit(self::LIMITE_POR_EXECUCAO)->get() as $linha) {
-                if (microtime(true) - $inicio > self::ORCAMENTO_SEGUNDOS) {
-                    break;
-                }
-
-                $this->processar($linha);
-                $processadas++;
-            }
-
-            return $processadas;
-        } finally {
-            $lock->release();
-        }
-    }
-
-    public function processar(object $linha): string
-    {
-        try {
-            $resultado = $this->avancar($linha);
+            $resultado = $this->avancar($linha, $confirmado);
         } catch (Throwable $e) {
             $resultado = ['situacao' => self::PENDENTE, 'retorno' => trim($e->getMessage())];
         }
@@ -145,17 +107,13 @@ class NfceSubstituicaoService
     /**
      * @return array<string, mixed>
      */
-    private function avancar(object $linha): array
+    private function avancar(object $linha, bool $confirmado): array
     {
         $substituta = PdvVendaNfce::query()->find((int) $linha->pdv_venda_nfce_id);
         $empresa = Empresa::query()->find((int) $linha->empresa_id);
 
         if ($substituta === null || $empresa === null) {
             return $this->pendente('NFC-e substituta ou empresa não encontrada.');
-        }
-
-        if ($substituta->status === PdvVendaNfce::STATUS_CONTINGENCIA) {
-            $substituta = $this->transmitirSubstituta($substituta, $empresa);
         }
 
         $status = (string) $substituta->status;
@@ -180,6 +138,14 @@ class NfceSubstituicaoService
         }
 
         if ($consulta->autorizada) {
+            if (! $confirmado) {
+                return $this->pendente(self::AGUARDANDO_CONFIRMACAO.'a NFC-e original nº '.$linha->numero
+                    .' (chave '.$linha->chave_original.') consta AUTORIZADA na SEFAZ. Confirme o '
+                    .($status === PdvVendaNfce::STATUS_AUTORIZADA
+                        ? 'cancelamento por substituição (110112) referenciando a NFC-e nº '.$substituta->numero.'.'
+                        : 'cancelamento (a venda e a NFC-e nº '.$substituta->numero.' foram canceladas).'));
+            }
+
             return $this->cancelarOriginal($linha, $substituta, $empresa, $parametros, $consulta);
         }
 
@@ -187,8 +153,20 @@ class NfceSubstituicaoService
             return $this->pendente('Consulta da original inconclusiva (cStat '.$consulta->statusCodigo.' '.$consulta->statusMotivo.').');
         }
 
-        if (now()->subMinutes(self::MINUTOS_ANTES_DE_INUTILIZAR)->lt($linha->created_at)) {
-            return $this->pendente('Original ainda não consta na SEFAZ; aguardando antes de inutilizar o número.');
+        $liberaInutilizacao = Carbon::parse($linha->created_at)->addMinutes(self::MINUTOS_ANTES_DE_INUTILIZAR);
+
+        if (now()->lt($liberaInutilizacao)) {
+            return $this->pendente(
+                'Original ainda não consta na SEFAZ. Por segurança o número só é inutilizado '
+                .self::MINUTOS_ANTES_DE_INUTILIZAR.' min após o envio: transmita (F5) novamente a partir de '
+                .$liberaInutilizacao->format('H:i').'.'
+            );
+        }
+
+        if (! $confirmado) {
+            return $this->pendente(self::AGUARDANDO_CONFIRMACAO.'a NFC-e original nº '.$linha->numero
+                .' (chave '.$linha->chave_original.') não consta na SEFAZ. Confirme a inutilização do número '
+                .$linha->numero.' (série '.$linha->serie.').');
         }
 
         return $this->inutilizarOriginal($linha, $empresa);
@@ -275,7 +253,7 @@ class NfceSubstituicaoService
         $dados = [
             'situacao' => $situacao,
             'tentativas' => $tentativas,
-            'proxima_tentativa_em' => $final ? null : now()->addMinutes(min(self::ESPERA_MAXIMA_MINUTOS, 2 ** min($tentativas, 5))),
+            'proxima_tentativa_em' => null,
             'ultimo_retorno' => mb_substr(trim((string) $resultado['retorno']), 0, 500, 'UTF-8'),
             'regularizada_em' => $final ? now() : null,
             'updated_at' => now(),
@@ -366,11 +344,6 @@ class NfceSubstituicaoService
         return VendasParametro::forEmpresa((int) $empresa->id);
     }
 
-    protected function transmitirSubstituta(PdvVendaNfce $substituta, Empresa $empresa): PdvVendaNfce
-    {
-        return $this->transmissaoService->transmitir($substituta, $empresa);
-    }
-
     protected function consultarOriginal(string $chave, Empresa $empresa, VendasParametro $parametros): ?ConsultarNfceResponse
     {
         return $this->emissionService->consultarSemFalhar($chave, $empresa, $parametros);
@@ -397,12 +370,5 @@ class NfceSubstituicaoService
     private function protocoloDoXml(string $xml): string
     {
         return preg_match('/<nProt>(\d+)<\/nProt>/', $xml, $m) === 1 ? $m[1] : '';
-    }
-
-    private static function pendentesVencidas(): \Illuminate\Database\Query\Builder
-    {
-        return DB::table(self::TABELA)
-            ->where('situacao', self::PENDENTE)
-            ->where(fn ($q) => $q->whereNull('proxima_tentativa_em')->orWhere('proxima_tentativa_em', '<=', now()));
     }
 }

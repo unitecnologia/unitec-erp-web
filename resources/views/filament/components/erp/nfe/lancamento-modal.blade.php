@@ -1,5 +1,6 @@
 @if ($this->nfeModalOpen)
     @php
+        $nfePdvTravada = method_exists($this, 'nfeOrigemPdvComercialTravada') && $this->nfeOrigemPdvComercialTravada();
         $mainTabs = [
             'itens' => 'Itens',
             'impostos' => 'Impostos / Outros',
@@ -42,8 +43,10 @@
     <div
         class="erp-lookup-modal erp-nfe-lancamento-modal"
         wire:keydown.escape.window="handleNfeModalEscape"
-        wire:keydown.f6.prevent="importNfeModal"
-        @if ($this->nfeModalStatus === 'ABERTA')
+        @if (! $nfePdvTravada && ! ($this->embedsInPdv ?? false))
+            wire:keydown.f6.prevent="importNfeModal"
+        @endif
+        @if ($this->nfeModalStatus === 'ABERTA' && ! $nfePdvTravada && ! ($this->embedsInPdv ?? false))
             wire:keydown.f8.window.prevent="openProdutosCadastro"
         @endif
         x-on:erp-nfe-focus-cliente.window="$nextTick(() => { setTimeout(() => { const el = document.getElementById('nfe-cliente-busca'); if (!el) return; el.focus(); el.select?.(); }, 40); })"
@@ -53,9 +56,14 @@
         x-on:erp-nfe-focus-item-preco.window="$nextTick(() => { const el = document.getElementById('nfe-inclusao-preco'); if (!el) return; setTimeout(() => { el.focus(); el.select?.(); }, 30); })"
         x-on:erp-nfe-focus-desconto-item.window="$nextTick(() => { const el = document.getElementById('erp-nfe-desconto-pct'); el?.removeAttribute('readonly'); el?.focus(); el?.select?.(); })"
         x-on:erp-nfe-focus-info-adicionais.window="$nextTick(() => { const el = document.getElementById('erp-nfe-info-adicionais-texto'); el?.focus(); el?.select?.(); })"
-        x-on:keydown.ctrl.d.window.prevent="if (!$wire.nfeDescontoModalOpen) $wire.abrirNfeModalDescontoItem()"
+        x-on:keydown.ctrl.d.window.prevent="if (!$wire.nfeDescontoModalOpen && !{{ $nfePdvTravada ? 'true' : 'false' }}) $wire.abrirNfeModalDescontoItem()"
     >
-        <div class="erp-lookup-modal__backdrop" wire:click="closeNfeModal"></div>
+        <div
+            class="erp-lookup-modal__backdrop"
+            @if (! ($this->embedsInPdv ?? false))
+                wire:click="closeNfeModal"
+            @endif
+        ></div>
 
         <div
             class="erp-lookup-modal__window erp-nfe-lancamento-modal__window"
@@ -96,7 +104,7 @@
                     <div class="erp-nfe-lancamento-modal__form-row erp-nfe-lancamento-modal__form-row--ops">
                         <div class="erp-nfe-lancamento-modal__form-group erp-nfe-lancamento-modal__form-group--finalidade">
                             <label class="erp-nfe-lancamento-modal__form-label">Finalidade</label>
-                            <select wire:model.live="nfeForm.finalidade" class="erp-nfe-lancamento-modal__form-select erp-nfe-lancamento-modal__form-input--combo erp-nfe-lancamento-modal__form-input--finalidade">
+                            <select wire:model.live="nfeForm.finalidade" class="erp-nfe-lancamento-modal__form-select erp-nfe-lancamento-modal__form-input--combo erp-nfe-lancamento-modal__form-input--finalidade" @disabled($nfePdvTravada)>
                                 <option value="normal">NORMAL</option>
                                 <option value="complementar">COMPLEMENTAR</option>
                                 <option value="ajuste">AJUSTE</option>
@@ -106,7 +114,7 @@
 
                         <div class="erp-nfe-lancamento-modal__form-group">
                             <label class="erp-nfe-lancamento-modal__form-label">Movimento</label>
-                            <select wire:model.live="nfeForm.movimento" class="erp-nfe-lancamento-modal__form-select erp-nfe-lancamento-modal__form-input--combo">
+                            <select wire:model.live="nfeForm.movimento" class="erp-nfe-lancamento-modal__form-select erp-nfe-lancamento-modal__form-input--combo" @disabled($nfePdvTravada)>
                                 <option value="saida">SAÍDA</option>
                                 <option value="entrada">ENTRADA</option>
                             </select>
@@ -114,7 +122,7 @@
 
                         <div class="erp-nfe-lancamento-modal__form-group">
                             <label class="erp-nfe-lancamento-modal__form-label">Forma de Pgto</label>
-                            <select wire:model.live="nfeForm.forma_pgto" class="erp-nfe-lancamento-modal__form-select erp-nfe-lancamento-modal__form-input--combo">
+                            <select wire:model.live="nfeForm.forma_pgto" class="erp-nfe-lancamento-modal__form-select erp-nfe-lancamento-modal__form-input--combo" @disabled($nfePdvTravada)>
                                 <option value="a_vista">À VISTA</option>
                                 <option value="a_prazo">À PRAZO</option>
                                 <option value="outros">OUTROS</option>
@@ -123,7 +131,7 @@
 
                         <div class="erp-nfe-lancamento-modal__form-group erp-nfe-lancamento-modal__form-group--meio-pgto">
                             <label class="erp-nfe-lancamento-modal__form-label">Meio de Pgto</label>
-                            <select wire:model.live="nfeForm.meio_pgto" class="erp-nfe-lancamento-modal__form-select erp-nfe-lancamento-modal__form-input--combo erp-nfe-lancamento-modal__form-input--meio-pgto">
+                            <select wire:model.live="nfeForm.meio_pgto" class="erp-nfe-lancamento-modal__form-select erp-nfe-lancamento-modal__form-input--combo erp-nfe-lancamento-modal__form-input--meio-pgto" @disabled($nfePdvTravada)>
                                 @forelse ($this->nfeMeiosPagamentoOptions as $meio)
                                     <option value="{{ $meio['value'] }}">{{ $meio['label'] }}</option>
                                 @empty
@@ -283,11 +291,11 @@
                 @else
                     <div class="erp-nfe-lancamento-modal__panel">
                         <div class="erp-nfe-lancamento-modal__parcelas-actions">
-                            <button type="button" wire:click="gerarNfeParcelas(1)" class="erp-nfe-lancamento-modal__tool-btn">1x</button>
-                            <button type="button" wire:click="gerarNfeParcelas(3)" class="erp-nfe-lancamento-modal__tool-btn">3x</button>
-                            <button type="button" wire:click="gerarNfeParcelas(6)" class="erp-nfe-lancamento-modal__tool-btn">6x</button>
-                            <button type="button" wire:click="gerarNfeParcelas(10)" class="erp-nfe-lancamento-modal__tool-btn">10x</button>
-                            <button type="button" wire:click="limparNfeParcelas" class="erp-nfe-lancamento-modal__tool-btn" title="Remover parcelas e voltar para À VISTA">Limpar</button>
+                            <button type="button" wire:click="gerarNfeParcelas(1)" class="erp-nfe-lancamento-modal__tool-btn" @disabled($nfePdvTravada)>1x</button>
+                            <button type="button" wire:click="gerarNfeParcelas(3)" class="erp-nfe-lancamento-modal__tool-btn" @disabled($nfePdvTravada)>3x</button>
+                            <button type="button" wire:click="gerarNfeParcelas(6)" class="erp-nfe-lancamento-modal__tool-btn" @disabled($nfePdvTravada)>6x</button>
+                            <button type="button" wire:click="gerarNfeParcelas(10)" class="erp-nfe-lancamento-modal__tool-btn" @disabled($nfePdvTravada)>10x</button>
+                            <button type="button" wire:click="limparNfeParcelas" class="erp-nfe-lancamento-modal__tool-btn" title="Remover parcelas e voltar para À VISTA" @disabled($nfePdvTravada)>Limpar</button>
                         </div>
                         <div class="erp-lookup-modal__grid-wrap erp-nfe-lancamento-modal__grid-wrap">
                             <table class="erp-lookup-modal__grid erp-nfe-lancamento-modal__grid">
@@ -338,7 +346,7 @@
                         $nfeTotaisProduto = $this->nfeModalRows[$this->nfeSelectedRowIndex] ?? null;
                         $nfeTotaisProdutoNome = trim((string) ($nfeTotaisProduto['descricao'] ?? ''));
                         $nfeTotaisEditaveis = ['frete', 'seguro', 'outras', 'desconto'];
-                        $nfePodeEditarTotais = $this->nfeModalStatus === 'ABERTA';
+                        $nfePodeEditarTotais = $this->nfeModalStatus === 'ABERTA' && ! $nfePdvTravada;
                     @endphp
                     <div class="erp-nfe-lancamento-modal__totais-bar">
                         <div class="erp-nfe-lancamento-modal__detail-panel erp-nfe-lancamento-modal__detail-panel--totais">
@@ -662,6 +670,7 @@
 
                 <div class="erp-nfe-lancamento-modal__toolbar erp-nfe-lancamento-modal__toolbar--bottom">
                     <div class="erp-nfe-actions erp-nfe-lancamento-modal__toolbar-actions">
+                        @if (! ($this->embedsInPdv ?? false))
                         <button
                             type="button"
                             class="erp-nfe-actions__btn erp-nfe-lancamento-modal__tool-btn--save"
@@ -672,6 +681,7 @@
                             <span class="erp-nfe-actions__icon erp-nfe-actions__icon--new">+</span>
                             <span class="erp-nfe-actions__label"><kbd>F2</kbd> | Gravar</span>
                         </button>
+                        @endif
 
                         <button
                             type="button"
@@ -689,12 +699,14 @@
                             <span wire:loading wire:target="transmitNfeWithPendingTotais, transmitNfe" class="erp-nfe-actions__label">Transmitindo…</span>
                         </button>
 
+                        @if (! ($this->embedsInPdv ?? false))
                         <button
                             type="button"
                             wire:click="importNfeModal"
                             class="erp-nfe-actions__btn"
-                            title="Importar"
+                            title="{{ $nfePdvTravada ? 'NF-e originada no PDV — importação bloqueada' : 'Importar' }}"
                             data-erp-key="F6"
+                            @disabled($nfePdvTravada)
                         >
                             <span class="erp-nfe-actions__icon">↓</span>
                             <span class="erp-nfe-actions__label"><kbd>F6</kbd> | Importar</span>
@@ -713,11 +725,11 @@
 
                         <button
                             type="button"
-                            @if ($this->nfeModalStatus === 'ABERTA') wire:click="openProdutosCadastro" @endif
+                            @if ($this->nfeModalStatus === 'ABERTA' && ! $nfePdvTravada) wire:click="openProdutosCadastro" @endif
                             class="erp-nfe-actions__btn"
-                            title="Cadastrar produto (mesmo cadastro rápido da OS)"
+                            title="{{ $nfePdvTravada ? 'NF-e originada no PDV — itens da venda bloqueados' : 'Cadastrar produto (mesmo cadastro rápido da OS)' }}"
                             data-erp-key="F8"
-                            @disabled($this->nfeModalStatus !== 'ABERTA')
+                            @disabled($this->nfeModalStatus !== 'ABERTA' || $nfePdvTravada)
                         >
                             <span class="erp-nfe-actions__icon" aria-hidden="true">
                                 <svg viewBox="0 0 24 24" width="100%" height="100%" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -728,6 +740,7 @@
                             </span>
                             <span class="erp-nfe-actions__label"><kbd>F8</kbd> | Produtos</span>
                         </button>
+                        @endif
 
                         <button
                             type="button"

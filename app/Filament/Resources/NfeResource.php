@@ -33,7 +33,12 @@ class NfeResource extends Resource
 
     public static function canAccess(): bool
     {
-        return ErpAccess::currentCan('nfe.access');
+        if (ErpAccess::currentCan('nfe.access')) {
+            return true;
+        }
+
+        // Overlay do PDV: o caixa emite só a NF-e 55 da venda autorizada.
+        return \App\Support\Erp\Pdv\PdvNfeModelo55::operadorPodeAbrirOverlayNfePdv();
     }
 
     public static function getEloquentQuery(): Builder

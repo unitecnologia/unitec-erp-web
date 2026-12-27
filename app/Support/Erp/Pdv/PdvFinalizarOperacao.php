@@ -16,6 +16,8 @@ final class PdvFinalizarOperacao
 
     public const FINALIZAR = 'finalizar';
 
+    public const NFE_55 = 'nfe_55';
+
     /**
      * Botões de fechamento conforme flags do terminal (exibe_f3 … exibe_f6).
      *
@@ -111,6 +113,11 @@ final class PdvFinalizarOperacao
             self::NFCE_CONTINGENCIA, self::NFCE_TRANSMITIR, self::FINALIZAR => true,
             default => false,
         };
+    }
+
+    public static function isNfe55(string $operacao): bool
+    {
+        return $operacao === self::NFE_55;
     }
 
     /**

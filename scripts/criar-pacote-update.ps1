@@ -426,6 +426,11 @@ $sqliteHit = @(Get-ChildItem -LiteralPath $StagingDir -Recurse -File -Force -Err
 if ($sqliteHit.Count -gt 0) {
     throw ("Pacote contaminado: banco SQLite local do DEV (" + (($sqliteHit | Select-Object -First 5 | ForEach-Object { $_.FullName.Substring($StagingDir.Length).TrimStart('\') }) -join ', ') + ')')
 }
+$residuoHit = @(Get-ChildItem -LiteralPath $StagingDir -Recurse -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -eq '.rar' -or $_.Name -like '_diag_*' -or $_.Name -like 'diagnostico-sefaz-pr-ssl*' -or $_.Name -eq 'referencia-teste-real.txt' -or $_.Name -eq '.phpunit.result.cache' })
+if ($residuoHit.Count -gt 0) {
+    throw ("Pacote contaminado: residuo de DEV (" + (($residuoHit | Select-Object -First 5 | ForEach-Object { $_.FullName.Substring($StagingDir.Length).TrimStart('\') }) -join ', ') + ')')
+}
 $rootZipHit = @(Get-ChildItem -LiteralPath $StagingDir -File -Force -ErrorAction SilentlyContinue |
     Where-Object { $_.Extension -eq '.zip' })
 if ($rootZipHit.Count -gt 0) {

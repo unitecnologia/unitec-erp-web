@@ -185,7 +185,13 @@
     </section>
 
     <aside class="erp-pdv__side-panel">
-        <div class="erp-pdv__product-photo" aria-label="Foto do produto" data-erp-pdv-product-photo>
+        @php($pdvLogoEmpresaUrl = method_exists($this, 'pdvLogoEmpresaUrl') ? $this->pdvLogoEmpresaUrl() : null)
+        <div
+            class="erp-pdv__product-photo"
+            aria-label="Foto do produto"
+            data-erp-pdv-product-photo
+            @if ($pdvLogoEmpresaUrl) style="--erp-pdv-logo: url('{{ $pdvLogoEmpresaUrl }}')" @endif
+        >
             @if ($this->pdvPreviewFotoUrl)
                 <img
                     src="{{ $this->pdvPreviewFotoUrl }}"
@@ -397,8 +403,9 @@
                     <input
                         id="erp-pdv-launch-qtd"
                         type="text"
-                        wire:model.live="pdvLaunchQtd"
-                        wire:keydown.enter.prevent="handlePdvLaunchQtdEnter"
+                        wire:model="pdvLaunchQtd"
+                        wire:keydown.enter.prevent="handlePdvLaunchQtdEnter($event.target.dataset.erpPdvLaunchLocal === '1')"
+                        data-erp-pdv-launch-foco-local="{{ $this->pdvLaunchQtdFocoLocal ? '1' : '0' }}"
                         class="erp-pdv__total-input"
                         data-mask="quantity3"
                         @readonly($this->pdvLaunchStep !== 'qtd')
@@ -425,7 +432,7 @@
                 </div>
                 <div class="erp-pdv__total-box">
                     <span class="erp-pdv__total-label">Subtotal</span>
-                    <span class="erp-pdv__total-value">{{ $this->pdvLaunchItemTotal }}</span>
+                    <span class="erp-pdv__total-value" id="erp-pdv-launch-subtotal">{{ $this->pdvLaunchItemTotal }}</span>
                 </div>
             @elseif ($this->pdvMostrarDetalheItem)
                 <div class="erp-pdv__total-box">

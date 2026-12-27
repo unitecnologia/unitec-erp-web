@@ -438,7 +438,10 @@ function bindNfeFiscalTransmitTriggers() {
         if (gravar instanceof HTMLElement) {
             event.preventDefault();
             event.stopPropagation();
-            callNfeGravarWithPendingTotais();
+
+            if (! document.body.classList.contains('erp-pdv-embed-body')) {
+                callNfeGravarWithPendingTotais();
+            }
 
             return;
         }
@@ -462,7 +465,22 @@ function bindNfeFiscalTransmitTriggers() {
         if (event.key === 'F2') {
             event.preventDefault();
             event.stopPropagation();
+
+            if (document.body.classList.contains('erp-pdv-embed-body')) {
+                return;
+            }
+
             callNfeGravarWithPendingTotais();
+
+            return;
+        }
+
+        if (
+            (event.key === 'F6' || event.key === 'F8')
+            && document.body.classList.contains('erp-pdv-embed-body')
+        ) {
+            event.preventDefault();
+            event.stopPropagation();
 
             return;
         }
@@ -1269,6 +1287,31 @@ function scrollNfeItemSelectionIntoView() {
     });
 }
 
+function bindErpNfePdvOverlayCloseRequest() {
+    if (window.__erpNfePdvOverlayCloseBound) {
+        return;
+    }
+
+    window.__erpNfePdvOverlayCloseBound = true;
+
+    window.addEventListener('message', (event) => {
+        if (event.data?.type !== 'erp-pdv-nfe-request-close' || window.parent === window) {
+            return;
+        }
+
+        const modal = document.querySelector('.erp-nfe-lancamento-modal');
+        const root = modal?.closest('[wire\\:id]') ?? document.querySelector('[wire\\:id]');
+        const id = root?.getAttribute('wire:id');
+
+        if (! id || ! window.Livewire) {
+            return;
+        }
+
+        window.Livewire.find(id)?.call('handleNfeModalEscape');
+    });
+}
+
 bindErpNfeLancamentoLivewireEvents();
+bindErpNfePdvOverlayCloseRequest();
 initErpNfeLancamento();
 

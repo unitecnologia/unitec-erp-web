@@ -19,6 +19,27 @@
     {{-- Fonte única: mesmas telas/modais do PDV offline. --}}
     @include('pdvui::screen')
 
+    @if ($this->overlayNfeOpen ?? false)
+        <div
+            class="erp-pdv-overlay erp-pdv-overlay--nfe"
+            role="dialog"
+            aria-modal="true"
+            aria-label="NF-e Modelo 55"
+            data-erp-pdv-overlay-type="nfe"
+        >
+            <div class="erp-pdv-overlay__backdrop"></div>
+
+            <div class="erp-pdv-overlay__panel">
+                <iframe
+                    src="{{ $this->nfeOverlayUrl }}"
+                    class="erp-pdv-overlay__iframe"
+                    title="NF-e Modelo 55"
+                    data-erp-pdv-overlay-iframe
+                ></iframe>
+            </div>
+        </div>
+    @endif
+
     @if ($this->pdvExibeMesas)
         @include('filament.components.erp.pdv.mesas.transferir-modal')
         @include('filament.components.erp.pdv.mesas.confirm-modals')

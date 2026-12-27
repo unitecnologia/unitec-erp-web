@@ -237,6 +237,12 @@ trait ErpOrdemServicoFormPage
 
     public bool $overlayPersonOpen = false;
 
+    public bool $finalizarConfirmCadastrarCliente = false;
+
+    public string $finalizarClienteDocumentoPendente = '';
+
+    public ?string $personOverlayPrefillCpfCnpj = null;
+
     public ?int $itemDeleteConfirmIndex = null;
 
     public bool $isConfirmingPendingItem = false;
@@ -572,7 +578,14 @@ trait ErpOrdemServicoFormPage
 
     public function getPersonOverlayUrlProperty(): string
     {
-        return PersonResource::getUrl('create').'?tipo=clientes&orcamento=1&os_embed=1';
+        $url = PersonResource::getUrl('create').'?tipo=clientes&orcamento=1&os_embed=1';
+        $digits = preg_replace('/\D/', '', (string) ($this->personOverlayPrefillCpfCnpj ?? '')) ?? '';
+
+        if (in_array(strlen($digits), [11, 14], true)) {
+            $url .= '&cpf_cnpj='.$digits;
+        }
+
+        return $url;
     }
 
     /**
@@ -3049,6 +3062,8 @@ trait ErpOrdemServicoFormPage
         }
 
         $this->osFaturamentoOpen = false;
+        $this->finalizarConfirmCadastrarCliente = false;
+        $this->finalizarClienteDocumentoPendente = '';
         $this->dispatch('erp-os-focus-item-descricao');
     }
 
@@ -3083,6 +3098,8 @@ trait ErpOrdemServicoFormPage
         $this->flushOsValoresPagamento($valores, $selectedIndex, skipRender: false);
         $this->flushOsCpfNotaEObservacoes($cpfNota, $observacoes, validarCpf: false, skipRender: false);
         $this->osFaturamentoOpen = false;
+        $this->finalizarConfirmCadastrarCliente = false;
+        $this->finalizarClienteDocumentoPendente = '';
         $this->dispatch('erp-os-focus-item-descricao');
     }
 
@@ -4225,6 +4242,7 @@ trait ErpOrdemServicoFormPage
     public function openPessoasCadastro(): void
     {
         ErpScreen::set('Cadastro de Pessoas');
+        $this->personOverlayPrefillCpfCnpj = null;
         $this->overlayProductOpen = false;
         $this->overlayPersonOpen = true;
         $this->skipRender();
@@ -4248,8 +4266,13 @@ trait ErpOrdemServicoFormPage
         }
 
         $this->overlayPersonOpen = false;
+        $this->personOverlayPrefillCpfCnpj = null;
         ErpScreen::set('Lançamento OS');
         $this->skipRender();
+
+        if ($this->osFaturamentoOpen) {
+            $this->dispatch('erp-os-fin-focus-cliente');
+        }
     }
 
     public function applyOverlayProdutoSaved(string $codigo): void
@@ -4273,6 +4296,8 @@ trait ErpOrdemServicoFormPage
     public function applyOverlayPersonSaved(int $clienteId): void
     {
         $this->overlayPersonOpen = false;
+        $this->personOverlayPrefillCpfCnpj = null;
+        $this->finalizarClienteDocumentoPendente = '';
         ErpScreen::set('Lançamento OS');
 
         $person = Person::query()->find($clienteId);
@@ -4281,7 +4306,96 @@ trait ErpOrdemServicoFormPage
             $this->clienteId = $person->id;
             $this->clienteSearch = mb_strtoupper($person->nome_razao, 'UTF-8');
             $this->applyClienteFields($person);
+            $this->syncOsCpfNotaFromCliente($person);
+
+            if ($this->osFaturamentoOpen) {
+                $this->dispatch('erp-os-fin-cliente-synced', value: $this->clienteSearch);
+                $this->dispatch('erp-os-fin-cpf-synced', value: $this->osCpfNota);
+            }
+
+            return;
         }
+
+        if ($this->osFaturamentoOpen) {
+            $this->dispatch('erp-os-fin-focus-cliente');
+        }
+    }
+
+    /**
+     * Enter no F4 da OS com CPF/CNPJ: seleciona se existir; senão valida e oferece cadastro.
+     */
+    public function pesquisarClienteFinalizarPorDocumento(string $termo): void
+    {
+        if (! $this->osFaturamentoOpen || $this->osReadOnly()) {
+            return;
+        }
+
+        $analise = app(\App\Support\Erp\ClienteFechamentoDocumento::class)->analisar($termo);
+
+        if ($analise['status'] === 'incompleto') {
+            $this->dispatch('erp-os-fin-focus-cliente');
+
+            return;
+        }
+
+        if ($analise['status'] === 'encontrado' && $analise['cliente']) {
+            $this->selecionarClienteFaturamentoOs((int) $analise['cliente']->id);
+
+            return;
+        }
+
+        $this->clienteSearch = $analise['digits'];
+        $this->dispatch('erp-os-fin-cliente-synced', value: $analise['digits']);
+
+        if ($analise['status'] === 'ja_cadastrado' || $analise['status'] === 'invalido') {
+            Notification::make()
+                ->title($analise['status'] === 'invalido' ? (string) $analise['mensagem'] : 'Documento já cadastrado.')
+                ->body($analise['status'] === 'ja_cadastrado' ? (string) $analise['mensagem'] : $analise['digits'])
+                ->warning()
+                ->send();
+            $this->dispatch('erp-os-fin-focus-cliente');
+
+            return;
+        }
+
+        $this->finalizarClienteDocumentoPendente = $analise['digits'];
+        $this->finalizarConfirmCadastrarCliente = true;
+        $this->dispatch('erp-os-fin-cadastro-cliente-opened');
+    }
+
+    public function confirmarCadastrarClienteFinalizar(): void
+    {
+        if (! $this->finalizarConfirmCadastrarCliente) {
+            return;
+        }
+
+        $digits = preg_replace('/\D/', '', $this->finalizarClienteDocumentoPendente) ?? '';
+        $this->finalizarConfirmCadastrarCliente = false;
+
+        if (! in_array(strlen($digits), [11, 14], true)) {
+            $this->finalizarClienteDocumentoPendente = '';
+            $this->dispatch('erp-os-fin-focus-cliente');
+
+            return;
+        }
+
+        $this->personOverlayPrefillCpfCnpj = $digits;
+        $this->overlayProductOpen = false;
+        $this->overlayPersonOpen = true;
+        ErpScreen::set('Cadastro de Pessoas');
+        $this->dispatch('erp-os-abrir-cadastro-cliente-documento', cpf: $digits);
+        $this->skipRender();
+    }
+
+    public function cancelarCadastrarClienteFinalizar(): void
+    {
+        if (! $this->finalizarConfirmCadastrarCliente) {
+            return;
+        }
+
+        $this->finalizarConfirmCadastrarCliente = false;
+        $this->finalizarClienteDocumentoPendente = '';
+        $this->dispatch('erp-os-fin-focus-cliente');
     }
 
     public function handleOsFormEscape(): void
@@ -4324,6 +4438,12 @@ trait ErpOrdemServicoFormPage
 
         if ($this->overlayPersonOpen) {
             $this->closePersonOverlay();
+
+            return;
+        }
+
+        if ($this->finalizarConfirmCadastrarCliente) {
+            $this->cancelarCadastrarClienteFinalizar();
 
             return;
         }

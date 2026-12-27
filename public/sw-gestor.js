@@ -1,4 +1,4 @@
-const CACHE_NAME = 'unitec-executivo-v12';
+const CACHE_NAME = 'unitec-executivo-v13';
 const OFFLINE_URL = '/pwa-gestor/offline.html';
 const PRECACHE = [
   OFFLINE_URL,
@@ -93,8 +93,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Manifesto nunca em cache: display standalone precisa chegar fresco.
-  if (url.pathname === '/manifest-gestor.webmanifest') {
+  // Manifestos nunca em cache: display standalone precisa chegar fresco.
+  if (url.pathname === '/manifest-gestor.webmanifest' || url.pathname === '/manifest-gestor-hub.webmanifest') {
     event.respondWith(
       fetch(req, { cache: 'no-store' }).catch(() => caches.match(req))
     );

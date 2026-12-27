@@ -6,6 +6,7 @@ use App\Models\PdvVendaNfce;
 use App\Support\Erp\Nfce\NfceEmpresaEscopo;
 use App\Support\Erp\Nfce\NfceListCaixaLabel;
 use App\Support\Erp\Nfce\NfceListPeriodo;
+use App\Support\Erp\Nfce\NfceSubstituicaoPendente;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
@@ -55,7 +56,7 @@ class NfceListQueryBuilder
         NfceListPeriodo::aplicar($query, $table, $this->periodoDe, $this->periodoAte);
         NfceEmpresaEscopo::aplicarNaListagem($query, $this->empresaId);
 
-        $query->whereIn("{$table}.status", PdvVendaNfce::statusesForTab($this->statusFilter));
+        NfceSubstituicaoPendente::filtrarAba($query, $table, $this->statusFilter);
         PdvVendaNfce::excluirSimuladasForaTransmitidos($query, $this->statusFilter);
 
         if (filled($this->chaveFilter)) {
@@ -72,6 +73,14 @@ class NfceListQueryBuilder
                 PdvVendaNfce::query()->getModel()->getTable().'.id',
                 'asc',
             );
+    }
+
+    /** Busca da tela numa query de NFC-e avulsa (ex.: originais canceladas por substituição). */
+    public function aplicarBusca(Builder $query): void
+    {
+        if (filled($this->localSearch)) {
+            $this->applyLocalSearch($query, mb_strtoupper(trim($this->localSearch), 'UTF-8'));
+        }
     }
 
     protected function applyLocalSearch(Builder $query, string $term): void

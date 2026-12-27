@@ -33,6 +33,7 @@ final class NfeDuplicacaoService
         'xml_cancelamento',
         'venda_id',
         'pdv_venda_id',
+        'origem_pdv',
         'devolucao_compra_id',
         'ordem_servico_id',
         'estoque_baixado',
@@ -69,19 +70,8 @@ final class NfeDuplicacaoService
 
         return DB::transaction(function () use ($origem, $empresaLogadaId): Nfe {
             $params = VendasParametro::forEmpresa($empresaLogadaId);
-            $numero = (string) ($params->peekNumeroNfe() ?? Nfe::nextNumero($empresaLogadaId));
             $serie = (string) ($origem->serie ?: ($params->serie_nfe ?? 1));
-
-            $duplicada = Nfe::query()
-                ->where('empresa_id', $empresaLogadaId)
-                ->where('numero', $numero)
-                ->where('serie', $serie)
-                ->lockForUpdate()
-                ->exists();
-
-            if ($duplicada) {
-                throw new RuntimeException('Número de NF-e já utilizado nesta série.');
-            }
+            $numero = (string) $params->reservarNumeroNfeDisponivel($empresaLogadaId, $serie);
 
             $hoje = ErpTimezone::today();
             $hora = ErpTimezone::nowLocal()->format('H:i:s');
@@ -103,6 +93,7 @@ final class NfeDuplicacaoService
             $payload['estoque_baixado'] = false;
             $payload['venda_id'] = null;
             $payload['pdv_venda_id'] = null;
+            $payload['origem_pdv'] = false;
             $payload['devolucao_compra_id'] = null;
             $payload['ordem_servico_id'] = null;
             $payload['chave'] = null;
@@ -121,7 +112,6 @@ final class NfeDuplicacaoService
                     ->removerMensagensAutomaticasDoTexto($obsDuplicada) ?: null);
 
             $nova = Nfe::query()->create($payload);
-            $params->consumeNumeroNfe();
 
             foreach ($origem->itens as $item) {
                 $itemPayload = collect($item->getAttributes())

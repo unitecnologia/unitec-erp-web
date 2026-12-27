@@ -121,7 +121,7 @@ class ListContasPagar extends ListRecords
             'edit' => 'editConta',
             'delete' => 'pedirExcluirConta',
             'extraKeys' => $extra,
-            'blockingSelector' => '.erp-pagar-forn-rapido, .erp-lookup-modal',
+            'blockingSelector' => '.erp-pagar-forn-rapido, .erp-pagar-plano-rapido, .erp-lookup-modal',
         ];
     }
 

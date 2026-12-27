@@ -5,6 +5,7 @@ namespace App\Filament\Gestor\Pages;
 use App\Filament\Gestor\Concerns\InteractsWithGestorShell;
 use App\Models\GestorPushSubscription;
 use App\Support\Gestor\GestorAprovacaoService;
+use App\Support\Gestor\GestorMultiEmpresaService;
 use App\Support\Gestor\GestorPushService;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -29,6 +30,8 @@ class MaisGestorPage extends Page
 
     public bool $pushDisponivel = false;
 
+    public int $servidoresAtivosCount = 0;
+
     public static function canAccess(): bool
     {
         return static::canAccessGestor();
@@ -40,6 +43,7 @@ class MaisGestorPage extends Page
         $this->aprovacoesPendentes = static::podeVerAprovacoesGestor()
             ? app(GestorAprovacaoService::class)->countPendencias()
             : 0;
+        $this->servidoresAtivosCount = app(GestorMultiEmpresaService::class)->servidoresAtivos()->count();
         $push = app(GestorPushService::class);
         $this->pushDisponivel = $push->isConfigured();
         $user = Auth::user();

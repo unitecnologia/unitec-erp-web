@@ -31,6 +31,7 @@ final class NfceConsultor
             $xml,
             $request->certificate,
             $cUf,
+            limiteSegundos: $request->limiteSegundos,
         );
 
         $parsed = $this->parseConsultaResponse($soapResponse, $chave);

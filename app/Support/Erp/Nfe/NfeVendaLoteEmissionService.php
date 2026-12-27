@@ -158,18 +158,8 @@ final class NfeVendaLoteEmissionService
             $venda,
         ): Nfe {
             $params = VendasParametro::forEmpresa($empresaId);
-            $numero = (string) ($params->peekNumeroNfe() ?? Nfe::nextNumero($empresaId));
             $serie = (string) ($params->serie_nfe ?? 1);
-
-            $duplicada = Nfe::query()
-                ->where('empresa_id', $empresaId)
-                ->where('numero', $numero)
-                ->where('serie', $serie)
-                ->exists();
-
-            if ($duplicada) {
-                throw new RuntimeException('Número de NF-e já utilizado nesta série.');
-            }
+            $numero = (string) $params->reservarNumeroNfeDisponivel($empresaId, $serie);
 
             $ibptTexto = trim((string) ($totais['ibpt_texto'] ?? ''));
             $mensagensLegais = app(\App\Support\Erp\Fiscal\FiscalMensagensLegais::class);
@@ -249,8 +239,6 @@ final class NfeVendaLoteEmissionService
                 'situacao' => Nfe::SITUACAO_ABERTA,
                 'status' => Nfe::STATUS_ABERTA,
             ]);
-
-            $params->consumeNumeroNfe();
 
             foreach ($calculated['rows'] as $row) {
                 NfeItem::query()->create([

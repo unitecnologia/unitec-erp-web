@@ -23,6 +23,8 @@ class NfeDanfeReportService
     public function __construct(
         private readonly CompraDanfeReportService $danfe = new CompraDanfeReportService(),
         private readonly NfeDanfeXmlRtcExtractor $xmlRtc = new NfeDanfeXmlRtcExtractor(),
+        private readonly NfeChaveBarcode $chaveBarcode = new NfeChaveBarcode(),
+        private readonly NfeDanfePageLayout $pageLayout = new NfeDanfePageLayout(),
     ) {}
 
     public function loadNfe(Nfe $nfe): Nfe
@@ -100,7 +102,7 @@ class NfeDanfeReportService
             $emitente['ie_st'] = (string) $xmlRtc['ie_st'];
         }
 
-        return [
+        $payload = [
             'nfe' => $nfe,
             'empresa' => $empresa,
             'cliente' => $cliente,
@@ -108,7 +110,7 @@ class NfeDanfeReportService
             'destinatario' => $this->buildPersonBlock($cliente),
             'chave' => $this->onlyDigits($nfe->chave),
             'chaveFormatada' => $this->danfe->formatChave($nfe->chave),
-            'barcodeDataUri' => $this->danfe->barcodeDataUri($nfe->chave),
+            'barcodeDataUri' => $this->chaveBarcode->dataUri($nfe->chave),
             'numeroNota' => $this->danfe->formatNumeroNota($nfe->numero),
             'serie' => str_pad(ltrim((string) ($nfe->serie ?: $keyParts['serie']), '0') ?: '0', 3, '0', STR_PAD_LEFT),
             'modelo' => str_pad((string) ($nfe->modelo ?: $keyParts['modelo'] ?: '55'), 2, '0', STR_PAD_LEFT),
@@ -128,7 +130,7 @@ class NfeDanfeReportService
             'informacoesComplementares' => $xmlInfAdic['infCpl'] ?? $this->buildInformacoesComplementares($nfe, $empresa),
             'informacoesFisco' => $xmlInfAdic['infAdFisco'] ?? (filled($nfe->obs_fisco) ? trim((string) $nfe->obs_fisco) : ''),
             'logoDataUri' => $logoDataUri,
-            'logoUrl' => $logoDataUri === null ? $empresa?->logoUrl() : null,
+            'logoUrl' => null,
             'printedAt' => ErpTimezone::toLocal(),
             'printedBy' => trim((string) (Auth::user()?->name ?? '')),
             'danfeRtc' => $danfeRtc,
@@ -136,6 +138,9 @@ class NfeDanfeReportService
             'crt' => $crt,
             'crtLabel' => $crtLabel,
         ];
+        $payload['danfePages'] = $this->pageLayout->paginate($payload);
+
+        return $payload;
     }
 
     /**
@@ -279,7 +284,6 @@ class NfeDanfeReportService
         $pdf = Pdf::loadView($view, $data)->setPaper('a4', 'portrait');
         $dompdf = $pdf->getDomPDF();
         $dompdf->render();
-        $this->stampFolha($dompdf, $data);
 
         return response($dompdf->output(), 200, [
             'Content-Type' => 'application/pdf',
@@ -297,7 +301,6 @@ class NfeDanfeReportService
         $pdf = Pdf::loadView($view, $data)->setPaper('a4', 'portrait');
         $dompdf = $pdf->getDomPDF();
         $dompdf->render();
-        $this->stampFolha($dompdf, $data);
         file_put_contents($path, $dompdf->output());
     }
 
@@ -1050,11 +1053,6 @@ class NfeDanfeReportService
      */
     protected function logoDataUriDanfe(?Empresa $empresa): ?string
     {
-        $uri = $this->danfe->logoDataUri($empresa);
-        if (filled($uri)) {
-            return $uri;
-        }
-
         if (! $empresa || blank($empresa->logo_path)) {
             return null;
         }
@@ -1080,7 +1078,16 @@ class NfeDanfeReportService
                 continue;
             }
 
-            $mime = mime_content_type($absolute) ?: 'image/png';
+            $mime = mime_content_type($absolute) ?: null;
+            if (! is_string($mime) || ! str_starts_with($mime, 'image/')) {
+                $ext = strtolower((string) pathinfo($absolute, PATHINFO_EXTENSION));
+                $mime = match ($ext) {
+                    'jpg', 'jpeg' => 'image/jpeg',
+                    'gif' => 'image/gif',
+                    'webp' => 'image/webp',
+                    default => 'image/png',
+                };
+            }
 
             return 'data:'.$mime.';base64,'.base64_encode($contents);
         }

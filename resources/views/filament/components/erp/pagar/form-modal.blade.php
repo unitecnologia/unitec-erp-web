@@ -16,11 +16,11 @@
         if (! $wire.contaFormModalOpen) return;
         if ($event.key === 'Escape') {
             $event.preventDefault();
-            if (saving || $wire.contaFormSalvando || $wire.fornecedorRapidoSalvando) return;
+            if (saving || $wire.contaFormSalvando || $wire.fornecedorRapidoSalvando || $wire.planoContaRapidoSalvando) return;
             $wire.handleContaFormEscape();
             return;
         }
-        if ($wire.fornecedorRapidoModalOpen) return;
+        if ($wire.fornecedorRapidoModalOpen || $wire.planoContaRapidoModalOpen) return;
         if ($event.key === 'F5') {
             $event.preventDefault();
             if ($event.repeat || saving || $wire.contaFormSalvando) return;
@@ -187,16 +187,25 @@
                     @error('contaFormCompetencia') <em class="erp-pagar-form-modal__error">{{ $message }}</em> @enderror
                 </label>
 
-                <label class="erp-pagar-form-modal__field erp-pagar-form-modal__field--md">
+                <div class="erp-pagar-form-modal__field erp-pagar-form-modal__field--md">
                     <span>Plano DRE</span>
-                    <select class="erp-pagar-form-modal__input" wire:model="contaFormPlanoContaId">
-                        <option value="">— não informado —</option>
-                        @foreach ($this->contaFormPlanosOptions() as $planoOpt)
-                            <option value="{{ $planoOpt['id'] }}">{{ $planoOpt['label'] }}</option>
-                        @endforeach
-                    </select>
+                    <div class="erp-pagar-form-modal__plus-row">
+                        <select class="erp-pagar-form-modal__input" wire:model="contaFormPlanoContaId">
+                            <option value="">— não informado —</option>
+                            @foreach ($this->contaFormPlanosOptions() as $planoOpt)
+                                <option value="{{ $planoOpt['id'] }}">{{ $planoOpt['label'] }}</option>
+                            @endforeach
+                        </select>
+                        <button
+                            type="button"
+                            class="erp-pagar-form-modal__plus"
+                            wire:click="openPlanoContaRapidoModal"
+                            title="Novo plano de contas"
+                            aria-label="Novo plano de contas"
+                        >+</button>
+                    </div>
                     @error('contaFormPlanoContaId') <em class="erp-pagar-form-modal__error">{{ $message }}</em> @enderror
-                </label>
+                </div>
 
                 <label class="erp-pagar-form-modal__field erp-pagar-form-modal__field--md">
                     <span>Valor</span>
@@ -313,7 +322,7 @@
                 wire:loading.attr="disabled"
                 wire:target="salvarContaForm,salvarContaFormENovo"
                 x-on:click="
-                    if (saving || $wire.contaFormSalvando || $wire.fornecedorRapidoModalOpen) return;
+                    if (saving || $wire.contaFormSalvando || $wire.fornecedorRapidoModalOpen || $wire.planoContaRapidoModalOpen) return;
                     saving = true;
                     Promise.resolve($wire.salvarContaForm()).finally(() => { saving = false });
                 "
@@ -329,7 +338,7 @@
                     wire:loading.attr="disabled"
                     wire:target="salvarContaForm,salvarContaFormENovo"
                     x-on:click="
-                        if (saving || $wire.contaFormSalvando || $wire.fornecedorRapidoModalOpen) return;
+                        if (saving || $wire.contaFormSalvando || $wire.fornecedorRapidoModalOpen || $wire.planoContaRapidoModalOpen) return;
                         saving = true;
                         Promise.resolve($wire.salvarContaFormENovo()).finally(() => { saving = false });
                     "
@@ -352,4 +361,5 @@
     </div>
 
     @include('filament.components.erp.pagar.fornecedor-rapido-modal')
+    @include('filament.components.erp.pagar.plano-conta-rapido-modal')
 </div>

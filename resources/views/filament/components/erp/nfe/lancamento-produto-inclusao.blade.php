@@ -1,3 +1,6 @@
+@php
+    $nfePdvTravadaInclusao = method_exists($this, 'nfeOrigemPdvComercialTravada') && $this->nfeOrigemPdvComercialTravada();
+@endphp
 <section class="erp-nfe-inclusao" @if ($this->nfeProdutoLookupOpen && $this->nfeProdutoResults !== []) data-lookup-open="1" @endif>
     <div class="erp-nfe-inclusao__box">
         <span class="erp-nfe-inclusao__legend">Produto</span>
@@ -10,15 +13,23 @@
                         id="nfe-inclusao-produto"
                         class="erp-nfe-inclusao__input erp-nfe-inclusao__input--barcode"
                         type="text"
-                        wire:model.live.debounce.200ms="nfeItemProdutoSearch"
-                        wire:focus="openNfeProdutoLookup"
-                        wire:keydown.enter.prevent="confirmarNfeInclusaoProduto($event.target.value)"
-                        wire:keydown.escape.prevent="closeNfeProdutoLookup"
-                        wire:keydown.arrow-up.prevent="moveNfeProdutoSelection(-1)"
-                        wire:keydown.arrow-down.prevent="moveNfeProdutoSelection(1)"
+                        @disabled($nfePdvTravadaInclusao)
+                        @if ($nfePdvTravadaInclusao)
+                            value=""
+                            readonly
+                            data-erp-locked="1"
+                            title="NF-e originada no PDV — itens da venda bloqueados"
+                        @else
+                            wire:model.live.debounce.200ms="nfeItemProdutoSearch"
+                            wire:focus="openNfeProdutoLookup"
+                            wire:keydown.enter.prevent="confirmarNfeInclusaoProduto($event.target.value)"
+                            wire:keydown.escape.prevent="closeNfeProdutoLookup"
+                            wire:keydown.arrow-up.prevent="moveNfeProdutoSelection(-1)"
+                            wire:keydown.arrow-down.prevent="moveNfeProdutoSelection(1)"
+                        @endif
                         data-erp-uppercase
                         autocomplete="off"
-                        placeholder="Código exato, barras ou nome — Enter"
+                        placeholder="{{ $nfePdvTravadaInclusao ? 'Itens da venda do PDV — somente leitura' : 'Código exato, barras ou nome — Enter' }}"
                         role="combobox"
                         aria-autocomplete="list"
                         aria-expanded="{{ $this->nfeProdutoLookupOpen && $this->nfeProdutoResults !== [] ? 'true' : 'false' }}"
@@ -74,8 +85,11 @@
                     id="nfe-inclusao-qtd"
                     class="erp-nfe-inclusao__input"
                     type="text"
-                    wire:model.live.debounce.200ms="nfeItemEntryQtd"
-                    wire:keydown.enter.prevent="focoNfeInclusaoPrecoAposQtd($event.target.value)"
+                    @disabled($nfePdvTravadaInclusao)
+                    @if (! $nfePdvTravadaInclusao)
+                        wire:model.live.debounce.200ms="nfeItemEntryQtd"
+                        wire:keydown.enter.prevent="focoNfeInclusaoPrecoAposQtd($event.target.value)"
+                    @endif
                     inputmode="decimal"
                     autocomplete="off"
                 >
@@ -88,8 +102,11 @@
                         id="nfe-inclusao-preco"
                         class="erp-nfe-inclusao__input"
                         type="text"
-                        wire:model.live.debounce.200ms="nfeItemEntryPreco"
-                        wire:keydown.enter.prevent="confirmarNfeInclusaoPreco($event.target.value)"
+                        @disabled($nfePdvTravadaInclusao)
+                        @if (! $nfePdvTravadaInclusao)
+                            wire:model.live.debounce.200ms="nfeItemEntryPreco"
+                            wire:keydown.enter.prevent="confirmarNfeInclusaoPreco($event.target.value)"
+                        @endif
                         inputmode="decimal"
                         autocomplete="off"
                     >
@@ -98,6 +115,7 @@
                         class="erp-nfe-inclusao__btn-pct"
                         wire:click="abrirNfeModalDescontoItem('form')"
                         title="Desconto / Acréscimo (Ctrl+D)"
+                        @disabled($nfePdvTravadaInclusao)
                     >
                         %
                     </button>

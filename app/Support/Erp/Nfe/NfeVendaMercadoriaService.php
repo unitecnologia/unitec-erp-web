@@ -68,6 +68,26 @@ class NfeVendaMercadoriaService
         }
     }
 
+    public function cfopVendaParaCliente(Empresa $empresa, ?Person $cliente): int
+    {
+        return $this->resolveCfop($empresa, $cliente);
+    }
+
+    public function naturezaDeCfop(int $cfop): string
+    {
+        return $this->formatNaturezaOperacao($cfop);
+    }
+
+    public function formaPgtoDeRotulo(?string $forma): string
+    {
+        return $this->mapFormaPgto($forma);
+    }
+
+    public function meioPgtoDeRotulo(?string $forma): string
+    {
+        return $this->mapMeioPgto($forma);
+    }
+
     /**
      * Cliente mínimo para NF-e (não consumidor; documento e endereço completos).
      */
@@ -245,8 +265,17 @@ class NfeVendaMercadoriaService
 
     public function temNfeAtiva(Venda $venda): bool
     {
+        $venda->loadMissing('pdvVenda');
+        $pdvVendaId = (int) ($venda->pdvVenda?->id ?? 0);
+
         return Nfe::query()
-            ->where('venda_id', $venda->id)
+            ->where(function (Builder $query) use ($venda, $pdvVendaId): void {
+                $query->where('venda_id', $venda->id);
+
+                if ($pdvVendaId > 0) {
+                    $query->orWhere('pdv_venda_id', $pdvVendaId);
+                }
+            })
             ->whereNotIn('status', [
                 Nfe::STATUS_CANCELADA,
                 Nfe::STATUS_INUTILIZADA,

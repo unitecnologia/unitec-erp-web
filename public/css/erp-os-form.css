@@ -1132,6 +1132,11 @@
     z-index: 400 !important;
 }
 
+/* Cadastro de cliente aberto a partir do F4 precisa ficar acima do fechamento. */
+.erp-os-form-page:has(.erp-os-fin) #erp-os-cadastro-overlays .erp-form-overlay {
+    z-index: 450;
+}
+
 /* Concluir: foco programático (1º Enter) não dispara :focus-visible — anel no :focus. */
 .erp-os-fin #erp-os-finalizar-op-faturar:focus,
 .erp-os-fin .erp-pdv-finalizar__operacao-btn--concluir:focus {

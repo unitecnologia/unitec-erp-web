@@ -45,6 +45,9 @@ trait ManagesNfeImportacao
     /** Vínculo com venda PDV importada (NFC-e) — impede baixa duplicada de estoque. */
     public ?int $nfeModalPdvVendaId = null;
 
+    /** NF-e gerada no fechamento do PDV — trava cliente, itens e totais. */
+    public bool $nfeModalOrigemPdv = false;
+
     /** Vínculo com devolução de compra — impede baixa duplicada de estoque na NF-e. */
     public ?int $nfeModalDevolucaoCompraId = null;
 
@@ -65,6 +68,14 @@ trait ManagesNfeImportacao
                 ->warning()
                 ->send();
 
+            return;
+        }
+
+        if (($this->embedsInPdv ?? false) === true) {
+            return;
+        }
+
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
             return;
         }
 
@@ -298,6 +309,10 @@ trait ManagesNfeImportacao
 
     public function confirmNfeImportDocument(): void
     {
+        if (method_exists($this, 'recusarAlteracaoComercialNfePdv') && $this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         if (! $this->nfeImportListOpen) {
             return;
         }

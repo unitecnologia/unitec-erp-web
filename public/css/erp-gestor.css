@@ -1675,3 +1675,520 @@ html, body, .fi-body, .fi-main, .fi-main-ctn, .fi-page, .fi-page-content, .fi-si
 .fi-no-notification.fi-status-success > .fi-no-notification-close-btn {
     display: none !important;
 }
+
+/* ==========================================================================
+   Multiempresas — Hub, Cadastro e Troca Rápida (otimizado para Safari / iOS)
+   ========================================================================== */
+.gestor-menu__icon[data-icon="multi"]::before { content: "⇄"; }
+
+.gestor-login__hub-back {
+    margin: 0.65rem 0 0;
+    text-align: center;
+}
+.gestor-login__hub-back a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    padding: 0 0.9rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #cbd5e1;
+    color: #0f3460;
+    font-size: 0.84rem;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+/* Chip compacto de troca rápida no cabeçalho */
+.gestor-switch-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-top: 0.45rem;
+    padding: 0.35rem 0.7rem;
+    min-height: 34px;
+    border-radius: 999px;
+    border: 1px solid var(--gx-border);
+    background: var(--gx-surface);
+    color: var(--gx-brand);
+    font-size: 0.78rem;
+    font-weight: 750;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.gestor-switch-chip__icon {
+    font-size: 0.9rem;
+    line-height: 1;
+}
+
+/* Hub (/gestor/hub) */
+.gestor-shell__inner--hub {
+    padding-top: calc(0.95rem + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(2rem + var(--gx-safe-b));
+}
+
+.gestor-hub-search {
+    margin-bottom: 0.85rem;
+}
+.gestor-hub-search__input {
+    width: 100%;
+    font-size: 16px; /* Evita auto-zoom do Safari iOS */
+}
+
+.gestor-hub-list {
+    display: grid;
+    gap: 0.65rem;
+}
+
+.gestor-hub-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.95rem 1rem;
+    min-height: 68px;
+    border-radius: var(--gx-radius);
+    border: 1px solid var(--gx-border);
+    background: var(--gx-surface);
+    color: var(--gx-ink);
+    text-decoration: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.gestor-hub-card.is-current {
+    border-color: var(--gx-brand);
+}
+.gestor-hub-card__body {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+.gestor-hub-card__top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+.gestor-hub-card__name {
+    font-size: 1rem;
+    font-weight: 800;
+    color: var(--gx-ink);
+    line-height: 1.25;
+    word-break: break-word;
+}
+.gestor-hub-card__cnpj {
+    margin: 0.25rem 0 0;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--gx-muted);
+    font-variant-numeric: tabular-nums;
+}
+.gestor-hub-card__host {
+    margin: 0.15rem 0 0;
+    font-size: 0.75rem;
+    color: var(--gx-brand);
+    word-break: break-all;
+}
+.gestor-hub-card__arrow {
+    flex: 0 0 auto;
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--gx-muted);
+    line-height: 1;
+}
+
+.gestor-hub-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    background: rgba(26, 79, 140, 0.1);
+    color: var(--gx-brand);
+}
+.gestor-hub-badge--local {
+    background: rgba(15, 122, 74, 0.14);
+    color: var(--gx-accent);
+}
+.gestor-hub-badge--recent {
+    background: rgba(180, 83, 9, 0.14);
+    color: var(--gx-warn);
+}
+.gestor-hub-badge--off {
+    background: rgba(185, 28, 28, 0.12);
+    color: var(--gx-danger);
+}
+
+.gestor-hub-empty {
+    background: var(--gx-surface);
+    border: 1px solid var(--gx-border);
+    border-radius: var(--gx-radius);
+    padding: 1.25rem 1rem;
+    text-align: center;
+}
+.gestor-hub-empty__title {
+    margin: 0 0 0.35rem;
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: var(--gx-ink);
+}
+.gestor-hub-empty__text {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--gx-muted);
+    line-height: 1.4;
+}
+.gestor-hub-empty__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.55rem;
+    margin-top: 0.95rem;
+}
+
+.gestor-hub-foot {
+    margin-top: 1.25rem;
+    text-align: center;
+    display: grid;
+    gap: 0.65rem;
+}
+.gestor-hub-foot__link {
+    display: inline-block;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--gx-brand);
+    text-decoration: none;
+    padding: 0.4rem 0.6rem;
+}
+.gestor-hub-foot__tip {
+    margin: 0;
+    padding: 0.65rem 0.8rem;
+    border-radius: 12px;
+    border: 1px solid var(--gx-border);
+    background: var(--gx-surface);
+    font-size: 0.78rem;
+    color: var(--gx-muted);
+    line-height: 1.4;
+}
+
+/* Tela de Cadastro / Gestão (/gestor/empresas) */
+.gestor-multi-link-card {
+    background: var(--gx-surface);
+    border: 1px solid var(--gx-border);
+    border-radius: var(--gx-radius);
+    padding: 0.95rem 1rem;
+    margin-bottom: 0.9rem;
+}
+.gestor-multi-link-card__url {
+    margin: 0.3rem 0 0.65rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: 10px;
+    border: 1px solid var(--gx-border);
+    background: var(--gx-bg);
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--gx-ink);
+    word-break: break-all;
+}
+.gestor-multi-link-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+.gestor-multi-link-card__hint {
+    margin: 0.65rem 0 0;
+    font-size: 0.78rem;
+    color: var(--gx-muted);
+    line-height: 1.4;
+}
+
+.gestor-multi-toolbar {
+    margin-bottom: 0.9rem;
+}
+
+.gestor-multi-form {
+    background: var(--gx-surface);
+    border: 1px solid var(--gx-border);
+    border-radius: var(--gx-radius);
+    padding: 1rem;
+    margin-bottom: 1rem;
+}
+.gestor-multi-form__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+}
+.gestor-multi-form__head h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 800;
+    color: var(--gx-ink);
+}
+.gestor-link-btn {
+    border: 0;
+    background: transparent;
+    color: var(--gx-brand);
+    font-size: 0.8rem;
+    font-weight: 750;
+    padding: 0.25rem 0.4rem;
+    cursor: pointer;
+}
+.gestor-multi-alert {
+    margin-bottom: 0.75rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: 10px;
+    background: rgba(185, 28, 28, 0.1);
+    border: 1px solid rgba(185, 28, 28, 0.3);
+    color: var(--gx-danger);
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+.gestor-multi-form__fields {
+    display: grid;
+    gap: 0.75rem;
+}
+.gestor-multi-input {
+    font-size: 16px !important; /* Evita auto-zoom do Safari iOS */
+}
+.gestor-multi-field-hint {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 0.74rem;
+    color: var(--gx-muted);
+    line-height: 1.35;
+}
+.gestor-multi-form__row {
+    display: grid;
+    grid-template-columns: 7rem 1fr;
+    gap: 0.75rem;
+    align-items: end;
+}
+.gestor-multi-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--gx-ink);
+    cursor: pointer;
+}
+.gestor-multi-check input[type="checkbox"] {
+    width: 1.15rem;
+    height: 1.15rem;
+    accent-color: var(--gx-brand);
+}
+.gestor-multi-form__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-top: 0.25rem;
+}
+
+.gestor-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 1rem;
+    border-radius: 12px;
+    font-size: 0.88rem;
+    font-weight: 750;
+    text-decoration: none;
+    cursor: pointer;
+    border: 1px solid transparent;
+    -webkit-tap-highlight-color: transparent;
+}
+.gestor-btn--sm {
+    min-height: 38px;
+    padding: 0 0.85rem;
+    font-size: 0.82rem;
+}
+.gestor-btn--primary {
+    background: var(--gx-brand);
+    color: #fff;
+    border-color: var(--gx-brand-2);
+}
+.gestor-shell[data-theme="dark"] .gestor-btn--primary {
+    color: #07111f;
+}
+.gestor-btn--ghost {
+    background: var(--gx-bg);
+    color: var(--gx-ink);
+    border-color: var(--gx-border);
+}
+
+.gestor-multi-list {
+    display: grid;
+    gap: 0.65rem;
+}
+.gestor-multi-item {
+    background: var(--gx-surface);
+    border: 1px solid var(--gx-border);
+    border-radius: var(--gx-radius);
+    padding: 0.9rem 0.95rem;
+    display: grid;
+    gap: 0.7rem;
+}
+.gestor-multi-item.is-inactive {
+    opacity: 0.72;
+}
+.gestor-multi-item__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+.gestor-mini-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 34px;
+    padding: 0 0.7rem;
+    border-radius: 9px;
+    border: 1px solid var(--gx-border);
+    background: var(--gx-bg);
+    color: var(--gx-ink);
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+}
+.gestor-mini-btn--primary {
+    background: var(--gx-brand);
+    border-color: var(--gx-brand);
+    color: #fff;
+}
+.gestor-shell[data-theme="dark"] .gestor-mini-btn--primary {
+    color: #07111f;
+}
+.gestor-mini-btn--danger {
+    color: var(--gx-danger);
+    border-color: rgba(185, 28, 28, 0.35);
+}
+
+/* Bottom Sheet iOS de troca rápida de empresa */
+.gestor-sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgba(7, 17, 31, 0.52);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+}
+.gestor-sheet-backdrop[hidden] {
+    display: none !important;
+}
+.gestor-sheet {
+    width: min(100%, 32rem);
+    max-height: 82dvh;
+    display: flex;
+    flex-direction: column;
+    background: var(--gx-surface);
+    color: var(--gx-ink);
+    border-top-left-radius: 20px;
+    border-top-right-radius: 20px;
+    border: 1px solid var(--gx-border);
+    border-bottom: 0;
+    padding: 0.55rem 0.95rem calc(0.95rem + var(--gx-safe-b));
+    box-sizing: border-box;
+}
+.gestor-sheet__handle {
+    width: 2.5rem;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--gx-border);
+    margin: 0 auto 0.55rem;
+}
+.gestor-sheet__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+}
+.gestor-sheet__head h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 850;
+}
+.gestor-sheet__close {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid var(--gx-border);
+    background: var(--gx-bg);
+    color: var(--gx-ink);
+    font-size: 0.9rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.gestor-sheet__list {
+    display: grid;
+    gap: 0.5rem;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 0.25rem;
+}
+.gestor-sheet__item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.75rem 0.85rem;
+    min-height: 56px;
+    border-radius: 14px;
+    border: 1px solid var(--gx-border);
+    background: var(--gx-bg);
+    color: var(--gx-ink);
+    text-decoration: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.gestor-sheet__item.is-current {
+    border-color: var(--gx-brand);
+    background: var(--gx-surface);
+}
+.gestor-sheet__item-copy {
+    display: grid;
+    gap: 0.12rem;
+    min-width: 0;
+}
+.gestor-sheet__item-copy strong {
+    font-size: 0.92rem;
+    font-weight: 800;
+    color: var(--gx-ink);
+}
+.gestor-sheet__item-copy small {
+    font-size: 0.75rem;
+    color: var(--gx-muted);
+    font-variant-numeric: tabular-nums;
+}
+.gestor-sheet__item-host {
+    color: var(--gx-brand) !important;
+    word-break: break-all;
+}
+.gestor-sheet__item-arrow {
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--gx-muted);
+}
+.gestor-sheet__foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--gx-border);
+}
+.gestor-sheet__foot-link {
+    font-size: 0.82rem;
+    font-weight: 750;
+    color: var(--gx-brand);
+    text-decoration: none;
+    padding: 0.25rem 0;
+}
+

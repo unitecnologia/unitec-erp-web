@@ -1,15 +1,18 @@
 @php
-    $gestorPwaVersion = '8';
+    $gestorPwaVersion = '9';
+    $isGestorHub = trim(request()->path(), '/') === 'gestor/hub';
+    $gestorManifestFile = $isGestorHub ? 'manifest-gestor-hub.webmanifest' : 'manifest-gestor.webmanifest';
+    $gestorAppTitle = $isGestorHub ? 'UNI Gestor' : 'Unitec Executivo';
 @endphp
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#0d2f57">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Unitec Executivo">
-<link rel="manifest" href="{{ asset('manifest-gestor.webmanifest') }}?v={{ $gestorPwaVersion }}">
-<link rel="apple-touch-icon" href="{{ asset('pwa-gestor/icons/icon-192.png') }}?v={{ $gestorPwaVersion }}">
-<title>Unitec Executivo</title>
+<meta name="apple-mobile-web-app-title" content="{{ $gestorAppTitle }}">
+<link rel="manifest" href="{{ asset($gestorManifestFile) }}?v={{ $gestorPwaVersion }}">
+<link rel="apple-touch-icon" sizes="180x180" href="{{ asset('pwa-gestor/icons/icon-192.png') }}?v={{ $gestorPwaVersion }}">
+<title>{{ $gestorAppTitle }}</title>
 
 {{-- Captura beforeinstallprompt o mais cedo possível (antes do JS defer). --}}
 <script>
@@ -77,7 +80,7 @@
             if (!el || el.disabled || el.readOnly) return false;
             if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') return false;
             var type = (el.getAttribute('type') || 'text').toLowerCase();
-            if (['password', 'email', 'number', 'hidden', 'checkbox', 'radio', 'file', 'date', 'time'].indexOf(type) >= 0) {
+            if (['password', 'email', 'url', 'search', 'number', 'hidden', 'checkbox', 'radio', 'file', 'date', 'time'].indexOf(type) >= 0) {
                 return false;
             }
             if (el.getAttribute('inputmode') === 'decimal' || el.getAttribute('inputmode') === 'numeric') {

@@ -15,6 +15,7 @@ use App\Models\NfeFatura;
 use App\Models\NfeItem;
 use App\Models\OperacaoFiscal;
 use App\Models\NfeReferencia;
+use App\Models\PdvVenda;
 use App\Models\Person;
 use App\Models\Product;
 use App\Models\Transportadora;
@@ -29,8 +30,10 @@ use App\Support\Erp\Nfe\NfeClienteCadastro;
 use App\Support\Erp\Nfe\NfeDanfeReportService;
 use App\Support\Erp\Nfe\NfeEspelhoReportService;
 use App\Support\Erp\Nfe\NfeEventoLogger;
+use App\Support\Erp\Nfe\NfePdvVendaService;
 use App\Support\Erp\Orcamento\OrcamentoFaturamentoGuard;
 use App\Support\Erp\Os\OrdemServicoRetorno;
+use App\Support\Erp\Pdv\PdvNfeModelo55;
 use App\Support\Erp\Pdv\PdvNfceFiscalMensagens;
 use App\Support\Erp\WhatsApp\WhatsAppMessageHelper;
 use App\Support\Erp\WhatsApp\WhatsAppPhone;
@@ -44,6 +47,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Js;
 use RuntimeException;
 use Livewire\Attributes\Computed;
@@ -209,6 +213,15 @@ trait ManagesNfeEmissaoModal
             return;
         }
 
+        if (PdvNfeModelo55::operadorSomentePdvNfe() && empty($this->embedsInPdv)) {
+            Notification::make()
+                ->title('Acesso restrito à NF-e da venda do PDV.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
         $this->nfeModalEmpresaEmitenteId = $empresaEmitenteId && $empresaEmitenteId > 0
             ? (int) $empresaEmitenteId
             : null;
@@ -220,6 +233,7 @@ trait ManagesNfeEmissaoModal
         $this->nfeModalStatus = 'ABERTA';
         $this->nfeModalVendaId = null;
         $this->nfeModalPdvVendaId = null;
+        $this->nfeModalOrigemPdv = false;
         $this->nfeModalDevolucaoCompraId = null;
         $this->nfeModalOrdemServicoId = null;
         $this->nfeModalOrcamentoIds = [];
@@ -265,6 +279,69 @@ trait ManagesNfeEmissaoModal
 
     public function closeNfeModal(): void
     {
+        if ($this->deveDescartarRascunhoNfePdvAoSair()) {
+            $this->sairNfePdvDescartandoRascunho();
+
+            return;
+        }
+
+        $this->fecharNfeModalAgora();
+    }
+
+    protected function sairNfePdvDescartandoRascunho(): void
+    {
+        $nfeId = (int) ($this->nfeModalRecordId ?? 0);
+        $nfe = $nfeId > 0 ? Nfe::query()->find($nfeId) : null;
+
+        try {
+            $resultado = app(\App\Support\Erp\Nfe\NfePdvRascunhoDescarteService::class)
+                ->descartarAoSairDoPdv($nfe);
+        } catch (\Throwable $exception) {
+            Notification::make()
+                ->title('Não foi possível sair da NF-e.')
+                ->body($exception->getMessage())
+                ->warning()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
+        if ($resultado === \App\Support\Erp\Nfe\NfePdvRascunhoDescarteService::RESULTADO_AUTORIZADA) {
+            $atualizada = $nfeId > 0
+                ? Nfe::query()->with(['itens.product', 'faturas', 'cliente', 'referencias'])->find($nfeId)
+                : null;
+
+            if ($atualizada) {
+                $this->loadNfeIntoModal($atualizada);
+                $this->showNfeFiscalOverlaySucesso($atualizada);
+            }
+
+            Notification::make()
+                ->title('A NF-e já estava autorizada na SEFAZ.')
+                ->body('A nota não foi descartada. Confirme para concluir a venda no PDV.')
+                ->success()
+                ->send();
+
+            return;
+        }
+
+        $this->fecharNfeModalAgora();
+    }
+
+    protected function deveDescartarRascunhoNfePdvAoSair(): bool
+    {
+        if (! ($this->embedsInPdv ?? false) || ! $this->nfeModalOpen) {
+            return false;
+        }
+
+        $status = mb_strtoupper((string) $this->nfeModalStatus, 'UTF-8');
+
+        return ! in_array($status, ['TRANSMITIDA', 'AUTORIZADA'], true);
+    }
+
+    protected function fecharNfeModalAgora(): void
+    {
         $this->closeNfeFiscalOverlay();
         $this->closeNfeFiscalSucessoOverlay();
         $this->closeNfeFiscalInfoOverlay();
@@ -293,6 +370,7 @@ trait ManagesNfeEmissaoModal
         $this->nfeModalStatus = 'ABERTA';
         $this->nfeModalVendaId = null;
         $this->nfeModalPdvVendaId = null;
+        $this->nfeModalOrigemPdv = false;
         $this->nfeModalDevolucaoCompraId = null;
         $this->nfeModalOrdemServicoId = null;
         $this->nfeModalOrcamentoIds = [];
@@ -311,6 +389,10 @@ trait ManagesNfeEmissaoModal
         $this->nfeModalReferencias = [];
         $this->nfeModalTotais = [];
         $this->clearNfeSelectedRowFoto();
+
+        if (method_exists($this, 'isEmbedsInPdvOverlay') && $this->isEmbedsInPdvOverlay()) {
+            $this->closePdvEmbedOverlay();
+        }
     }
 
     public function setNfeModalMainTab(string $tab): void
@@ -364,6 +446,10 @@ trait ManagesNfeEmissaoModal
 
     public function gerarNfeParcelas(int $parcelas = 1): void
     {
+        if ($this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         $parcelas = max(1, min(120, $parcelas));
         $total = ErpMoney::parseBr($this->nfeModalTotais['total'] ?? '0');
 
@@ -401,6 +487,10 @@ trait ManagesNfeEmissaoModal
      */
     public function limparNfeParcelas(): void
     {
+        if ($this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         $this->nfeModalFaturas = [];
         $this->nfeForm['forma_pgto'] = 'a_vista';
         $this->persistNfeFormaPgtoIfSaved('a_vista');
@@ -516,6 +606,10 @@ trait ManagesNfeEmissaoModal
             return;
         }
 
+        if ($this->nfeOrigemPdvComercialTravada()) {
+            return;
+        }
+
         foreach (['frete', 'seguro', 'outras', 'desconto'] as $key) {
             if (! array_key_exists($key, $pendingTotais)) {
                 continue;
@@ -529,7 +623,15 @@ trait ManagesNfeEmissaoModal
 
     public function saveNfe(bool $quiet = false): bool
     {
+        if ($this->recusarAcessoNfeForaDaVendaPdv($this->nfeModalRecordId ? (int) $this->nfeModalRecordId : null)) {
+            return false;
+        }
+
         $this->ensureNfeDevolucaoVinculos();
+
+        if ($this->nfeOrigemPdvComercialTravada() && ! $this->restaurarComercialNfeOrigemPdv(! $quiet)) {
+            return false;
+        }
 
         $clienteId = (int) ($this->nfeForm['cliente_id'] ?? 0);
 
@@ -605,21 +707,17 @@ trait ManagesNfeEmissaoModal
                 $this->garantirVinculoUnicoDevolucaoCompra($isEditing);
 
                 $params = $empresaId ? VendasParametro::forEmpresa($empresaId) : null;
-                $numero = $isEditing
-                    ? $this->nfeForm['numero']
-                    : (string) ($params?->peekNumeroNfe() ?? Nfe::nextNumero($empresaId));
-
                 $serie = $this->nfeForm['serie'] ?: (string) ($params?->serie_nfe ?? 1);
 
-                if (! $isEditing && $empresaId) {
-                    $duplicada = Nfe::query()
-                        ->where('empresa_id', $empresaId)
-                        ->where('numero', $numero)
-                        ->where('serie', $serie)
-                        ->exists();
-
-                    if ($duplicada) {
-                        Notification::make()->title('Número de NF-e já utilizado nesta série.')->danger()->send();
+                if ($isEditing) {
+                    $numero = $this->nfeForm['numero'];
+                } else {
+                    try {
+                        $numero = $params && $empresaId
+                            ? (string) $params->reservarNumeroNfeDisponivel((int) $empresaId, (string) $serie)
+                            : (string) Nfe::nextNumero($empresaId);
+                    } catch (\RuntimeException $e) {
+                        Notification::make()->title($e->getMessage())->danger()->send();
 
                         return;
                     }
@@ -705,6 +803,10 @@ trait ManagesNfeEmissaoModal
                     'chave_nfe_referenciada' => $this->primeiraChaveReferenciaModal(),
                 ];
 
+                if (Schema::hasColumn('nfes', 'origem_pdv')) {
+                    $payload['origem_pdv'] = $this->nfeOrigemPdvComercialTravada();
+                }
+
                 if ($isEditing) {
                     $nfe = Nfe::query()->find($this->nfeModalRecordId);
 
@@ -723,7 +825,6 @@ trait ManagesNfeEmissaoModal
                     $nfe->update($payload);
                 } else {
                     $nfe = Nfe::query()->create($payload);
-                    $params?->consumeNumeroNfe();
                     $this->nfeModalRecordId = $nfe->id;
                     $this->nfeForm['numero'] = $numero;
                 }
@@ -1075,6 +1176,12 @@ trait ManagesNfeEmissaoModal
             return;
         }
 
+        if ($this->recusarAcessoNfeForaDaVendaPdv($this->nfeModalRecordId ? (int) $this->nfeModalRecordId : null)) {
+            $this->dispatch('erp-nfe-hide-fiscal-progress');
+
+            return;
+        }
+
         try {
             $savedOk = $this->saveNfe(quiet: true);
         } catch (\Illuminate\Validation\ValidationException $e) {
@@ -1108,6 +1215,19 @@ trait ManagesNfeEmissaoModal
         if ($nfe->status !== Nfe::STATUS_ABERTA) {
             Notification::make()
                 ->title('Somente NF-e aberta pode ser transmitida.')
+                ->warning()
+                ->send();
+            $this->dispatch('erp-nfe-hide-fiscal-progress');
+
+            return;
+        }
+
+        $motivoTotalPdv = app(NfePdvVendaService::class)->motivoTotalDivergenteDaVenda($nfe);
+
+        if ($motivoTotalPdv !== null) {
+            Notification::make()
+                ->title('Transmissão bloqueada: total da NF-e diferente da venda.')
+                ->body($motivoTotalPdv)
                 ->warning()
                 ->send();
             $this->dispatch('erp-nfe-hide-fiscal-progress');
@@ -1741,6 +1861,16 @@ trait ManagesNfeEmissaoModal
     {
         $clienteId = (int) ($this->nfeForm['cliente_id'] ?? 0);
 
+        if ($this->nfeOrigemPdvComercialTravada()) {
+            $esperado = $this->clienteIdDaVendaPdvTravada();
+
+            if ($esperado > 0 && $clienteId !== $esperado) {
+                $this->nfeForm['cliente_id'] = (string) $esperado;
+                $clienteId = $esperado;
+                $this->recusarAlteracaoComercialNfePdv();
+            }
+        }
+
         if ($clienteId <= 0) {
             $this->clearNfeClienteDisplay(keepBusca: true);
             $this->nfeForm['uf'] = '';
@@ -1763,6 +1893,12 @@ trait ManagesNfeEmissaoModal
 
     public function updatedNfeClienteBusca(string $value): void
     {
+        if ($this->nfeOrigemPdvComercialTravada()) {
+            $this->fecharNfeSugestoesCliente();
+
+            return;
+        }
+
         $term = trim($value);
 
         if ($term === '') {
@@ -1838,6 +1974,10 @@ trait ManagesNfeEmissaoModal
 
     public function confirmarNfeClienteBusca(): void
     {
+        if ($this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         $term = trim($this->nfeClienteBusca);
 
         if ($term === '') {
@@ -1934,6 +2074,10 @@ trait ManagesNfeEmissaoModal
 
     public function selecionarNfeCliente(int $id): void
     {
+        if ($this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         $person = Person::query()
             ->where('is_cliente', true)
             ->where('ativo', true)
@@ -1966,6 +2110,12 @@ trait ManagesNfeEmissaoModal
             return false;
         }
 
+        if ($this->nfeOrigemPdvComercialTravada()) {
+            $this->notifyPersonCreateBlocked('NF-e originada no PDV — o cliente da venda não pode ser alterado.');
+
+            return false;
+        }
+
         return true;
     }
 
@@ -1989,6 +2139,16 @@ trait ManagesNfeEmissaoModal
 
         if ($this->nfeModalStatus !== 'ABERTA') {
             $this->notifyProductCreateBlocked('NF-e não está aberta — cadastro de produto bloqueado.');
+
+            return false;
+        }
+
+        if (($this->embedsInPdv ?? false) === true) {
+            return false;
+        }
+
+        if ($this->nfeOrigemPdvComercialTravada()) {
+            $this->notifyProductCreateBlocked('NF-e originada no PDV — os itens da venda não podem ser alterados.');
 
             return false;
         }
@@ -2374,6 +2534,12 @@ trait ManagesNfeEmissaoModal
 
     public function updatedNfeFormMovimento(): void
     {
+        if ($this->nfeOrigemPdvComercialTravada()) {
+            $this->nfeForm['movimento'] = 'saida';
+
+            return;
+        }
+
         if ($this->nfeAjusteApplyingEstorno ?? false) {
             return;
         }
@@ -2390,6 +2556,12 @@ trait ManagesNfeEmissaoModal
 
     public function updatedNfeFormFormaPgto(): void
     {
+        if ($this->nfeOrigemPdvComercialTravada()) {
+            $this->restaurarComercialNfeOrigemPdv(true);
+
+            return;
+        }
+
         if (($this->nfeForm['forma_pgto'] ?? '') === 'a_vista') {
             $this->syncNfeModalFaturasAVista();
             $this->persistNfeFormaPgtoIfSaved('a_vista');
@@ -2402,6 +2574,12 @@ trait ManagesNfeEmissaoModal
 
     public function updatedNfeFormMeioPgto(): void
     {
+        if ($this->nfeOrigemPdvComercialTravada()) {
+            $this->restaurarComercialNfeOrigemPdv(true);
+
+            return;
+        }
+
         $normalized = $this->normalizeNfeMeioPgto($this->nfeForm['meio_pgto'] ?? null);
         $this->nfeForm['meio_pgto'] = $normalized;
 
@@ -2433,10 +2611,15 @@ trait ManagesNfeEmissaoModal
 
     protected function loadNfeIntoModal(Nfe $nfe): void
     {
+        if ($this->recusarAcessoNfeForaDaVendaPdv((int) $nfe->id, $nfe)) {
+            return;
+        }
+
         $this->nfeModalRecordId = $nfe->id;
         $this->nfeModalStatus = mb_strtoupper(Nfe::statusLabels()[$nfe->status] ?? $nfe->status, 'UTF-8');
         $this->nfeModalVendaId = $nfe->venda_id ? (int) $nfe->venda_id : null;
         $this->nfeModalPdvVendaId = $nfe->pdv_venda_id ? (int) $nfe->pdv_venda_id : null;
+        $this->nfeModalOrigemPdv = (bool) ($nfe->origem_pdv ?? false);
         $this->nfeModalDevolucaoCompraId = $nfe->devolucao_compra_id ? (int) $nfe->devolucao_compra_id : null;
         $this->nfeModalOrdemServicoId = $nfe->ordem_servico_id ? (int) $nfe->ordem_servico_id : null;
         $this->nfeModalOrcamentoIds = OrcamentoFaturamentoGuard::temVinculoNfe()
@@ -2618,6 +2801,10 @@ trait ManagesNfeEmissaoModal
             return;
         }
 
+        if ($this->recusarAlteracaoComercialNfePdv()) {
+            return;
+        }
+
         $this->nfeSkipTotaisBlur = true;
         $this->commitNfeTotaisExtra($key, $value);
     }
@@ -2625,6 +2812,10 @@ trait ManagesNfeEmissaoModal
     public function nfeTotaisBlur(string $key, string $value): void
     {
         if (! in_array($key, ['frete', 'seguro', 'outras', 'desconto'], true)) {
+            return;
+        }
+
+        if ($this->nfeOrigemPdvComercialTravada()) {
             return;
         }
 
@@ -2640,6 +2831,10 @@ trait ManagesNfeEmissaoModal
 
     protected function commitNfeTotaisExtra(string $key, mixed $value): void
     {
+        if ($this->nfeOrigemPdvComercialTravada()) {
+            return;
+        }
+
         if ($this->nfeModalStatus !== 'ABERTA') {
             return;
         }
@@ -3884,5 +4079,190 @@ trait ManagesNfeEmissaoModal
             ])
             .')'
         );
+    }
+
+    public function nfeOrigemPdvComercialTravada(): bool
+    {
+        return ! empty($this->nfeModalOrigemPdv)
+            && (int) ($this->nfeModalPdvVendaId ?? 0) > 0;
+    }
+
+    protected function recusarAlteracaoComercialNfePdv(): bool
+    {
+        if (! $this->nfeOrigemPdvComercialTravada()) {
+            return false;
+        }
+
+        Notification::make()
+            ->title('NF-e originada no PDV.')
+            ->body('Complemente dados fiscais, transportadora, volumes e observações, sem alterar o valor da venda.')
+            ->warning()
+            ->send();
+
+        return true;
+    }
+
+    protected function clienteIdDaVendaPdvTravada(): int
+    {
+        $pdvVendaId = (int) ($this->nfeModalPdvVendaId ?? 0);
+
+        if ($pdvVendaId <= 0) {
+            return 0;
+        }
+
+        $pdvVenda = PdvVenda::query()->with('venda')->find($pdvVendaId);
+
+        return (int) ($pdvVenda?->person_id ?: $pdvVenda?->venda?->cliente_id ?: 0);
+    }
+
+    protected function restaurarComercialNfeOrigemPdv(bool $avisarSeAlterado = false): bool
+    {
+        $pdvVendaId = (int) ($this->nfeModalPdvVendaId ?? 0);
+        $pdvVenda = $pdvVendaId > 0
+            ? PdvVenda::query()->with(['itens.product', 'pagamentos', 'person', 'venda', 'sessao'])->find($pdvVendaId)
+            : null;
+
+        if (! $pdvVenda) {
+            Notification::make()
+                ->title('Venda do PDV não encontrada.')
+                ->body('Não é possível gravar a NF-e sem o vínculo da venda.')
+                ->danger()
+                ->send();
+
+            return false;
+        }
+
+        try {
+            $payload = app(NfePdvVendaService::class)->montarPayload($pdvVenda);
+        } catch (\Throwable $exception) {
+            Notification::make()
+                ->title('Não foi possível conferir a venda do PDV.')
+                ->body($exception->getMessage())
+                ->danger()
+                ->send();
+
+            return false;
+        }
+
+        $alterado = $this->nfeComercialPdvFoiAlterado($payload);
+        $rows = app(NfePdvVendaService::class)->mesclarComplementoFiscal(
+            $payload['rows'],
+            $this->nfeModalRows,
+        );
+
+        $this->nfeModalVendaId = (int) $payload['venda_id'];
+        $this->nfeForm['cliente_id'] = (string) $payload['cliente_id'];
+        $this->updatedNfeFormClienteId();
+        $this->nfeForm['finalidade'] = $payload['finalidade'];
+        $this->nfeForm['movimento'] = $payload['movimento'];
+        $this->nfeForm['numero_pedido'] = $payload['numero_pedido'];
+        $this->nfeForm['forma_pgto'] = $payload['forma_pgto'];
+        $this->nfeForm['meio_pgto'] = $payload['meio_pgto'];
+        $this->nfeModalFaturas = $payload['faturas'];
+        $this->nfeModalRows = $rows;
+        $this->recalculateNfeTotais();
+
+        if ($avisarSeAlterado && $alterado) {
+            $this->recusarAlteracaoComercialNfePdv();
+        }
+
+        return true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    protected function nfeComercialPdvFoiAlterado(array $payload): bool
+    {
+        if ((int) ($this->nfeForm['cliente_id'] ?? 0) !== (int) ($payload['cliente_id'] ?? 0)) {
+            return true;
+        }
+
+        if (($this->nfeForm['forma_pgto'] ?? '') !== ($payload['forma_pgto'] ?? '')
+            || ($this->nfeForm['meio_pgto'] ?? '') !== ($payload['meio_pgto'] ?? '')
+            || ($this->nfeForm['finalidade'] ?? '') !== ($payload['finalidade'] ?? '')
+            || ($this->nfeForm['movimento'] ?? '') !== ($payload['movimento'] ?? '')) {
+            return true;
+        }
+
+        foreach (['frete', 'seguro', 'outras'] as $chave) {
+            if (ErpMoney::parseBr((string) ($this->nfeModalTotais[$chave] ?? '0'), 2) > 0.009) {
+                return true;
+            }
+        }
+
+        $rowsVenda = $payload['rows'] ?? [];
+
+        if (count($this->nfeModalRows) !== count($rowsVenda)) {
+            return true;
+        }
+
+        foreach ($rowsVenda as $index => $rowVenda) {
+            $atual = $this->nfeModalRows[$index] ?? [];
+
+            if ((int) ($atual['product_id'] ?? 0) !== (int) ($rowVenda['product_id'] ?? 0)) {
+                return true;
+            }
+
+            if (abs(ErpMoney::parseBr($atual['quantidade'] ?? 0, 3) - (float) ($rowVenda['quantidade'] ?? 0)) > 0.0005) {
+                return true;
+            }
+
+            if (abs(ErpMoney::parseBr($atual['valor_unitario'] ?? 0, 3) - (float) ($rowVenda['valor_unitario'] ?? 0)) > 0.0005) {
+                return true;
+            }
+
+            if (abs(ErpMoney::parseBr($atual['desconto'] ?? 0, 2) - (float) ($rowVenda['desconto'] ?? 0)) > 0.009) {
+                return true;
+            }
+
+            if (abs(ErpMoney::parseBr($atual['outros'] ?? 0, 2) - (float) ($rowVenda['outros'] ?? 0)) > 0.009) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Operador só do PDV: só grava/abre a NF-e da venda que ele pode emitir.
+     */
+    protected function recusarAcessoNfeForaDaVendaPdv(?int $nfeId = null, ?Nfe $nfe = null): bool
+    {
+        if (! PdvNfeModelo55::operadorSomentePdvNfe()) {
+            return false;
+        }
+
+        $pdvEsperado = (int) ($this->nfeModalPdvVendaId ?? 0);
+
+        if ($pdvEsperado <= 0) {
+            $pdvEsperado = (int) request()->query('pdv_venda_id', 0);
+        }
+
+        if ($nfeId !== null && $nfeId > 0) {
+            $nfe ??= Nfe::query()->find($nfeId);
+
+            if (! PdvNfeModelo55::nfeAutorizadaParaOperadorPdv($nfe, $pdvEsperado > 0 ? $pdvEsperado : null)) {
+                Notification::make()
+                    ->title('Esta NF-e não pertence à venda autorizada do PDV.')
+                    ->warning()
+                    ->send();
+
+                return true;
+            }
+
+            return false;
+        }
+
+        if ($pdvEsperado <= 0 || ! PdvNfeModelo55::vendaPdvAutorizadaParaOperadorPorId($pdvEsperado)) {
+            Notification::make()
+                ->title('Acesso restrito à NF-e da venda autorizada do PDV.')
+                ->warning()
+                ->send();
+
+            return true;
+        }
+
+        return false;
     }
 }

@@ -1,5 +1,9 @@
 @php
     use App\Models\Person;
+    use App\Support\Erp\DocumentoBrasileiroValidator;
+
+    $pesquisaPjHabilitada = ($this->data['pessoa_tipo'] ?? null) === Person::PESSOA_JURIDICA
+        && DocumentoBrasileiroValidator::isValidCnpj((string) ($this->data['cpf_cnpj'] ?? ''));
 @endphp
 
 <div
@@ -95,8 +99,7 @@
         <button
             type="button"
             data-erp-search-pj
-            wire:loading.attr="disabled"
-            wire:target="searchPessoaJuridica"
+            @disabled(! $pesquisaPjHabilitada)
             class="erp-pcad-form__btn"
         >
             <span class="erp-pcad-form__btn-icon">🔍</span>

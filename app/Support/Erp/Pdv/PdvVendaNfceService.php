@@ -6,6 +6,7 @@ use App\Models\Empresa;
 use App\Models\PdvVenda;
 use App\Models\PdvVendaNfce;
 use App\Models\VendasParametro;
+use App\Support\Erp\Pdv\PdvNfeModelo55;
 use App\Support\Fiscal\NfceTerminalSequencia;
 use App\Support\Fiscal\PdvNfceEmissionService;
 use App\Support\Fiscal\PdvNfceFiscalPayloadBuilder;
@@ -20,7 +21,8 @@ final class PdvVendaNfceService
 
     /**
      * @param  (callable(int, string): void)|null  $onProgress
-     * @param  bool  $fechamentoPdv  limita a espera da SEFAZ ao tempo configurado; esgotada, emite em contingência
+     * @param  bool  $fechamentoPdv  limita a espera da SEFAZ ao tempo configurado: não enviada vira contingência
+     *                              com o mesmo número; enviada sem resposta fica pendente com a mesma chave
      */
     public function registrar(
         PdvVenda $venda,
@@ -31,6 +33,10 @@ final class PdvVendaNfceService
     ): PdvVendaNfce {
         if ($empresa === null) {
             throw new FiscalEngineException('Empresa não configurada para emissão fiscal.');
+        }
+
+        if (PdvNfeModelo55::vendaExigeNfe55($venda)) {
+            throw new FiscalEngineException(PdvNfeModelo55::mensagemBloqueioNfce());
         }
 
         $parametros = VendasParametro::forEmpresa((int) $empresa->id);

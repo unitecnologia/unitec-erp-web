@@ -542,6 +542,13 @@
                     <kbd>Esc</kbd> Voltar
                 </button>
             </footer>
+                @if ($this->finalizarConfirmCadastrarCliente)
+                    @include('filament.components.erp.shared.confirm-cadastrar-cliente-fechamento', [
+                        'titleId' => 'erp-os-fin-cadastro-title',
+                        'simId' => 'erp-os-fin-cadastro-sim',
+                        'naoId' => 'erp-os-fin-cadastro-nao',
+                    ])
+                @endif
         </div>
     </div>
 @endteleport

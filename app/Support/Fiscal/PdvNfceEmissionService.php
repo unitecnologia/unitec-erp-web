@@ -31,13 +31,17 @@ use Unitec\FiscalEngine\Util\CaBundleResolver;
 final class PdvNfceEmissionService
 {
     /**
-     * Espera máxima da autorização no fechamento do PDV. Esgotada depois do envio, a venda segue em
-     * contingência com novo número e a original é cancelada por substituição ou inutilizada em
-     * segundo plano (NfceSubstituicaoService). Configurável em `vendas_parametros.aguardar`.
+     * Espera máxima da autorização no fechamento do PDV. Esgotada antes de a nota sair inteira, vira
+     * contingência com o mesmo número; depois do envio, a chave original é consultada e, sem
+     * autorização confirmada, a nota fica pendente com a mesma chave (nunca outro número, substituição,
+     * cancelamento ou inutilização automáticos). Configurável em `vendas_parametros.aguardar`.
      */
     public const LIMITE_ESPERA_PDV_SEGUNDOS = 7;
 
     public const LIMITE_ESPERA_PDV_MAXIMO_SEGUNDOS = 30;
+
+    /** Consulta da chave original logo após o timeout do PDV: curta para não prender o caixa. */
+    public const LIMITE_CONSULTA_PDV_SEGUNDOS = 5;
 
     /** Valor vazio ou fora da faixa usa o padrão, para nunca travar o caixa nem forçar contingência. */
     public static function limiteEsperaPdv(VendasParametro $parametros): int
@@ -60,7 +64,7 @@ final class PdvNfceEmissionService
      * @param  (callable(int, string): void)|null  $onProgress
      * @param  CarbonInterface|null  $dataEmissao  dhEmi; padrão = fechamento da venda
      * @param  bool  $permitirContingencia  false: SEFAZ indisponível vira erro (sem NFC-e offline)
-     * @param  int|null  $limiteEsperaSegundos  só o fechamento do PDV informa; esgotado = contingência
+     * @param  int|null  $limiteEsperaSegundos  só o fechamento do PDV informa (ver LIMITE_ESPERA_PDV_SEGUNDOS)
      */
     public function emitir(
         PdvVenda $venda,
@@ -523,13 +527,14 @@ final class PdvNfceEmissionService
         Empresa $empresa,
         VendasParametro $parametros,
         ?Certificate $certificate = null,
+        ?int $limiteSegundos = null,
     ): ?ConsultarNfceResponse {
         if (blank($chave)) {
             return null;
         }
 
         try {
-            return $this->consultaService->consultarChave((string) $chave, $empresa, $parametros, $certificate);
+            return $this->consultaService->consultarChave((string) $chave, $empresa, $parametros, $certificate, $limiteSegundos);
         } catch (Throwable) {
             return null;
         }
@@ -649,7 +654,7 @@ final class PdvNfceEmissionService
         if ($conflito !== null) {
             $this->marcar($nfce, PdvVendaNfce::STATUS_REJEITADA, 'Número '.$nfce->numero.' já registrado para outra NFC-e (id '.$conflito.'). Não enviada à SEFAZ.');
 
-            throw new FiscalEngineException('NFC-e nº '.$nfce->numero.' já pertence a outro documento no livro de numeração. Não enviada à SEFAZ; transmita (F5) para emitir com novo número.');
+            throw new FiscalEngineException('NFC-e nº '.$nfce->numero.' já pertence a outro documento no livro de numeração. Não enviada à SEFAZ; no F5 confira o conflito e confirme para emitir com novo número.');
         }
 
         return $nfce;
@@ -716,7 +721,11 @@ final class PdvNfceEmissionService
 
         if (NfceFiscalComunicacao::naoEnviada($exception)) {
             if ($permitirContingencia) {
-                return $this->converterEmContingencia($nfce, $empresa, $parametros, 'SEFAZ indisponível: '.$falha);
+                $motivo = $limiteEsperaSegundos !== null && NfceFiscalComunicacao::tempoEsgotado($exception)
+                    ? 'SEFAZ sem resposta em '.$limiteEsperaSegundos.' s, NFC-e não enviada: '.$falha
+                    : 'SEFAZ indisponível: '.$falha;
+
+                return $this->converterEmContingencia($nfce, $empresa, $parametros, $motivo);
             }
 
             $this->marcar($nfce, PdvVendaNfce::STATUS_PENDENTE, 'SEFAZ indisponível, NFC-e não enviada ('.$falha.'). Transmita novamente (F5).');
@@ -724,30 +733,40 @@ final class PdvNfceEmissionService
             throw $exception;
         }
 
-        // Fechamento do PDV sem resposta no limite: não consulta agora (a consulta também esperaria a SEFAZ).
-        // A original pode ser autorizada depois, então a contingência impressa recebe outro número.
-        if ($permitirContingencia && $limiteEsperaSegundos !== null && NfceFiscalComunicacao::tempoEsgotado($exception)) {
-            return $this->substituirPorContingencia(
-                $nfce,
+        // Fechamento do PDV: a nota saiu e a SEFAZ não respondeu. "Não consta" logo após o envio pode ser
+        // a SEFAZ ainda processando, então sem autorização confirmada a nota fica pendente com a mesma chave.
+        if ($limiteEsperaSegundos !== null) {
+            $consulta = $this->consultarSemFalhar(
+                $nfce->chave,
                 $empresa,
                 $parametros,
-                'SEFAZ sem resposta em '.$limiteEsperaSegundos.' s: '.$falha,
+                $certificate,
+                self::LIMITE_CONSULTA_PDV_SEGUNDOS,
             );
+
+            if ($this->consultaConclusiva($consulta)) {
+                return $this->aplicarConsultaConclusiva($nfce, $empresa, $consulta);
+            }
+
+            $mensagem = 'NFC-e enviada à SEFAZ sem resposta'
+                .(NfceFiscalComunicacao::tempoEsgotado($exception) ? ' em '.$limiteEsperaSegundos.' s' : '')
+                .' ('.$falha.'); '
+                .($consulta === null
+                    ? 'consulta da chave sem resposta.'
+                    : 'consulta da chave: cStat '.$consulta->statusCodigo.' '.trim($consulta->statusMotivo).'.')
+                .' Pendente de confirmação com a mesma chave: consulte (F4) ou transmita (F5) em Gravados. '
+                .'Não emita outro documento para esta venda.';
+
+            $this->marcar($nfce, PdvVendaNfce::STATUS_PENDENTE, $mensagem);
+
+            throw new FiscalEngineException($mensagem);
         }
 
         // Timeout/resposta inválida: a SEFAZ pode ter autorizado. Consulta antes de decidir.
         $consulta = $this->consultarSemFalhar($nfce->chave, $empresa, $parametros, $certificate);
 
-        if ($consulta !== null && ($consulta->autorizada || $consulta->cancelada || $consulta->denegada)) {
-            $nfce = $this->consultaService->aplicarResultado($nfce, $empresa, $consulta);
-
-            if ($nfce->status === PdvVendaNfce::STATUS_AUTORIZADA) {
-                return $nfce;
-            }
-
-            throw new FiscalEngineException(
-                'NFC-e consta na SEFAZ como '.$nfce->status.'. '.trim((string) $nfce->motivo_rejeicao)
-            );
+        if ($this->consultaConclusiva($consulta)) {
+            return $this->aplicarConsultaConclusiva($nfce, $empresa, $consulta);
         }
 
         if ($consulta !== null && $consulta->statusCodigo === PdvNfceConsultaService::CSTAT_NAO_CONSTA) {
@@ -1030,7 +1049,7 @@ final class PdvNfceEmissionService
             .' ('.now()->format('d/m/Y H:i').'): '.$avaliacao['detalhe'].'. ';
 
         return $base.$prefixo.match ($avaliacao['confirmado']) {
-            true => 'Tentativa preservada; F5 emitirá com novo número.',
+            true => 'Tentativa preservada e número mantido; novo número só com a confirmação do operador no F5.',
             false => 'F5 reenviará com o mesmo número.',
             default => ! empty($avaliacao['exige_confirmacao_manual'])
                 ? 'Número mantido; F5 pedirá confirmação manual (consulta pública / cStat 526) antes de emitir com novo número.'
@@ -1186,44 +1205,22 @@ final class PdvNfceEmissionService
         );
     }
 
-    /**
-     * Original enviada sem resposta: contingência com novo número para a venda (é a chave impressa)
-     * e a original registrada para regularização em segundo plano (NfceSubstituicaoService).
-     */
-    private function substituirPorContingencia(
-        PdvVendaNfce $nfce,
-        Empresa $empresa,
-        VendasParametro $parametros,
-        string $motivo,
-    ): PdvVendaNfce {
-        $nfce->loadMissing('pdvVenda');
-        $venda = $nfce->pdvVenda;
+    private function consultaConclusiva(?ConsultarNfceResponse $consulta): bool
+    {
+        return $consulta !== null && ($consulta->autorizada || $consulta->cancelada || $consulta->denegada);
+    }
 
-        if (! $venda instanceof PdvVenda) {
-            throw new FiscalEngineException('NFC-e sem venda vinculada para contingência.');
+    private function aplicarConsultaConclusiva(PdvVendaNfce $nfce, Empresa $empresa, ConsultarNfceResponse $consulta): PdvVendaNfce
+    {
+        $nfce = $this->consultaService->aplicarResultado($nfce, $empresa, $consulta);
+
+        if ($nfce->status === PdvVendaNfce::STATUS_AUTORIZADA) {
+            return $nfce;
         }
 
-        $original = [
-            'chave' => (string) $nfce->chave,
-            'serie' => self::serieInt($nfce),
-            'numero' => (int) $nfce->numero,
-            'ambiente' => (int) $nfce->ambiente,
-            'xml' => (string) $nfce->xml,
-        ];
-
-        $substituta = $this->emitirContingencia(
-            venda: $venda,
-            empresa: $empresa,
-            parametros: $parametros,
-            operacao: (string) $nfce->operacao,
-            motivoContingencia: NfceContingenciaJustificativa::normalize($motivo),
-            registro: $nfce,
-            serieNfce: $original['serie'],
+        throw new FiscalEngineException(
+            'NFC-e consta na SEFAZ como '.$nfce->status.'. '.trim((string) $nfce->motivo_rejeicao)
         );
-
-        NfceSubstituicaoService::registrar($substituta, $original);
-
-        return $substituta;
     }
 
     private function marcar(PdvVendaNfce $nfce, string $status, string $motivo): void

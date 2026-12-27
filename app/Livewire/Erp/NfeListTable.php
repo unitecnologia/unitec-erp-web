@@ -5,6 +5,7 @@ namespace App\Livewire\Erp;
 use App\Models\Nfe;
 use App\Support\Erp\ErpTableSort;
 use App\Support\Erp\Nfe\NfeListRowFormatter;
+use App\Support\Erp\Pdv\PdvNfeModelo55;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -245,6 +246,12 @@ class NfeListTable extends Component
     {
         $table = (new Nfe)->getTable();
         $query = Nfe::query();
+
+        if (PdvNfeModelo55::operadorSomentePdvNfe()) {
+            $query->whereRaw('1 = 0');
+
+            return $query;
+        }
 
         $empresaId = \App\Support\Erp\ErpContext::currentEmpresaId();
 

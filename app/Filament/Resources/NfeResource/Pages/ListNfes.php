@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\NfeResource\Pages;
 
+use App\Filament\Concerns\EmbedsInPdvOverlay;
 use App\Filament\Concerns\InteractsWithErpListPage;
 use App\Filament\Concerns\InteractsWithErpPermissions;
 use App\Filament\Concerns\InteractsWithLocalClienteSearchLookup;
@@ -28,6 +29,7 @@ use App\Models\Nfe;
 use App\Models\OperacaoFiscal;
 use App\Models\OrdemServico;
 use App\Models\OutrasSaidaMovimento;
+use App\Models\PdvVenda;
 use App\Models\Person;
 use App\Models\Transportadora;
 use App\Models\Venda;
@@ -39,7 +41,9 @@ use App\Support\Erp\Nfe\NfeClienteCadastro;
 use App\Support\Erp\Nfe\NfeDevolucaoCompraService;
 use App\Support\Erp\Nfe\NfeListStatusCounts;
 use App\Support\Erp\Nfe\NfeOrdemServicoService;
+use App\Support\Erp\Nfe\NfePdvVendaService;
 use App\Support\Erp\Nfe\NfeVendaMercadoriaService;
+use App\Support\Erp\Pdv\PdvNfeModelo55;
 use App\Support\Erp\Os\OrdemServicoRetorno;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
@@ -53,6 +57,7 @@ use Livewire\Attributes\Url;
 
 class ListNfes extends ListRecords
 {
+    use EmbedsInPdvOverlay;
     use InteractsWithErpListPage;
     use InteractsWithErpPermissions;
     use InteractsWithLocalClienteSearchLookup {
@@ -136,10 +141,33 @@ class ListNfes extends ListRecords
             return;
         }
 
+        if (PdvNfeModelo55::operadorSomentePdvNfe()) {
+            $pdvVendaIdSomente = (int) request()->query('pdv_venda_id', 0);
+            if ($pdvVendaIdSomente > 0) {
+                $this->abrirNfeDePdvVenda($pdvVendaIdSomente);
+
+                return;
+            }
+
+            Notification::make()
+                ->title('Acesso restrito à NF-e da venda do PDV.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
         $vendaId = (int) request()->query('venda_id', 0);
         if ($vendaId > 0) {
             $emitenteId = (int) request()->query('empresa_emitente_id', 0);
             $this->abrirNfeDeVendaMercadoria($vendaId, $emitenteId > 0 ? $emitenteId : null);
+
+            return;
+        }
+
+        $pdvVendaId = (int) request()->query('pdv_venda_id', 0);
+        if ($pdvVendaId > 0) {
+            $this->abrirNfeDePdvVenda($pdvVendaId);
 
             return;
         }
@@ -157,6 +185,22 @@ class ListNfes extends ListRecords
     protected static function erpListPageClass(): string
     {
         return 'erp-nfe-page';
+    }
+
+    public function getPageClasses(): array
+    {
+        $classes = [
+            ...parent::getPageClasses(),
+            'erp-list-page',
+            static::erpListPageClass(),
+            ...$this->erpListExtraPageClasses(),
+        ];
+
+        if ($this->embedsInPdv) {
+            $classes[] = 'erp-pdv-embed';
+        }
+
+        return $classes;
     }
 
     /**
@@ -413,6 +457,19 @@ class ListNfes extends ListRecords
             ->with(['cliente', 'transportadora', 'itens.product', 'faturas', 'referencias', 'empresa', 'venda.forcaVendasOrder'])
             ->find($nfeId);
 
+        if (PdvNfeModelo55::operadorSomentePdvNfe()) {
+            $pdvEsperado = (int) request()->query('pdv_venda_id', 0);
+
+            if (! PdvNfeModelo55::nfeAutorizadaParaOperadorPdv($nfe, $pdvEsperado > 0 ? $pdvEsperado : null)) {
+                Notification::make()
+                    ->title('Esta NF-e não pertence à venda autorizada do PDV.')
+                    ->warning()
+                    ->send();
+
+                return;
+            }
+        }
+
         if (! $nfe) {
             Notification::make()
                 ->title('NF-e não encontrada.')
@@ -613,6 +670,116 @@ class ListNfes extends ListRecords
         $this->dispatch('erp-nfe-focus-item-codigo');
     }
 
+    /**
+     * PDV: abre a tela de NF-e da retaguarda já preenchida com a venda.
+     * A venda só é concluída depois da transmissão.
+     */
+    public function abrirNfeDePdvVenda(int $pdvVendaId): void
+    {
+        $empresaId = \App\Support\Erp\ErpContext::currentEmpresaId();
+
+        $pdvVenda = PdvVenda::query()
+            ->with(['itens.product', 'pagamentos', 'person', 'venda', 'sessao'])
+            ->whereKey($pdvVendaId)
+            ->when(
+                $empresaId,
+                fn (Builder $query, int $id) => $query->whereHas(
+                    'sessao',
+                    fn (Builder $sessao) => $sessao->where('empresa_id', $id),
+                ),
+            )
+            ->first();
+
+        if (! $pdvVenda) {
+            Notification::make()
+                ->title('Venda do PDV não encontrada.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        if (PdvNfeModelo55::operadorSomentePdvNfe()
+            && ! PdvNfeModelo55::vendaPdvAutorizadaParaOperador($pdvVenda)) {
+            Notification::make()
+                ->title('Esta venda do PDV não está autorizada para o operador.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        $existente = PdvNfeModelo55::nfeAtivaDaVendaPdv($pdvVenda);
+
+        if ($existente) {
+            if ($existente->status === Nfe::STATUS_ABERTA) {
+                $existente->load(['cliente', 'transportadora', 'itens.product', 'faturas', 'referencias', 'empresa', 'venda']);
+                $this->highlightedRecordId = (int) $existente->id;
+                $this->loadNfeIntoModal($existente);
+
+                Notification::make()
+                    ->title('NF-e da venda reaberta.')
+                    ->body('Revise os dados e transmita a nota.')
+                    ->info()
+                    ->send();
+
+                return;
+            }
+
+            Notification::make()
+                ->title('Esta venda já possui NF-e nº '.ltrim((string) $existente->numero, '0').'.')
+                ->body('Não é possível emitir outra nota para a mesma venda.')
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        try {
+            $payload = app(NfePdvVendaService::class)->montarPayload($pdvVenda);
+
+            $this->createNfe();
+
+            $this->nfeModalVendaId = (int) $payload['venda_id'];
+            $this->nfeModalPdvVendaId = (int) $payload['pdv_venda_id'];
+            $this->nfeModalOrigemPdv = true;
+            $this->nfeForm['cliente_id'] = (string) $payload['cliente_id'];
+            $this->updatedNfeFormClienteId();
+            $this->nfeForm['finalidade'] = $payload['finalidade'];
+            $this->nfeForm['movimento'] = $payload['movimento'];
+            $this->nfeForm['numero_pedido'] = $payload['numero_pedido'];
+            $this->nfeForm['natureza_operacao'] = $payload['natureza_operacao'];
+            $this->nfeForm['data_emissao'] = $payload['data_emissao'];
+            $this->nfeForm['data_saida'] = $payload['data_saida'];
+            $this->nfeForm['forma_pgto'] = $payload['forma_pgto'];
+            $this->nfeForm['meio_pgto'] = $payload['meio_pgto'];
+            $this->nfeForm['obs_contribuinte'] = mb_strtoupper((string) $payload['obs_contribuinte'], 'UTF-8');
+            $this->nfeModalFaturas = $payload['faturas'];
+            $this->nfeModalRows = $payload['rows'];
+            $this->recalculateNfeTotais();
+        } catch (\Throwable $exception) {
+            $this->nfeModalOpen = false;
+
+            Notification::make()
+                ->title('Não foi possível preparar a NF-e da venda do PDV.')
+                ->body($exception->getMessage())
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        $this->js('queueMicrotask(() => $wire.saveNfeDraftFromMount())');
+
+        Notification::make()
+            ->title('NF-e de venda preparada.')
+            ->body('Revise os dados e transmita a nota.')
+            ->success()
+            ->send();
+
+        $this->dispatch('erp-nfe-focus-item-codigo');
+    }
+
     private function abrirNfeDeOrdemServico(int $ordemServicoId): void
     {
         $empresaId = \App\Support\Erp\ErpContext::currentEmpresaId();
@@ -770,6 +937,12 @@ class ListNfes extends ListRecords
     protected function buildCountsBaseQuery(): Builder
     {
         $query = parent::getTableQuery();
+
+        if (PdvNfeModelo55::operadorSomentePdvNfe()) {
+            $query->whereRaw('1 = 0');
+
+            return $query;
+        }
 
         $empresaId = \App\Support\Erp\ErpContext::currentEmpresaId();
 

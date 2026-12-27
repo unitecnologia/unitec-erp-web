@@ -45,6 +45,30 @@
                     </span>
                 </a>
 
+                @if ($this->possuiMultiServidoresGestor())
+                <a class="gestor-menu__item" href="{{ $this->hubUrlGestor() }}" wire:navigate>
+                    <span class="gestor-menu__icon" data-icon="multi"></span>
+                    <span>
+                        <strong>Trocar empresa (Hub)</strong>
+                        <small>{{ $servidoresAtivosCount }} empresas configuradas</small>
+                    </span>
+                </a>
+                @endif
+
+                <a class="gestor-menu__item" href="{{ $this->empresasCadastroUrlGestor() }}" wire:navigate>
+                    <span class="gestor-menu__icon" data-icon="multi"></span>
+                    <span>
+                        <strong>Multiempresas</strong>
+                        <small>
+                            @if ($servidoresAtivosCount > 0)
+                                {{ $servidoresAtivosCount }} {{ $servidoresAtivosCount === 1 ? 'servidor ativo' : 'servidores ativos' }}
+                            @else
+                                Cadastrar servidores do Gestor
+                            @endif
+                        </small>
+                    </span>
+                </a>
+
                 @if ($pushDisponivel)
                     <button type="button" class="gestor-menu__item" onclick="window.UnitecGestorPush && window.UnitecGestorPush.toggle($wire)">
                         <span class="gestor-menu__icon" data-icon="bell"></span>

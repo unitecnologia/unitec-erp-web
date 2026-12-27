@@ -6,9 +6,11 @@ use App\Filament\Resources\NfceResource;
 use App\Http\Controllers\Controller;
 use App\Models\Empresa;
 use App\Models\PdvVendaNfce;
+use App\Support\Erp\Nfce\NfceSubstituidasCanceladas;
 use App\Support\Erp\Queries\NfceListQueryBuilder;
 use App\Support\Erp\Reports\NfceRelatorioReport;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -34,6 +36,7 @@ class NfceRelatorioReportController extends Controller
             'detalhadoSections' => NfceRelatorioReport::buildDetalhado($nfces),
             'tributacaoRows' => $this->tributacaoEmLotes($nfces),
             'grandTotal' => NfceRelatorioReport::formatMoney(NfceRelatorioReport::grandTotal($nfces)),
+            'substituidas' => NfceRelatorioReport::resumoSubstituidas($nfces),
             'printedAt' => now(),
             'empresaEnderecoLinha1' => $empresaEnderecoLinha1,
             'empresaEnderecoLinha2' => $empresaEnderecoLinha2,
@@ -67,8 +70,9 @@ class NfceRelatorioReportController extends Controller
     protected function nfcesDoRelatorio(NfceListQueryBuilder $builder): EloquentCollection
     {
         $table = (new PdvVendaNfce)->getTable();
+        $vendaColunas = ['pdvVenda' => static fn ($query) => $query->select(['id', 'total', 'fechado_em'])];
 
-        return $builder->build()
+        $nfces = $builder->build()
             ->setEagerLoads([])
             ->select([
                 $table.'.id',
@@ -78,10 +82,37 @@ class NfceRelatorioReportController extends Controller
                 $table.'.autorizada_em',
                 $table.'.pdv_venda_id',
             ])
-            ->with([
-                'pdvVenda' => static fn ($query) => $query->select(['id', 'total', 'fechado_em']),
-            ])
+            ->with($vendaColunas)
             ->get();
+
+        if ($builder->statusFilter !== PdvVendaNfce::TAB_CANCELADOS) {
+            return $nfces;
+        }
+
+        // Mesmo critério da aba Cancelados: originais canceladas por substituição (110112).
+        $originais = NfceSubstituidasCanceladas::registrosRelatorio(
+            NfceSubstituidasCanceladas::query(
+                $builder->empresaId,
+                $builder->periodoDe,
+                $builder->periodoAte,
+                $builder->chaveFilter,
+                $builder->searchColumn,
+                $builder->localSearch,
+                static fn (Builder $query) => $builder->aplicarBusca($query),
+            ),
+            $vendaColunas,
+        );
+
+        if ($originais === []) {
+            return $nfces;
+        }
+
+        return $nfces->concat($originais)
+            ->sortBy(static fn (PdvVendaNfce $nfce): array => [
+                (string) ($nfce->pdvVenda?->fechado_em ?? ''),
+                (int) $nfce->numero,
+            ])
+            ->values();
     }
 
     /**
@@ -102,7 +133,9 @@ class NfceRelatorioReportController extends Controller
                 $ids[] = (int) $nota->id;
             }
 
-            $xmls = PdvVendaNfce::query()->whereIn('id', $ids)->pluck('xml', 'id');
+            $reais = array_values(array_filter($ids, static fn (int $id): bool => $id > 0));
+            $xmls = ($reais === [] ? collect() : PdvVendaNfce::query()->whereIn('id', $reais)->pluck('xml', 'id'))
+                ->union(NfceSubstituidasCanceladas::xmlsOriginais(array_values(array_diff($ids, $reais))));
 
             foreach ($lote as $nota) {
                 $id = (int) $nota->id;

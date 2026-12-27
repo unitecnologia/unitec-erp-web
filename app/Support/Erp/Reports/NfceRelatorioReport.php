@@ -4,6 +4,7 @@ namespace App\Support\Erp\Reports;
 
 use App\Models\PdvVendaNfce;
 use App\Support\Erp\ErpTimezone;
+use App\Support\Erp\Nfce\NfceSubstituidasCanceladas;
 use Illuminate\Support\Collection;
 
 class NfceRelatorioReport
@@ -161,6 +162,7 @@ class NfceRelatorioReport
                 'chave' => self::formatChaveAcesso((string) ($nfce->chave ?? '')),
                 'protocolo' => self::formatProtocolo((string) ($nfce->protocolo ?? '')),
                 'total' => self::formatMoney(self::nfceTotal($nfce)),
+                'substituida' => NfceSubstituidasCanceladas::ehOriginal($nfce),
             ];
         }
 
@@ -307,6 +309,26 @@ class NfceRelatorioReport
     public static function grandTotal(Collection $nfces): float
     {
         return (float) $nfces->sum(fn (PdvVendaNfce $nfce): float => self::nfceTotal($nfce));
+    }
+
+    /**
+     * Originais canceladas por substituição incluídas no relatório (já somadas no total).
+     *
+     * @param  Collection<int, PdvVendaNfce>  $nfces
+     * @return array{qtd: int, total: string}|null
+     */
+    public static function resumoSubstituidas(Collection $nfces): ?array
+    {
+        $originais = $nfces->filter(fn (PdvVendaNfce $nfce): bool => NfceSubstituidasCanceladas::ehOriginal($nfce));
+
+        if ($originais->isEmpty()) {
+            return null;
+        }
+
+        return [
+            'qtd' => $originais->count(),
+            'total' => self::formatMoney((float) $originais->sum(fn (PdvVendaNfce $nfce): float => self::nfceTotal($nfce))),
+        ];
     }
 
     public static function periodSummary(?string $de, ?string $ate): ?string

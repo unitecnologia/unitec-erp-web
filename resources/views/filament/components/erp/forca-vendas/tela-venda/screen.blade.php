@@ -228,6 +228,45 @@
             const parcelasOpen = !!$wire.fvTabelaPrazoConsulta;
             const tabelasPrazoOpen = !!$wire.fvTabelasPrazoListaAberta;
             const transporteOpen = !!$wire.fvTransporteModalOpen;
+            const cadastroConfirmOpen = !!document.getElementById('erp-fv-fin-cadastro-title');
+
+            if (cadastroConfirmOpen) {
+                if ($event.key === 'Enter') {
+                    $event.preventDefault();
+                    $event.stopPropagation();
+                    if (document.activeElement?.id === 'erp-fv-fin-cadastro-nao') {
+                        $wire.cancelarCadastrarClienteFinalizar();
+                    } else {
+                        $wire.confirmarCadastrarClienteFinalizar();
+                    }
+                    return;
+                }
+                if ($event.key === 'Escape') {
+                    $event.preventDefault();
+                    $event.stopPropagation();
+                    $wire.cancelarCadastrarClienteFinalizar();
+                    return;
+                }
+                if ($event.key === 'ArrowLeft' || $event.key === 'ArrowRight') {
+                    $event.preventDefault();
+                    const sim = document.getElementById('erp-fv-fin-cadastro-sim');
+                    const nao = document.getElementById('erp-fv-fin-cadastro-nao');
+                    (document.activeElement === nao ? sim : nao)?.focus();
+                    return;
+                }
+                if (String($event.key || '').toLowerCase() === 's' && !$event.ctrlKey && !$event.altKey && !$event.metaKey) {
+                    $event.preventDefault();
+                    $wire.confirmarCadastrarClienteFinalizar();
+                    return;
+                }
+                if (String($event.key || '').toLowerCase() === 'n' && !$event.ctrlKey && !$event.altKey && !$event.metaKey) {
+                    $event.preventDefault();
+                    $wire.cancelarCadastrarClienteFinalizar();
+                    return;
+                }
+                $event.preventDefault();
+                return;
+            }
 
             if (transporteOpen) {
                 if ($event.key === 'Escape') { $event.preventDefault(); $wire.fecharFvTransporteModal(); return; }
@@ -1414,6 +1453,9 @@
             if (window.__erpFvFinClosing) return Promise.resolve();
             const root = document.querySelector('.erp-fv-fin');
             if (! root || root.getAttribute('data-erp-fv-fin-closing') === '1') return Promise.resolve();
+            if (document.getElementById('erp-fv-fin-cadastro-title')) {
+                return Promise.resolve(window.erpFvCall(wire, 'cancelarCadastrarClienteFinalizar')).catch(() => null);
+            }
 
             let comp = null;
             try {

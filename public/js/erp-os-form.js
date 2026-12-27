@@ -289,6 +289,40 @@ function osCadastroOverlayHost() {
     return document.getElementById('erp-os-cadastro-overlays');
 }
 
+function osPersonOverlayBaseUrl(host) {
+    if (! host) {
+        return '';
+    }
+
+    if (! host.dataset.personUrlBase) {
+        host.dataset.personUrlBase = String(host.dataset.personUrl || '')
+            .replace(/([?&])cpf_cnpj=\d+/g, '$1')
+            .replace(/[?&]$/, '')
+            .replace('?&', '?');
+    }
+
+    return host.dataset.personUrlBase;
+}
+
+window.erpOsSetPersonOverlayDocumento = function (cpf) {
+    const host = osCadastroOverlayHost();
+
+    if (! host) {
+        return;
+    }
+
+    const base = osPersonOverlayBaseUrl(host);
+    const digits = String(cpf || '').replace(/\D/g, '');
+
+    host.dataset.personUrl = (digits.length === 11 || digits.length === 14)
+        ? base + (base.includes('?') ? '&' : '?') + 'cpf_cnpj=' + digits
+        : base;
+};
+
+window.erpOsOpenCadastroOverlayPerson = function () {
+    return openOsCadastroOverlay('person');
+};
+
 function closeOsCadastroOverlayDom() {
     const host = osCadastroOverlayHost();
 
@@ -303,6 +337,8 @@ function closeOsCadastroOverlayDom() {
 
         return false;
     }
+
+    window.erpOsSetPersonOverlayDocumento?.('');
 
     const iframe = overlay.querySelector('iframe');
 
@@ -565,6 +601,10 @@ function openOsCadastroOverlay(kind) {
 }
 
 function requestOsCadastroOverlay(kind) {
+    if (kind === 'person') {
+        window.erpOsSetPersonOverlayDocumento?.('');
+    }
+
     if (! openOsCadastroOverlay(kind)) {
         return;
     }
@@ -933,6 +973,62 @@ function bindErpOsFormKeys() {
             const emNotaFooter = emCpfNota || emInfos;
             const emDividir = !! alvo?.closest?.('[data-erp-dividir-conta]');
             const parcelasOpen = document.querySelector('.erp-os-fin .erp-pdv-parcelas-overlay');
+
+            if (document.querySelector('#erp-os-cadastro-overlays .erp-form-overlay')) {
+                if (tecla === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeOsCadastroOverlayDom();
+                    component.call('closePersonOverlay');
+                }
+
+                return;
+            }
+
+            if (document.getElementById('erp-os-fin-cadastro-title')) {
+                if (tecla === 'Enter') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    component.call(
+                        document.activeElement?.id === 'erp-os-fin-cadastro-nao'
+                            ? 'cancelarCadastrarClienteFinalizar'
+                            : 'confirmarCadastrarClienteFinalizar'
+                    );
+
+                    return;
+                }
+                if (tecla === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    component.call('cancelarCadastrarClienteFinalizar');
+
+                    return;
+                }
+                if (tecla === 'ArrowLeft' || tecla === 'ArrowRight') {
+                    event.preventDefault();
+                    const sim = document.getElementById('erp-os-fin-cadastro-sim');
+                    const nao = document.getElementById('erp-os-fin-cadastro-nao');
+                    (document.activeElement === nao ? sim : nao)?.focus();
+
+                    return;
+                }
+                if (String(tecla).toLowerCase() === 's' && ! event.ctrlKey && ! event.altKey && ! event.metaKey) {
+                    event.preventDefault();
+                    component.call('confirmarCadastrarClienteFinalizar');
+
+                    return;
+                }
+                if (String(tecla).toLowerCase() === 'n' && ! event.ctrlKey && ! event.altKey && ! event.metaKey) {
+                    event.preventDefault();
+                    component.call('cancelarCadastrarClienteFinalizar');
+
+                    return;
+                }
+
+                event.preventDefault();
+
+                return;
+            }
 
             // Modal Transportadora/Volumes sobre o fechamento: Esc fecha só ele (não volta da OS).
             if (document.querySelector('.erp-fv-transporte-modal')) {

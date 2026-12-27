@@ -20,6 +20,7 @@ use App\Support\Erp\Pdv\PdvFinalizarOperacao;
 use App\Support\Erp\Pdv\PdvNfceFiscalMensagens;
 use App\Support\Erp\Pdv\TerminalResolver;
 use App\Support\Fiscal\FiscalEmitenteUf;
+use App\Support\Fiscal\NfceConflito539ConfirmacaoPendenteException;
 use App\Support\Fiscal\NfceTerminalSequencia;
 use App\Support\Fiscal\PdvNfceEmissionService;
 use App\Support\Fiscal\PdvNfceFiscalPayloadBuilder;
@@ -305,6 +306,16 @@ final class NfceOrdemServicoService
     {
         try {
             $nfce = $this->transmissaoService->transmitir($nfce, $empresa);
+        } catch (NfceConflito539ConfirmacaoPendenteException $exception) {
+            // Renumerar exige a confirmação do F5 na tela NFC-e; aqui só informa o conflito.
+            return $this->resultado(
+                self::STATUS_REJEITADA,
+                trim($exception->getMessage()).' Use a tela NFC-e, aba Duplicidade.',
+                (int) $nfce->id,
+                $nfce->numero !== null ? (int) $nfce->numero : null,
+                (int) $nfce->pdv_venda_id,
+                '539',
+            );
         } catch (FiscalEngineException $exception) {
             $this->avancarNumeroAposDuplicidade($exception, $empresa);
             $uf = FiscalEmitenteUf::tryResolve($empresa);

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <title>Espelho — NF-e {{ $numeroNota }}</title>
     <style>
-        @page { margin: 10mm 5mm 8mm 5mm; size: A4 portrait; }
+        @page { margin: 0; size: A4 portrait; }
         * { box-sizing: border-box; }
         body { margin: 0; padding: 0; background: #c7d5e8; }
         body.viewer-body--auto-print,
@@ -14,7 +14,7 @@
         .viewer--embed .viewer__canvas { padding: 0.35rem; }
         .viewer--auto-print .viewer__toolbar { display: none; }
         .viewer--auto-print .viewer__canvas { padding: 0; overflow: visible; }
-        .viewer--auto-print .viewer__paper { width: 100%; margin: 0; padding: 0; box-shadow: none; }
+        .viewer--auto-print .viewer__paper { width: 100%; margin: 0; padding: 0; background: #fff; box-shadow: none; }
         .viewer__toolbar {
             display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;
             padding: 0.35rem 0.5rem;
@@ -46,8 +46,12 @@
         .viewer__paper {
             width: min(210mm, 100%);
             margin: 0 auto;
-            padding: 0.25rem;
-            background: #fff;
+            padding: 0;
+            background: transparent;
+            box-shadow: none;
+        }
+        .viewer__paper .danfe-rtc__page {
+            margin: 0 auto 0.75rem;
             box-shadow: 0 8px 24px rgba(15, 40, 71, 0.18);
         }
         .nfe-espelho-banner {
@@ -62,11 +66,12 @@
         }
         .nfe-espelho-banner strong { display: block; font-size: 12px; margin-bottom: 2px; }
         @media print {
-            @page { margin: 10mm 5mm 8mm 5mm; size: A4 portrait; }
+            @page { margin: 0; size: A4 portrait; }
             body { background: #fff; }
             .viewer__toolbar { display: none; }
             .viewer__canvas { padding: 0; overflow: visible; }
-            .viewer__paper { width: 100%; box-shadow: none; padding: 0; }
+            .viewer__paper { width: 100%; box-shadow: none; padding: 0; background: #fff; }
+            .viewer__paper .danfe-rtc__page { margin: 0; box-shadow: none; }
         }
     </style>
     @include('reports.partials.nfe-danfe-rtc-styles')
@@ -91,7 +96,6 @@
 
         <div class="viewer__canvas">
             <div class="viewer__paper">
-                @include('reports.partials.nfe-espelho-banner')
                 @include('reports.partials.nfe-danfe-rtc-body')
             </div>
         </div>
@@ -123,6 +127,22 @@
             });
             window.addEventListener('load', () => window.print(), { once: true });
         }
+
+        function fitDanfePages() {
+            document.querySelectorAll('.danfe-rtc__page').forEach((page) => {
+                const fill = page.querySelector('.danfe-rtc__fill td');
+                if (!fill) return;
+                fill.style.height = '0px';
+                const pageRect = page.getBoundingClientRect();
+                const padBottom = parseFloat(window.getComputedStyle(page).paddingBottom) || 0;
+                const last = page.querySelector('.danfe-rtc__compl') || page.querySelector('.danfe-rtc__doc');
+                if (!last) return;
+                const extra = (pageRect.bottom - padBottom) - last.getBoundingClientRect().bottom;
+                fill.style.height = Math.max(0, extra) + 'px';
+            });
+        }
+        window.addEventListener('load', fitDanfePages);
+        window.addEventListener('beforeprint', fitDanfePages);
     </script>
 </body>
 </html>

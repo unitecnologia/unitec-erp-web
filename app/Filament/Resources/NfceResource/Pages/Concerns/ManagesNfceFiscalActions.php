@@ -6,6 +6,7 @@ use App\Models\Empresa;
 use App\Models\PdvVendaNfce;
 use App\Models\VendasParametro;
 use App\Support\Erp\Nfce\NfceEmpresaEscopo;
+use App\Support\Erp\Nfce\NfceSubstituicaoPendente;
 use App\Support\Erp\Pdv\PdvEstornoMotivo;
 use App\Support\Erp\Pdv\PdvNfceCupomPrinter;
 use App\Support\Erp\Pdv\PdvNfceFiscalMensagens;
@@ -14,6 +15,7 @@ use App\Support\ContadorCloud\ContadorCloudSyncService;
 use App\Support\Fiscal\NfceConflito539ConfirmacaoPendenteException;
 use App\Support\Fiscal\NfceNumeracao;
 use App\Support\Fiscal\NfceRecuperarConferenciaService;
+use App\Support\Fiscal\NfceSubstituicaoService;
 use App\Support\Fiscal\PdvNfceConsultaService;
 use App\Support\Fiscal\PdvNfceEmissionService;
 use App\Support\Fiscal\PdvNfceInutilizacaoService;
@@ -47,6 +49,11 @@ trait ManagesNfceFiscalActions
     public ?int $nfceConfirmConflito539Id = null;
 
     public ?string $nfceConfirmConflito539Chave = null;
+
+    /** Substituta (registro antigo) cuja original aguarda confirmação de cancelamento/inutilização. */
+    public ?int $nfceRegularizarOriginalId = null;
+
+    public string $nfceRegularizarOriginalMensagem = '';
 
     public function cancelarNfce(): void
     {
@@ -354,6 +361,7 @@ trait ManagesNfceFiscalActions
         $primeiraExcecaoFiscal = null;
         $primeiraMensagemErro = null;
         $primeiraEtapaErro = null;
+        $originais = ['pendentes' => [], 'regularizadas' => [], 'confirmar' => []];
 
         foreach ($ids as $id) {
             $nfce = $this->findNfceNoEscopo($id);
@@ -367,11 +375,20 @@ trait ManagesNfceFiscalActions
             }
 
             $atualizadaEm = $nfce->updated_at;
+            $originalPendente = NfceSubstituicaoPendente::existe((int) $nfce->id);
+            $soRegularizacao = $originalPendente && $nfce->status !== PdvVendaNfce::STATUS_CONTINGENCIA;
 
             try {
                 $nfce = $service->transmitir($nfce, $empresa);
-                $transmitidas++;
-                $ultimoProtocolo = $nfce->protocolo;
+
+                if ($originalPendente) {
+                    $this->coletarRegularizacaoOriginal($nfce, $originais);
+                }
+
+                if (! $soRegularizacao) {
+                    $transmitidas++;
+                    $ultimoProtocolo = $nfce->protocolo;
+                }
                 $this->nfceSelecionadosTransmitir = array_values(array_filter(
                     $this->nfceSelecionadosTransmitir,
                     fn (string $value): bool => $value !== (string) $id,
@@ -418,9 +435,25 @@ trait ManagesNfceFiscalActions
         }
 
         $this->resetTable();
+        $this->notifyRegularizacaoOriginais($originais);
 
         if ($erros > 0 && $transmitidas === 0 && $primeiraExcecaoFiscal instanceof FiscalEngineException) {
             $this->notifyNfceFiscalError($primeiraExcecaoFiscal);
+            $this->abrirConfirmacaoRegularizacaoOriginal($originais['confirmar']);
+
+            return;
+        }
+
+        // F5 só concluiu (ou tentou concluir) a regularização de originais: o aviso acima já explica.
+        if ($transmitidas === 0 && $erros === 0
+            && ($originais['pendentes'] !== [] || $originais['regularizadas'] !== [] || $originais['confirmar'] !== [])) {
+            if ($originais['confirmar'] !== []) {
+                $this->abrirConfirmacaoRegularizacaoOriginal($originais['confirmar']);
+            } elseif ($originais['pendentes'] === []) {
+                $this->sinalizarSefazConcluido();
+            } else {
+                $this->sinalizarSefazFalha($originais['pendentes'][0]);
+            }
 
             return;
         }
@@ -435,6 +468,134 @@ trait ManagesNfceFiscalActions
                     .($primeiraMensagemErro ?: 'Nenhuma NFC-e foi transmitida.'),
                 $primeiraEtapaErro ?? 'sefaz',
             );
+        }
+
+        $this->abrirConfirmacaoRegularizacaoOriginal($originais['confirmar']);
+    }
+
+    /**
+     * @param  array{pendentes: list<string>, regularizadas: list<string>, confirmar: list<array{id: int, texto: string}>}  $originais
+     */
+    private function coletarRegularizacaoOriginal(PdvVendaNfce $substituta, array &$originais): void
+    {
+        $linha = NfceSubstituicaoPendente::resultado((int) $substituta->id);
+
+        if ($linha === null) {
+            return;
+        }
+
+        $texto = 'NFC-e nº '.$substituta->numero.', original nº '.$linha->numero.': '.trim((string) $linha->ultimo_retorno);
+
+        if ($linha->situacao !== NfceSubstituicaoService::PENDENTE) {
+            $originais['regularizadas'][] = $texto;
+        } elseif (NfceSubstituicaoService::aguardaConfirmacao($linha->ultimo_retorno)) {
+            $originais['confirmar'][] = ['id' => (int) $substituta->id, 'texto' => $texto];
+        } else {
+            $originais['pendentes'][] = $texto;
+        }
+    }
+
+    /**
+     * Uma por vez (como o conflito 539): o operador confirma ou fecha; fechar mantém a original pendente.
+     *
+     * @param  list<array{id: int, texto: string}>  $confirmar
+     */
+    private function abrirConfirmacaoRegularizacaoOriginal(array $confirmar): void
+    {
+        if ($confirmar === []) {
+            return;
+        }
+
+        $this->nfceRegularizarOriginalId = $confirmar[0]['id'];
+        $this->nfceRegularizarOriginalMensagem = $confirmar[0]['texto'];
+        $this->nfceFiscalModal = 'regularizarOriginal';
+        $this->highlightedRecordId = $confirmar[0]['id'];
+    }
+
+    public function confirmarRegularizacaoOriginal(): void
+    {
+        if (! $this->nfcePodeExecutar('nfce.cancel')) {
+            return;
+        }
+
+        $id = $this->nfceRegularizarOriginalId;
+        $nfce = $id !== null ? $this->findNfceNoEscopo($id) : null;
+        $empresa = $nfce ? $this->resolveNfceEmpresa($nfce) : null;
+
+        if (! $nfce || ! $empresa) {
+            $this->closeNfceFiscalModal();
+            $this->notifyNfceWarning('Não foi possível localizar a NFC-e substituta para regularizar a original.');
+
+            return;
+        }
+
+        try {
+            $resultado = (new PdvNfceTransmissaoService())->confirmarRegularizacaoOriginal($nfce, $empresa);
+        } catch (FiscalEngineException $exception) {
+            $this->closeNfceFiscalModal();
+            $this->notifyNfceFiscalError($exception);
+
+            return;
+        } catch (Throwable $exception) {
+            $this->closeNfceFiscalModal();
+            $this->notifyNfceWarning(trim($exception->getMessage()) ?: $exception::class);
+
+            return;
+        }
+
+        $this->closeNfceFiscalModal();
+        $this->resetTable();
+
+        if ($resultado === null) {
+            $this->notifyNfceWarning('Não há original pendente de regularização para esta NFC-e.');
+
+            return;
+        }
+
+        $texto = 'NFC-e nº '.$nfce->numero.', original nº '.$resultado['numero'].': '.trim($resultado['retorno']);
+
+        if ($resultado['situacao'] === NfceSubstituicaoService::PENDENTE) {
+            $this->sinalizarSefazFalha($texto);
+
+            Notification::make()
+                ->title('Original ainda pendente — nada foi cancelado ou inutilizado.')
+                ->body($texto)
+                ->warning()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
+        $this->sinalizarSefazConcluido();
+
+        Notification::make()
+            ->title('Original sem resposta regularizada na SEFAZ.')
+            ->body($texto)
+            ->success()
+            ->send();
+    }
+
+    /**
+     * @param  array{pendentes: list<string>, regularizadas: list<string>, confirmar: list<array{id: int, texto: string}>}  $originais
+     */
+    private function notifyRegularizacaoOriginais(array $originais): void
+    {
+        if ($originais['pendentes'] !== []) {
+            Notification::make()
+                ->title('Original sem resposta ainda pendente — a NFC-e continua na aba Contingência.')
+                ->body(implode("\n", $originais['pendentes'])."\nUse F5 | Transmitir novamente para concluir.")
+                ->warning()
+                ->persistent()
+                ->send();
+        }
+
+        if ($originais['regularizadas'] !== []) {
+            Notification::make()
+                ->title('Original sem resposta regularizada na SEFAZ.')
+                ->body(implode("\n", $originais['regularizadas']))
+                ->success()
+                ->send();
         }
     }
 
@@ -587,6 +748,8 @@ trait ManagesNfceFiscalActions
         $this->nfceConfirmConflito539Mensagem = '';
         $this->nfceConfirmConflito539Id = null;
         $this->nfceConfirmConflito539Chave = null;
+        $this->nfceRegularizarOriginalId = null;
+        $this->nfceRegularizarOriginalMensagem = '';
     }
 
     protected function abrirConfirmacaoConflito539(NfceConflito539ConfirmacaoPendenteException $exception): void
@@ -600,8 +763,8 @@ trait ManagesNfceFiscalActions
         $this->sinalizarSefazFalha($exception->getMessage(), 'validacao');
 
         Notification::make()
-            ->title('Conflito 539 exige confirmação manual (consulta pública / cStat 526).')
-            ->body('Confirme no portal da SEFAZ e use F5 no modal para emitir a NFC-e pendente com novo número. A venda e documentos autorizados são preservados.')
+            ->title('Conflito de numeração (539): a troca de número exige sua confirmação.')
+            ->body('Nada foi enviado. Confira o conflito no modal: F5 confirma a emissão com novo número; ESC mantém o número atual. A venda e documentos autorizados são preservados.')
             ->warning()
             ->send();
     }

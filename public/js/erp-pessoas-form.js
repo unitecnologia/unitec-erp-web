@@ -7,6 +7,7 @@ if (document.readyState !== 'loading') {
 }
 
 bindSearchPessoaJuridica();
+bindErpPessoaSearchPjState();
 bootErpPessoasLivewire();
 document.addEventListener('livewire:init', bootErpPessoasLivewire);
 
@@ -42,6 +43,11 @@ function bootErpPessoasLivewire() {
 
         refocusErpPessoaAfterMorph();
     });
+
+    // wire:model (tipo/documento) é aplicado pelo Alpine depois do morph: reavalia no próximo frame.
+    window.Livewire.hook('morphed', () => {
+        scheduleErpPessoaSearchPjSync();
+    });
 }
 
 function initErpPessoasForm() {
@@ -54,7 +60,71 @@ function initErpPessoasForm() {
     initErpMasks(page);
     bindErpPessoasFormKeys(page);
     bindSearchPessoaJuridica();
+    bindErpPessoaSearchPjState();
     bindErpPessoaCidadeEnter();
+    syncErpPessoaSearchPjButton();
+}
+
+function erpPessoaPesquisaPjHabilitada(page) {
+    if (page.querySelector('#pcad-pessoa')?.value !== 'juridica') {
+        return false;
+    }
+
+    const digits = String(page.querySelector('#pcad-cpf')?.value ?? '').replace(/\D/g, '');
+
+    if (digits.length !== 14) {
+        return false;
+    }
+
+    return typeof window.ErpMasks?.isValidCnpj === 'function'
+        ? window.ErpMasks.isValidCnpj(digits)
+        : true;
+}
+
+function syncErpPessoaSearchPjButton() {
+    const page = document.querySelector('.erp-pessoas-form-page');
+    const button = page?.querySelector('[data-erp-search-pj]');
+
+    if (! button) {
+        return;
+    }
+
+    const disabled = Boolean(window.__erpPessoasCnpjBusy) || ! erpPessoaPesquisaPjHabilitada(page);
+
+    if (button.disabled !== disabled) {
+        button.disabled = disabled;
+    }
+}
+
+function scheduleErpPessoaSearchPjSync() {
+    if (window.__erpPessoaSearchPjSyncQueued) {
+        return;
+    }
+
+    window.__erpPessoaSearchPjSyncQueued = true;
+    window.requestAnimationFrame(() => {
+        window.__erpPessoaSearchPjSyncQueued = false;
+        syncErpPessoaSearchPjButton();
+    });
+}
+
+function bindErpPessoaSearchPjState() {
+    if (window.__erpPessoaSearchPjStateBound) {
+        return;
+    }
+
+    window.__erpPessoaSearchPjStateBound = true;
+
+    const onFieldChange = (event) => {
+        const id = event.target?.id;
+
+        if (id === 'pcad-cpf' || id === 'pcad-pessoa') {
+            syncErpPessoaSearchPjButton();
+        }
+    };
+
+    document.addEventListener('input', onFieldChange);
+    document.addEventListener('change', onFieldChange);
 }
 
 function getErpPessoasLivewireComponent() {
@@ -277,10 +347,7 @@ function bindSearchPessoaJuridica() {
             })
             .finally(() => {
                 window.__erpPessoasCnpjBusy = false;
-
-                if (button.isConnected) {
-                    button.disabled = false;
-                }
+                syncErpPessoaSearchPjButton();
             });
     });
 }

@@ -20,6 +20,8 @@ use App\Support\Erp\Nfce\NfceListAvisoRodape;
 use App\Support\Erp\Nfce\NfceListCaixaLabel;
 use App\Support\Erp\Nfce\NfceListPeriodo;
 use App\Support\Erp\Nfce\NfceListStatusCounts;
+use App\Support\Erp\Nfce\NfceSubstituicaoPendente;
+use App\Support\Erp\Nfce\NfceSubstituidasCanceladas;
 use App\Support\Erp\Pdv\PdvNfceCupomPrinter;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
@@ -249,8 +251,7 @@ class ListNfces extends ListRecords
                 ]);
         }
 
-        $statuses = PdvVendaNfce::statusesForTab($this->statusFilter);
-        $query->whereIn("{$table}.status", $statuses);
+        NfceSubstituicaoPendente::filtrarAba($query, $table, $this->statusFilter);
         PdvVendaNfce::excluirSimuladasForaTransmitidos($query, $this->statusFilter);
 
         return $query;
@@ -296,10 +297,26 @@ class ListNfces extends ListRecords
     protected function resumoFiltrosNfce(): array
     {
         if ($this->resumoFiltrosNfceCache === null) {
-            $this->resumoFiltrosNfceCache = NfceListStatusCounts::resumo($this->buildCountsBaseQuery());
+            $this->resumoFiltrosNfceCache = NfceListStatusCounts::resumo(
+                $this->buildCountsBaseQuery(),
+                NfceSubstituidasCanceladas::resumo($this->substituidasCanceladasQuery()),
+            );
         }
 
         return $this->resumoFiltrosNfceCache;
+    }
+
+    protected function substituidasCanceladasQuery(): ?\Illuminate\Database\Query\Builder
+    {
+        return NfceSubstituidasCanceladas::query(
+            $this->empresaIdAtiva(),
+            $this->periodoDeApplied,
+            $this->periodoAteApplied,
+            $this->chaveFilterApplied,
+            $this->searchColumn,
+            $this->localSearch,
+            fn (Builder $query) => $this->applyLocalSearch($query, $this->localSearch),
+        );
     }
 
     /**
@@ -403,12 +420,13 @@ class ListNfces extends ListRecords
         ], true) ? $this->searchColumn : 'serie';
 
         $like = '%'.$term.'%';
+        $table = $query->getModel()->getTable();
 
         match ($column) {
-            'serie' => $query->where('serie', 'like', $like),
-            'numero' => $query->where('numero', 'like', $like),
-            'chave' => $query->where('chave', 'like', $like),
-            'protocolo' => $query->where('protocolo', 'like', $like),
+            'serie' => $query->where("{$table}.serie", 'like', $like),
+            'numero' => $query->where("{$table}.numero", 'like', $like),
+            'chave' => $query->where("{$table}.chave", 'like', $like),
+            'protocolo' => $query->where("{$table}.protocolo", 'like', $like),
             'cpf' => $query->where(function (Builder $outer) use ($like): void {
                 $outer->whereHas('pdvVenda', fn (Builder $venda): Builder => $venda->where('cpf_nota', 'like', $like))
                     ->orWhereHas('pdvVenda.person', fn (Builder $person): Builder => $person->where('cpf_cnpj', 'like', $like));

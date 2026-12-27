@@ -414,8 +414,12 @@ final class NfeFiscalPayloadBuilder
     private function resolveIndIeDest(Person $cliente): array
     {
         if ($cliente->isPessoaFisica()) {
-            return match (strtolower((string) ($cliente->tipo_contribuinte ?? 'nao_contribuinte'))) {
+            $tipoPf = strtolower((string) ($cliente->tipo_contribuinte ?? 'nao_contribuinte'));
+            $iePf = preg_replace('/\D/', '', (string) ($cliente->rg_ie ?? '')) ?: null;
+
+            return match ($tipoPf) {
                 'isento' => [2, null],
+                'contribuinte' => $iePf !== null ? [1, $iePf] : [9, null],
                 default => [9, null],
             };
         }

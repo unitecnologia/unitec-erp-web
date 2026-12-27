@@ -1,12 +1,19 @@
 <table class="danfe-rtc danfe-rtc__cabecalho" cellspacing="0" cellpadding="0">
+    <colgroup>
+        <col style="width: 40%;">
+        <col style="width: 22%;">
+        <col style="width: 38%;">
+    </colgroup>
     <tr>
-        <td style="width: 40%;">
+        <td>
             @php
                 $emitenteFantasia = trim((string) ($emitente['fantasia'] ?? ''));
                 $emitenteRazao = trim((string) ($emitente['nome'] ?? ''));
                 $mostrarFantasia = $emitenteFantasia !== ''
                     && mb_strtoupper($emitenteFantasia, 'UTF-8') !== mb_strtoupper($emitenteRazao, 'UTF-8');
-                $logoSrc = $logoDataUri ?? $logoUrl ?? null;
+                $logoSrc = filled($logoDataUri ?? null) ? $logoDataUri : null;
+                $folhaAtual = $folhaAtual ?? 1;
+                $folhaTotal = $folhaTotal ?? 1;
             @endphp
             <table class="danfe-rtc__emitente" cellspacing="0" cellpadding="0">
                 <tr>
@@ -21,13 +28,13 @@
                     </td>
                     @if (filled($logoSrc))
                         <td class="danfe-rtc__emitente-logo">
-                            <img src="{{ $logoSrc }}" alt="Logo da empresa">
+                            <img src="{{ $logoSrc }}" alt="">
                         </td>
                     @endif
                 </tr>
             </table>
         </td>
-        <td style="width: 22%; text-align: center;">
+        <td style="text-align: center;">
             <div class="danfe-rtc__title">{{ ($espelho ?? false) ? 'ESPELHO' : 'DANFE' }}</div>
             <div class="danfe-rtc__subtitle">
                 @if ($espelho ?? false)
@@ -39,11 +46,9 @@
             <div class="danfe-rtc__tipo">{{ $tipoOperacao }} - {{ $tipoOperacaoLabel }}</div>
             <div class="danfe-rtc__value danfe-rtc__value--center" style="margin-top: 3px;">Nº {{ $numeroNota }}</div>
             <div class="danfe-rtc__value danfe-rtc__value--center">Série {{ $serie }}</div>
-            @if (empty($danfePdf))
-                <div class="danfe-rtc__folha-html"></div>
-            @endif
+            <div class="danfe-rtc__folha-html">Folha {{ $folhaAtual }}/{{ $folhaTotal }}</div>
         </td>
-        <td style="width: 38%;">
+        <td>
             @if ($barcodeDataUri)
                 <img src="{{ $barcodeDataUri }}" alt="Código de barras" class="danfe-rtc__barcode">
             @endif

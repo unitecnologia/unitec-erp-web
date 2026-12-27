@@ -1312,6 +1312,19 @@ html:has(.erp-pessoas-form-page.erp-pdv-embed) {
     color: #0f3460 !important;
 }
 
+.erp-pessoas-form-page .erp-pcad-form__btn:disabled,
+.erp-pessoas-form-page .erp-pcad-form__btn:disabled:hover {
+    background: #e5e7eb !important;
+    border-color: #cbd5e1 !important;
+    color: #94a3b8 !important;
+    cursor: not-allowed;
+}
+
+.erp-pessoas-form-page .erp-pcad-form__btn:disabled .erp-pcad-form__btn-icon {
+    filter: grayscale(1);
+    opacity: 0.5;
+}
+
 .erp-pessoas-form-page .erp-pcad-form__btn-icon {
     font-size: 0.72rem;
 }

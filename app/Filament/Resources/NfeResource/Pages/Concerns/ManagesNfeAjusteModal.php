@@ -44,6 +44,13 @@ trait ManagesNfeAjusteModal
 
     public function updatedNfeFormFinalidade(?string $value = null): void
     {
+        if (method_exists($this, 'nfeOrigemPdvComercialTravada') && $this->nfeOrigemPdvComercialTravada()) {
+            $this->nfeForm['finalidade'] = 'normal';
+            $this->nfeAjusteFinalidadeTracked = 'normal';
+
+            return;
+        }
+
         $novo = strtolower(trim((string) ($value ?? ($this->nfeForm['finalidade'] ?? 'normal'))));
         $anterior = $this->nfeAjusteFinalidadeTracked !== ''
             ? $this->nfeAjusteFinalidadeTracked
@@ -298,6 +305,7 @@ trait ManagesNfeAjusteModal
         try {
             $this->nfeModalVendaId = null;
             $this->nfeModalPdvVendaId = null;
+            $this->nfeModalOrigemPdv = false;
             $this->nfeModalDevolucaoCompraId = null;
             $this->nfeModalOrdemServicoId = null;
             $this->nfeModalOrcamentoIds = [];

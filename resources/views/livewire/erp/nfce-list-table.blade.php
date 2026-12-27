@@ -80,13 +80,19 @@
                         $davComercialPorPdvVendaId ?? null,
                         $caixaFinanceiroPorVendaId ?? null,
                     );
-                    $podeMarcar = $isContingenciaTab
-                        && $record->status === \App\Models\PdvVendaNfce::STATUS_CONTINGENCIA
-                        && ! $record->simulada;
+                    // Na aba Contingência também entra a substituta já transmitida com a original pendente (F5 conclui).
+                    $podeMarcar = $isContingenciaTab && ! $record->simulada;
+                    // Original cancelada por substituição: registro só de consulta (sem ações fiscais).
+                    $substituida = \App\Support\Erp\Nfce\NfceSubstituidasCanceladas::ehOriginal($record);
+                    $substituidaTitulo = $substituida ? \App\Support\Erp\Nfce\NfceSubstituidasCanceladas::descricao($record) : '';
                 @endphp
                 <tr
-                    class="{{ $rowClass }}"
-                    data-record-key="{{ $recordKey }}"
+                    class="{{ $rowClass }}{{ $substituida ? ' erp-nfce-row--substituida' : '' }}"
+                    @if ($substituida)
+                        title="{{ $substituidaTitulo }}"
+                    @else
+                        data-record-key="{{ $recordKey }}"
+                    @endif
                     wire:key="nfce-row-{{ $statusFilter }}-{{ $recordKey }}"
                 >
                     @foreach ($columns as $column)
@@ -102,6 +108,12 @@
                                         title="Marcar para transmitir"
                                     >
                                 @endif
+                            </td>
+                            @continue
+                        @endif
+                        @if ($column['key'] === 'historico' && $substituida)
+                            <td @class(['fi-ta-cell', 'erp-nfce-col--historico', 'text-center'])>
+                                <span class="erp-nfce__subst-tag" title="{{ $substituidaTitulo }}" aria-label="{{ $substituidaTitulo }}">S</span>
                             </td>
                             @continue
                         @endif

@@ -59,6 +59,15 @@ class NfceContadorPacoteService
         $exportacao = $this->exportarXmlsEmLotes($empresa, $competencia, $config->enviarCanceladas, $xmlDir);
         $this->gravarAvisoDivergenciasDhEmi($workDir, $exportacao['divergencias']);
 
+        if ($config->enviarCanceladas) {
+            $substituidas = NfceSubstituidasCanceladas::exportarXmls(
+                NfceSubstituidasCanceladas::query((int) $empresa->id, $periodo['de'], $periodo['ate']),
+                $xmlDir,
+            );
+            $exportacao['notas'] += $substituidas['notas'];
+            $exportacao['xml'] += $substituidas['xml'];
+        }
+
         $inutilizacoes = $this->inutilizacoesForCompetencia($empresa, $competencia);
         $this->exportInutilizacaoXmlFiles($inutilizacoes, $xmlDir);
 

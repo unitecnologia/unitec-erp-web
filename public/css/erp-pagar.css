@@ -2074,7 +2074,8 @@
     min-width: 0;
 }
 
-.erp-pagar-page .erp-pagar-form-modal__fornecedor-row {
+.erp-pagar-page .erp-pagar-form-modal__fornecedor-row,
+.erp-pagar-page .erp-pagar-form-modal__plus-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 2rem;
     gap: 0.3rem;
@@ -2501,4 +2502,92 @@
         justify-content: flex-start;
         min-height: auto;
     }
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido {
+    position: absolute;
+    inset: 0;
+    z-index: 31;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.75rem;
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido__backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.35);
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido__dialog {
+    position: relative;
+    z-index: 1;
+    width: min(28rem, calc(100vw - 1.5rem));
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #7f96b3;
+    border-radius: 10px;
+    background: #f4f7fb;
+    box-shadow: 0 16px 40px rgba(15, 40, 71, 0.35);
+    overflow: hidden;
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido__titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    padding: 0.4rem 0.65rem;
+    background: linear-gradient(180deg, #1e5a9e 0%, #0f3460 100%);
+    color: #fff;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido__close {
+    width: 1.55rem;
+    height: 1.55rem;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: #fff;
+    font-size: 1.15rem;
+    cursor: pointer;
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido__body {
+    display: grid;
+    gap: 0.4rem;
+    padding: 0.7rem 0.75rem 0.45rem;
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido__field {
+    display: grid;
+    grid-template-columns: 7.2rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido__field > span {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: #64748b;
+    text-align: right;
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido__body .erp-pagar-form-modal__error {
+    grid-column: auto;
+    margin: -0.15rem 0 0 7.5rem;
+}
+
+.erp-pagar-page .erp-pagar-plano-rapido__footer {
+    display: flex;
+    gap: 0.45rem;
+    flex-shrink: 0;
+    padding: 0.5rem 0.65rem 0.65rem;
+    border-top: 1px solid #c9d6e5;
+    background: #e8eef6;
 }

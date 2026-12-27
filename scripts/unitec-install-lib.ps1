@@ -4080,6 +4080,11 @@ function Copy-UnitecProjectTree {
         $projectArgs += '*.sqlite-journal'
         $projectArgs += '*.sqlite-wal'
         $projectArgs += '*.sqlite-shm'
+        # Residuos de DEV em pastas copiadas: compactado avulso, diagnosticos e referencia de teste real.
+        $projectArgs += '*.rar'
+        $projectArgs += '_diag_*'
+        $projectArgs += 'diagnostico-sefaz-pr-ssl*'
+        $projectArgs += 'referencia-teste-real.txt'
     }
 
     if (-not $Quiet) {
@@ -4113,6 +4118,9 @@ function Copy-UnitecProjectTree {
             $vendorArgs += '/XD'
             $vendorArgs += $pintDir
         }
+        # Cache de testes (ex.: vendor\unitec\fiscal-engine e vendor\bin).
+        $vendorArgs += '/XF'
+        $vendorArgs += '.phpunit.result.cache'
     }
 
     & robocopy @vendorArgs | Out-Null

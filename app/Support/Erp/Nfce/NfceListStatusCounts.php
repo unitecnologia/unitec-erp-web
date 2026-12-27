@@ -35,6 +35,9 @@ final class NfceListStatusCounts
             $byStatus[(string) ($row->status_key ?? '')] = (int) ($row->qtd ?? 0);
         }
 
+        $byStatus[PdvVendaNfce::STATUS_CONTINGENCIA] = ($byStatus[PdvVendaNfce::STATUS_CONTINGENCIA] ?? 0)
+            + NfceSubstituicaoPendente::contarForaDaContingencia($querySemAba);
+
         return self::formatarAbas($byStatus);
     }
 
@@ -43,10 +46,16 @@ final class NfceListStatusCounts
      * Notas simuladas entram na contagem e ficam de fora do dinheiro.
      * Sem período, LEFT JOIN preserva NFC-e sem venda na contagem.
      *
+     * Originais canceladas por substituição ({@see NfceSubstituidasCanceladas}) somam na aba
+     * Cancelados, no bruto e nas canceladas; o líquido não muda (a venda já está na substituta).
+     * Substituta já transmitida com a original pendente ({@see NfceSubstituicaoPendente}) conta
+     * também na aba Contingência (só a quantidade; o dinheiro segue pelo status).
+     *
      * @param  Builder<PdvVendaNfce>  $querySemAba
+     * @param  array{qtd: int, valor: float}|null  $substituidas
      * @return array{abas: array<string, string>, bruto: float, canceladas: float}
      */
-    public static function resumo(Builder $querySemAba): array
+    public static function resumo(Builder $querySemAba, ?array $substituidas = null): array
     {
         $query = clone $querySemAba;
         $table = $query->getModel()->getTable();
@@ -102,10 +111,16 @@ final class NfceListStatusCounts
             $byStatus[$status] = (int) ($row->{$alias} ?? 0);
         }
 
+        $qtdSubst = (int) ($substituidas['qtd'] ?? 0);
+        $valorSubst = (float) ($substituidas['valor'] ?? 0);
+        $byStatus[PdvVendaNfce::STATUS_CANCELADA] = ($byStatus[PdvVendaNfce::STATUS_CANCELADA] ?? 0) + $qtdSubst;
+        $byStatus[PdvVendaNfce::STATUS_CONTINGENCIA] = ($byStatus[PdvVendaNfce::STATUS_CONTINGENCIA] ?? 0)
+            + NfceSubstituicaoPendente::contarForaDaContingencia($querySemAba);
+
         return [
             'abas' => self::formatarAbas($byStatus),
-            'bruto' => (float) ($row->bruto ?? 0),
-            'canceladas' => (float) ($row->canceladas ?? 0),
+            'bruto' => round((float) ($row->bruto ?? 0) + $valorSubst, 2),
+            'canceladas' => round((float) ($row->canceladas ?? 0) + $valorSubst, 2),
         ];
     }
 

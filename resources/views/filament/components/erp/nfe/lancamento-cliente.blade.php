@@ -32,17 +32,29 @@
 
             <label class="erp-nfe-cliente__field erp-nfe-cliente__field--grow erp-nfe-cliente__field--suggest">
                 <span>Razão social ou CNPJ</span>
+                @php
+                    $nfePdvTravadaClienteBusca = method_exists($this, 'nfeOrigemPdvComercialTravada') && $this->nfeOrigemPdvComercialTravada();
+                @endphp
                 <input
                     id="nfe-cliente-busca"
-                    class="erp-nfe-cliente__input erp-nfe-cliente__input--editable"
+                    class="erp-nfe-cliente__input {{ $nfePdvTravadaClienteBusca ? 'erp-nfe-cliente__input--info' : 'erp-nfe-cliente__input--editable' }}"
                     type="text"
                     data-erp-uppercase
                     autocapitalize="characters"
-                    wire:model.live.debounce.250ms="nfeClienteBusca"
-                    wire:keydown.enter.prevent="confirmarNfeClienteBusca"
-                    wire:keydown.escape.prevent="fecharNfeSugestoesCliente"
-                    wire:keydown.arrow-up.prevent="moverNfeSugestaoCliente(-1)"
-                    wire:keydown.arrow-down.prevent="moverNfeSugestaoCliente(1)"
+                    @if ($nfePdvTravadaClienteBusca)
+                        value="{{ $this->nfeClienteBusca }}"
+                        data-erp-locked="1"
+                        readonly
+                        tabindex="-1"
+                        aria-readonly="true"
+                        title="NF-e originada no PDV — cliente da venda bloqueado"
+                    @else
+                        wire:model.live.debounce.250ms="nfeClienteBusca"
+                        wire:keydown.enter.prevent="confirmarNfeClienteBusca"
+                        wire:keydown.escape.prevent="fecharNfeSugestoesCliente"
+                        wire:keydown.arrow-up.prevent="moverNfeSugestaoCliente(-1)"
+                        wire:keydown.arrow-down.prevent="moverNfeSugestaoCliente(1)"
+                    @endif
                     autocomplete="off"
                     placeholder="Código, nome ou CNPJ — Enter"
                     role="combobox"
@@ -78,11 +90,16 @@
                 @endif
             </label>
 
+            @php
+                $nfePdvTravadaCliente = method_exists($this, 'nfeOrigemPdvComercialTravada') && $this->nfeOrigemPdvComercialTravada();
+            @endphp
             @include('filament.components.erp.shared.btn-cadastrar-cliente', [
-                'disabled' => $this->nfeModalStatus !== 'ABERTA',
-                'title' => $this->nfeModalStatus === 'ABERTA'
-                    ? 'Cadastrar cliente'
-                    : 'NF-e não está aberta — cadastro de cliente bloqueado',
+                'disabled' => $this->nfeModalStatus !== 'ABERTA' || $nfePdvTravadaCliente,
+                'title' => $nfePdvTravadaCliente
+                    ? 'NF-e originada no PDV — cliente da venda bloqueado'
+                    : ($this->nfeModalStatus === 'ABERTA'
+                        ? 'Cadastrar cliente'
+                        : 'NF-e não está aberta — cadastro de cliente bloqueado'),
             ])
 
             <label class="erp-nfe-cliente__field erp-nfe-cliente__field--doc">

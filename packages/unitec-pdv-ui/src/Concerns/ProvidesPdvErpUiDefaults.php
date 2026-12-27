@@ -47,20 +47,6 @@ trait ProvidesPdvErpUiDefaults
     public ?int $selectedPdvGradeIndex = null;
 
     /** @var array<int, array<string, mixed>> */
-    public array $reimprimirResults = [];
-
-    public ?int $selectedReimprimirIndex = null;
-
-    public string $reimprimirSearch = '';
-
-    /** @var array<int, array<string, mixed>> */
-    public array $reimprimirNfceResults = [];
-
-    public ?int $selectedReimprimirNfceIndex = null;
-
-    public string $reimprimirNfceSearch = '';
-
-    /** @var array<int, array<string, mixed>> */
     public array $receberResults = [];
 
     public ?int $selectedReceberIndex = null;
@@ -103,6 +89,8 @@ trait ProvidesPdvErpUiDefaults
     public string $buscaPrecoPrecoVendaFormatado = '0,00';
 
     public ?string $buscaPrecoPrecoTabelaFormatado = null;
+
+    public string $consultaVendaAcaoPadrao = 'documento';
 
     public string $consultaVendaMotivoEstorno = '';
 

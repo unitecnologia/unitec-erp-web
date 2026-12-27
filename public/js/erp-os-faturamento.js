@@ -690,6 +690,12 @@
             return Promise.resolve();
         }
 
+        if (document.getElementById('erp-os-fin-cadastro-title')) {
+            const confirmComp = window.erpOsResolveFinComponent(wire);
+
+            return Promise.resolve(confirmComp?.call?.('cancelarCadastrarClienteFinalizar')).catch(() => null);
+        }
+
         const comp = window.erpOsResolveFinComponent(wire);
         // Alpine $wire (props/métodos) — só se NÃO for Component.
         // Nunca acesse Component.$wire / $wire.$wire: o proxy trata "$wire" como método.
@@ -859,9 +865,25 @@
         el.setAttribute('data-os-cliente-committed', text);
     };
 
+    function osCliLooksLikeDocumento(term) {
+        const raw = String(term || '').trim();
+        if (raw === '' || /[A-Za-zÀ-ÿ]/.test(raw)) return false;
+        const digits = raw.replace(/\D/g, '');
+
+        return digits.length === 11 || digits.length === 14;
+    }
+
     window.erpOsFinClienteRestoreCommitted = function () {
         const input = document.getElementById('erp-os-fin-cliente');
         if (! input) return;
+        if (
+            window.erpOsFinClienteHoldRestore
+            || document.getElementById('erp-os-fin-cadastro-title')
+        ) {
+            window.erpOsCloseFinClienteLookup?.();
+
+            return;
+        }
         const committed = String(input.getAttribute('data-os-cliente-committed') || '');
         input.value = committed;
         window.erpOsCloseFinClienteLookup?.();
@@ -1107,6 +1129,21 @@
                         return;
                     }
                 }
+                const typed = String(cliInput()?.value || '').trim();
+                if (osCliLooksLikeDocumento(typed)) {
+                    event.stopImmediatePropagation();
+                    window.erpOsFinClienteHoldRestore = true;
+                    window.erpOsCloseFinClienteLookup?.();
+                    const component = livewireNearFin();
+                    if (component) {
+                        component.call('pesquisarClienteFinalizarPorDocumento', typed);
+                    } else {
+                        window.erpOsFinClienteHoldRestore = false;
+                        window.erpOsFinClienteRestoreCommitted?.();
+                    }
+
+                    return;
+                }
                 window.erpOsFinClienteRestoreCommitted?.();
             }
 
@@ -1304,6 +1341,30 @@
             const detail = Array.isArray(payload) ? payload[0] : payload;
             const value = detail && typeof detail === 'object' && 'value' in detail ? detail.value : detail;
             window.erpOsSyncFinCliente(value);
+        });
+        Livewire.on('erp-os-fin-cadastro-cliente-opened', () => {
+            window.erpOsFinClienteHoldRestore = true;
+            window.setTimeout(() => {
+                document.getElementById('erp-os-fin-cadastro-sim')?.focus();
+            }, 50);
+        });
+        Livewire.on('erp-os-fin-focus-cliente', () => {
+            window.erpOsFinClienteHoldRestore = false;
+            window.setTimeout(() => {
+                const el = document.getElementById('erp-os-fin-cliente');
+                if (! el) return;
+                el.focus();
+                el.select?.();
+            }, 40);
+        });
+        Livewire.on('erp-os-abrir-cadastro-cliente-documento', (payload) => {
+            const detail = Array.isArray(payload) ? payload[0] : payload;
+            const cpf = detail && typeof detail === 'object'
+                ? (detail.cpf ?? detail.value ?? '')
+                : (detail ?? '');
+            document.querySelector('.erp-os-fin .erp-pdv-finalizar__confirm')?.remove();
+            window.erpOsSetPersonOverlayDocumento?.(cpf);
+            window.erpOsOpenCadastroOverlayPerson?.();
         });
         // Foco de meios: só Alpine no modal (paridade TV). Livewire.on com hasValor
         // ignorava focusEpoch e roubava o foco do Concluir após o 1º Enter.

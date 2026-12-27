@@ -4126,6 +4126,113 @@
     display: none;
 }
 
+/* NF-e no PDV: overlay transparente; a janela original fica em 85% da tela. */
+.erp-pdv-overlay--nfe {
+    padding: 0;
+}
+
+.erp-pdv-overlay--nfe .erp-pdv-overlay__panel {
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.erp-pdv-overlay--nfe .erp-pdv-overlay__iframe {
+    background: transparent;
+}
+
+html:has(.erp-nfe-page.erp-pdv-embed),
+.fi-body.erp-pdv-embed-body:has(.erp-nfe-page),
+.fi-body:has(.erp-nfe-page.erp-pdv-embed),
+.fi-body.erp-pdv-embed-body:has(.erp-nfe-page) .fi-main-ctn,
+.fi-body.erp-pdv-embed-body:has(.erp-nfe-page) .fi-main,
+.fi-body:has(.erp-nfe-page.erp-pdv-embed) .fi-main-ctn,
+.fi-body:has(.erp-nfe-page.erp-pdv-embed) .fi-main,
+.fi-body.erp-pdv-embed-body:has(.erp-nfe-page) .fi-page-content,
+.fi-body:has(.erp-nfe-page.erp-pdv-embed) .fi-page-content,
+.fi-page.erp-nfe-page.erp-pdv-embed {
+    background: transparent !important;
+}
+
+.erp-nfe-page.erp-pdv-embed .erp-nfe,
+.erp-nfe-page.erp-pdv-embed .erp-list-grid-area,
+.erp-nfe-page.erp-pdv-embed .erp-nfe__total,
+.erp-nfe-page.erp-pdv-embed .fi-header,
+.erp-nfe-page.erp-pdv-embed .fi-page-header-main-ctn > .fi-header,
+.erp-nfe-page.erp-pdv-embed .fi-sc-component > .erp-nfe-actions {
+    display: none !important;
+}
+
+.erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal {
+    padding: 0;
+}
+
+.erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal > .erp-lookup-modal__backdrop {
+    background: transparent;
+    backdrop-filter: none;
+}
+
+.erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__window {
+    width: 85vw;
+    height: 85dvh;
+    max-width: 85vw;
+    max-height: 85dvh;
+}
+
+.erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__body {
+    overflow: hidden;
+}
+
+.erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__grid-wrap,
+.erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__grid-wrap--itens {
+    min-height: 0;
+}
+
+.erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__itens-area {
+    flex: 1 1 0;
+    min-height: 0;
+}
+
+.erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__totais-bar {
+    flex: 0 0 auto;
+    flex-direction: row;
+    width: 100%;
+    max-width: 100%;
+    min-height: 0;
+}
+
+.erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__toolbar--bottom {
+    flex-shrink: 0;
+    margin-top: auto;
+}
+
+@media (max-height: 760px) {
+    .erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__totais-bar {
+        max-height: 7.5rem;
+        overflow: auto;
+    }
+}
+
+@media (max-width: 1200px) {
+    .erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__window {
+        width: 85vw;
+        height: 85dvh;
+        max-width: 85vw;
+        max-height: 85dvh;
+    }
+}
+
+@supports not (height: 100dvh) {
+    .erp-nfe-page.erp-pdv-embed .erp-nfe-lancamento-modal__window {
+        height: 85vh;
+        max-height: 85vh;
+    }
+}
+
 .erp-pdv-cad-cliente {
     flex: 1 1 auto;
     min-height: 0;
@@ -4840,12 +4947,6 @@
     background: #dbeafe;
 }
 
-.erp-pdv-reimprimir-nfce-grid .erp-pdv-reimprimir-nfce-grid__status {
-    width: 8.5rem;
-    min-width: 8.5rem;
-    white-space: nowrap;
-}
-
 .erp-pdv-vendedor-list,
 .erp-pdv-serial-list {
     max-height: 12rem;
@@ -5200,11 +5301,56 @@
 }
 
 .erp-pdv-consulta-venda__col-flag {
-    width: 11%;
+    width: 1.9rem;
 }
 
 .erp-pdv-consulta-venda__col-numero {
-    width: 22%;
+    width: 4.1rem;
+}
+
+/* Documento e Forma dividem o restante (table-layout: fixed). */
+.erp-pdv-consulta-venda__col-documento {
+    width: auto;
+}
+
+.erp-pdv-consulta-venda__cell-documento {
+    font-variant-numeric: tabular-nums;
+}
+
+.erp-pdv-consulta-venda__docs {
+    list-style: none;
+    margin: 0 0 0.65rem;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.erp-pdv-consulta-venda__doc {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: 0.3rem 0.5rem;
+    border: 1px solid #bbf7d0;
+    border-left: 3px solid #16a34a;
+    border-radius: 6px;
+    background: #f0fdf4;
+    line-height: 1.3;
+}
+
+.erp-pdv-consulta-venda__doc--bloqueado {
+    border-color: #fde68a;
+    border-left-color: #d97706;
+    background: #fffbeb;
+}
+
+.erp-pdv-consulta-venda__doc small {
+    color: #92400e;
+    font-size: 0.74rem;
+}
+
+.erp-pdv-modal__window--consulta-venda > .erp-pdv-modal__footer {
+    flex-wrap: wrap;
 }
 
 .erp-pdv-consulta-venda__col-forma {
@@ -5219,13 +5365,10 @@
 }
 
 .erp-pdv-consulta-venda__col-total {
-    width: 3cm;
+    width: 6.6rem;
 }
 
 .erp-pdv-consulta-venda__cell-total {
-    width: 3cm;
-    min-width: 3cm;
-    max-width: 3cm;
     padding: 0.12rem 0.3rem;
     vertical-align: middle;
     overflow: hidden;
@@ -5233,8 +5376,6 @@
 
 .erp-pdv__grid--consulta-venda th.erp-pdv-consulta-venda__cell-total {
     text-align: right;
-    width: 3cm;
-    min-width: 3cm;
     padding-right: 0.3rem;
 }
 
@@ -5268,22 +5409,29 @@
 }
 
 .erp-pdv__grid--consulta-venda tbody tr:not(.erp-pdv__grid-empty) td {
+    font-size: 0.9rem;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
+/* Status do documento e formas longas quebram linha em vez de cortar. */
+.erp-pdv__grid--consulta-venda tbody tr:not(.erp-pdv__grid-empty) td.erp-pdv-consulta-venda__cell-documento,
+.erp-pdv__grid--consulta-venda tbody tr:not(.erp-pdv__grid-empty) td.erp-pdv-consulta-venda__cell-forma {
+    font-size: 0.8rem;
+    line-height: 1.15;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .erp-pdv-consulta-venda__cell-forma {
     text-transform: uppercase;
-    overflow: visible;
-    text-overflow: clip;
 }
 
 .erp-pdv__grid--consulta-venda .erp-pdv__grid-col-flag {
     width: auto;
-    min-width: 2.5rem;
     text-align: center;
-    padding: 0.2rem 0.35rem;
+    padding: 0.15rem 0.2rem;
 }
 
 .erp-pdv-consulta-venda__checkbox-visual {
@@ -5318,14 +5466,18 @@
     border: 0;
 }
 
-.erp-pdv__grid--consulta-venda .erp-pdv__grid-row--marked td {
-    background: #1d4ed8;
-    color: #fff;
-    box-shadow: inset 3px 0 0 #1e3a8a;
+/* !important: o td genérico dos modais força texto escuro e o hover pinta azul-claro. */
+.erp-pdv__grid--consulta-venda tbody tr.erp-pdv__grid-row--marked td {
+    background: #1d4ed8 !important;
+    color: #fff !important;
 }
 
-.erp-pdv__grid--consulta-venda .erp-pdv__grid-row--marked:hover td {
-    background: #1e40af;
+.erp-pdv__grid--consulta-venda tbody tr.erp-pdv__grid-row--marked:hover td {
+    background: #1e40af !important;
+}
+
+.erp-pdv__grid--consulta-venda tbody tr.erp-pdv__grid-row--marked td:first-child {
+    box-shadow: inset 3px 0 0 #1e3a8a;
 }
 
 .erp-pdv-consulta-venda__detail {
@@ -5432,6 +5584,50 @@
 
 .erp-pdv-consulta-venda__pagamentos-grid td:last-child {
     width: 5.25rem;
+}
+
+.erp-pdv-consulta-venda__resumo {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 0.75rem;
+    margin: 0;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid #c7d5e8;
+    background: #f8fafc;
+    font-size: 0.8rem;
+    flex: 0 0 auto;
+}
+
+.erp-pdv-consulta-venda__resumo-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.12rem 0;
+    line-height: 1.3;
+}
+
+.erp-pdv-consulta-venda__resumo-item dt {
+    color: #475569;
+}
+
+.erp-pdv-consulta-venda__resumo-item dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: #0f172a;
+}
+
+.erp-pdv-consulta-venda__resumo-item--total dt,
+.erp-pdv-consulta-venda__resumo-item--total dd {
+    font-weight: 700;
+    color: #0f3460;
+}
+
+.erp-pdv-consulta-venda__resumo-item--troco dt,
+.erp-pdv-consulta-venda__resumo-item--troco dd {
+    font-weight: 700;
+    color: #15803d;
 }
 
 .erp-pdv-consulta-venda__items {
@@ -7073,6 +7269,19 @@
 .erp-pdv-modal:not(.erp-pdv-modal--payment):not(.erp-pdv-caixa-modal):not(.erp-pdv-vendedor-modal):not(.erp-pdv-resumo-modal):not(.erp-pdv-modal--menu) .erp-pdv-modal__btn--primary kbd,
 .erp-pdv-modal:not(.erp-pdv-modal--payment):not(.erp-pdv-caixa-modal):not(.erp-pdv-vendedor-modal):not(.erp-pdv-resumo-modal):not(.erp-pdv-modal--menu) .erp-pdv-modal__btn--danger kbd {
     background: rgba(255, 255, 255, 0.2);
+}
+
+/* Consulta de venda: o hover genérico acima troca o fundo por cinza e o texto branco some. */
+.erp-pdv-modal:not(.erp-pdv-modal--payment):not(.erp-pdv-caixa-modal):not(.erp-pdv-vendedor-modal):not(.erp-pdv-resumo-modal):not(.erp-pdv-modal--menu) .erp-pdv-modal__window--consulta-venda .erp-pdv-modal__btn--primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, #1d4ed8 0%, #1e3a8a 100%) !important;
+    border-color: #1e3a8a !important;
+    color: #fff !important;
+}
+
+.erp-pdv-modal:not(.erp-pdv-modal--payment):not(.erp-pdv-caixa-modal):not(.erp-pdv-vendedor-modal):not(.erp-pdv-resumo-modal):not(.erp-pdv-modal--menu) .erp-pdv-modal__window--consulta-venda .erp-pdv-modal__btn--danger:hover:not(:disabled) {
+    background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%) !important;
+    border-color: #7f1d1d !important;
+    color: #fff !important;
 }
 
 .erp-pdv-modal:not(.erp-pdv-modal--payment):not(.erp-pdv-caixa-modal):not(.erp-pdv-vendedor-modal):not(.erp-pdv-resumo-modal):not(.erp-pdv-modal--menu) .erp-pdv__grid,
@@ -10000,4 +10209,19 @@
   border-radius: 0.25rem;
   background: #fff;
   color: #0f172a;
+}
+
+/* Logo da empresa no espaço da foto: fica por baixo; a foto do produto (opaca) cobre. */
+.erp-pdv__side-panel .erp-pdv__product-photo {
+  background-image: var(--erp-pdv-logo, none);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  background-origin: content-box;
+}
+.erp-pdv__side-panel .erp-pdv__product-photo:has(> .erp-pdv__product-photo-img) {
+  background-image: none;
+}
+.erp-pdv__side-panel .erp-pdv__product-photo-img {
+  background: #fff;
 }

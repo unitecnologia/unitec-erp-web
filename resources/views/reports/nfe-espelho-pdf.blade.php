@@ -5,6 +5,12 @@
     <title>Espelho — NF-e {{ $numeroNota }}</title>
     @include('reports.partials.nfe-danfe-rtc-styles')
     <style>
+        @page {
+            margin: 10mm 5mm 8mm 5mm;
+            size: A4 portrait;
+        }
+    </style>
+    <style>
         .nfe-espelho-banner {
             margin-bottom: 4px;
             padding: 6px 8px;
@@ -24,7 +30,6 @@
     </style>
 </head>
 <body class="danfe-pdf" style="margin:0;padding:0;">
-    @include('reports.partials.nfe-espelho-banner')
     @include('reports.partials.nfe-danfe-rtc-body')
 </body>
 </html>

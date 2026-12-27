@@ -7,7 +7,9 @@ use App\Models\CartaoBandeira;
 use App\Models\CartaoMaquininha;
 use App\Models\CartaoTaxa;
 use App\Models\Orcamento;
+use App\Models\Nfe;
 use App\Models\PdvVenda;
+use App\Models\PdvVendaNfce;
 use App\Models\PdvVendaItem;
 use App\Models\PdvVendaPagamento;
 use App\Models\Person;
@@ -16,14 +18,20 @@ use App\Models\ClienteCreditoMovimentacao;
 use App\Models\VendasParametro;
 use App\Support\Erp\Balanca\BalancaEtiquetaLayout;
 use App\Support\Erp\ConsumidorFinalGuard;
+use App\Support\Erp\DocumentoBrasileiroValidator;
 use App\Support\Erp\EmpresaParametros;
 use App\Support\Erp\ErpMoney;
+use App\Support\Erp\PersonCpfCnpjUnicidade;
 use App\Support\Erp\Pdv\FormaPagamentoDescontoAutomatico;
+use App\Support\Erp\Nfe\NfeClienteCadastro;
+use App\Support\Erp\Nfe\NfeVendaMercadoriaService;
 use App\Support\Erp\Pdv\PdvFinalizarOperacao;
 use App\Support\Erp\Pdv\PdvFinalizarPagamentosHelper;
+use App\Support\Erp\Pdv\PdvNfeModelo55;
 use App\Support\Erp\Pdv\PdvMesaSessao;
 use App\Support\Erp\Pdv\PdvNotaClienteService;
 use App\Support\Erp\Pdv\PdvProductSearchRanking;
+use App\Support\Erp\Nfce\NfceImpressaoFiscal;
 use App\Support\Erp\Pdv\PdvNfceFiscalMensagens;
 use App\Support\Erp\Pdv\PdvVendaNfceService;
 use App\Support\Erp\Pdv\TerminalResolver;
@@ -32,6 +40,7 @@ use App\Support\Fiscal\NfceTerminalSequencia;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -135,7 +144,15 @@ trait ManagesPdvVenda
     /** Identificador da abertura atual do F7; isola o estado JS e rejeita chamadas de fechamentos anteriores. */
     public string $finalizarSessaoId = '';
 
+    /** @var \Illuminate\Contracts\Cache\Lock|null */
+    protected $finalizarTravaPdv = null;
+
     public bool $finalizarConfirmSair = false;
+
+    /** CPF/CNPJ válido não encontrado no F7: oferece abrir o cadastro. */
+    public bool $finalizarConfirmCadastrarCliente = false;
+
+    public string $finalizarClienteDocumentoPendente = '';
 
     public bool $pdvConfirmCancelarVenda = false;
 
@@ -153,6 +170,9 @@ trait ManagesPdvVenda
     public bool $pdvConfirmImprimirPosVenda = false;
 
     public ?int $pdvImprimirPosVendaId = null;
+
+    /** Volta do overlay de NF-e sem transmitir: F7 reabre com os mesmos pagamentos. */
+    public bool $nfe55PreservarFinalizar = false;
 
     /** @var array<int, array{forma: string, atalho: string, valor: string, tipo?: string}> */
     public array $finalizarPagamentos = [];
@@ -593,6 +613,8 @@ trait ManagesPdvVenda
         $this->finalizarSessaoId = bin2hex(random_bytes(8));
         $this->finalizarAba = 'totais';
         $this->finalizarConfirmSair = false;
+        $this->finalizarConfirmCadastrarCliente = false;
+        $this->finalizarClienteDocumentoPendente = '';
         $this->pdvConfirmCancelarVenda = false;
         $this->cancelFinalizarImprimir();
         $this->limparFinalizarAlerta();
@@ -769,6 +791,100 @@ trait ManagesPdvVenda
         $this->sincronizarLinhaCreditoCliente();
         $this->dispatch('erp-pdv-fin-cliente-synced', value: $this->finalizarClienteSearch);
         $this->dispatch('erp-pdv-focus-finalizar-pagamento', index: 0);
+    }
+
+    /**
+     * Enter no F7 com CPF/CNPJ: seleciona se existir; senão valida e oferece cadastro.
+     */
+    public function pesquisarClienteFinalizarPorDocumento(string $termo): void
+    {
+        if (($this->activeModal ?? null) !== 'finalizar') {
+            return;
+        }
+
+        $digits = DocumentoBrasileiroValidator::digits($termo);
+
+        if (! in_array(strlen($digits), [11, 14], true)) {
+            $this->dispatch('erp-pdv-focus-finalizar-cliente');
+
+            return;
+        }
+
+        $cliente = Person::query()
+            ->where('cpf_cnpj_digits', $digits)
+            ->where('is_cliente', true)
+            ->where('ativo', true)
+            ->first();
+
+        if ($cliente) {
+            $this->aplicarClienteFinalizarPorId((int) $cliente->id);
+
+            return;
+        }
+
+        $this->finalizarClienteSearch = $digits;
+        $this->dispatch('erp-pdv-fin-cliente-synced', value: $digits);
+
+        $existente = app(PersonCpfCnpjUnicidade::class)->encontrar($digits);
+
+        if ($existente) {
+            Notification::make()
+                ->title('Documento já cadastrado.')
+                ->body('Este CPF/CNPJ já existe, mas não está disponível como cliente ativo.')
+                ->warning()
+                ->send();
+            $this->dispatch('erp-pdv-focus-finalizar-cliente');
+
+            return;
+        }
+
+        $invalido = DocumentoBrasileiroValidator::mensagemCpfCnpj($digits);
+
+        if ($invalido !== null) {
+            $this->finalizarAlertaTitulo = $invalido;
+            $this->finalizarAlertaDetalhe = $digits;
+            $this->finalizarAlertaFoco = 'cliente';
+
+            return;
+        }
+
+        $this->finalizarClienteDocumentoPendente = $digits;
+        $this->finalizarConfirmCadastrarCliente = true;
+        $this->dispatch('erp-pdv-finalizar-cadastro-cliente-opened');
+    }
+
+    public function confirmarCadastrarClienteFinalizar(): void
+    {
+        if (! $this->finalizarConfirmCadastrarCliente) {
+            return;
+        }
+
+        $digits = DocumentoBrasileiroValidator::digits($this->finalizarClienteDocumentoPendente);
+        $this->finalizarConfirmCadastrarCliente = false;
+
+        if (! in_array(strlen($digits), [11, 14], true) || ! method_exists($this, 'openPessoasCadastro')) {
+            $this->finalizarClienteDocumentoPendente = '';
+            $this->dispatch('erp-pdv-focus-finalizar-cliente');
+
+            return;
+        }
+
+        $this->openPessoasCadastro();
+
+        if (property_exists($this, 'personOverlayPrefillCpfCnpj')) {
+            $this->personOverlayPrefillCpfCnpj = $digits;
+        }
+    }
+
+    public function cancelarCadastrarClienteFinalizar(): void
+    {
+        if (! $this->finalizarConfirmCadastrarCliente) {
+            return;
+        }
+
+        $this->finalizarConfirmCadastrarCliente = false;
+        $this->finalizarClienteDocumentoPendente = '';
+        $this->dispatch('erp-pdv-focus-finalizar-cliente');
     }
 
     public function cancelFinalizarClienteConsulta(): void
@@ -1622,6 +1738,30 @@ trait ManagesPdvVenda
         return $this->pdvEmConsulta && $this->pdvSearchResults !== [];
     }
 
+    /**
+     * Enter na Qtde pode ir ao Preço no navegador, sem esperar o servidor:
+     * só quando a quantidade digitada não muda o preço (sem atacado, Tab. Preço ou "qtd*código").
+     */
+    public function getPdvLaunchQtdFocoLocalProperty(): bool
+    {
+        if (
+            $this->pdvLaunchStep !== 'qtd'
+            || ! $this->pdvPendingLaunchProductId
+            || filled($this->pdvLaunchTabelaNivel)
+            || str_contains($this->pdvSearch, '*')
+        ) {
+            return false;
+        }
+
+        $product = Product::query()
+            ->select(['id', 'qtd_atacado', 'usa_tab_preco'])
+            ->find($this->pdvPendingLaunchProductId);
+
+        return $product !== null
+            && (float) ($product->qtd_atacado ?? 0) <= 0
+            && ! ($product->usa_tab_preco ?? false);
+    }
+
     public function refreshPdvSearchResults(): void
     {
         $parsed = $this->parsePdvSearchTerm($this->pdvSearch);
@@ -2337,7 +2477,10 @@ trait ManagesPdvVenda
         $this->dispatch('erp-pdv-focus-launch', field: 'qtd');
     }
 
-    public function handlePdvLaunchQtdEnter(): void
+    /**
+     * @param  bool  $focoLocal  O navegador já passou destaque e foco para o Preço (ver pdvLaunchQtdFocoLocal).
+     */
+    public function handlePdvLaunchQtdEnter(bool $focoLocal = false): void
     {
         if ($this->parsePdvLaunchQtd() <= 0) {
             Notification::make()
@@ -2345,9 +2488,15 @@ trait ManagesPdvVenda
                 ->warning()
                 ->send();
 
+            if ($focoLocal) {
+                $this->dispatch('erp-pdv-focus-launch', field: 'qtd');
+            }
+
             return;
         }
 
+        $qtdAntes = $this->pdvLaunchQtd;
+        $precoAntes = $this->pdvLaunchPreco;
         $product = $this->resolveProductForLaunch();
 
         if ($product) {
@@ -2370,6 +2519,14 @@ trait ManagesPdvVenda
         }
 
         $this->pdvLaunchStep = 'preco';
+
+        // A tela já está no Preço; redesenhar só se o servidor mudou qtd/preço.
+        if ($focoLocal && $this->pdvLaunchQtd === $qtdAntes && $this->pdvLaunchPreco === $precoAntes) {
+            $this->skipRender();
+
+            return;
+        }
+
         $this->dispatch('erp-pdv-focus-launch', field: 'preco');
     }
 
@@ -3166,6 +3323,7 @@ trait ManagesPdvVenda
         }
 
         $this->pdvConfirmCancelarVenda = false;
+        $this->descartarVendaPdvAguardandoNfe55();
         $this->registrarItensCanceladosCupom($this->cupomItens);
         $this->zerarItensMesaAtual();
         // Venda recuperada da espera: F6 descarta o registro (não devolve à lista).
@@ -3217,7 +3375,11 @@ trait ManagesPdvVenda
 
         // Vendedor fica no próprio fechamento (ao lado do cliente), reusando o parâmetro
         // "Solicitar vendedor a cada venda" para permitir troca. Operador de caixa não muda.
-        $this->resetFinalizarForm();
+        if ($this->nfe55PreservarFinalizar) {
+            $this->nfe55PreservarFinalizar = false;
+        } else {
+            $this->resetFinalizarForm();
+        }
         $this->prepararVendedorNoFinalizar();
         $this->openPdvModal('finalizar');
         $this->dispatch('erp-pdv-focus-finalizar');
@@ -3254,6 +3416,12 @@ trait ManagesPdvVenda
     {
         if ($this->finalizarConfirmImprimir) {
             $this->cancelFinalizarImprimir();
+
+            return;
+        }
+
+        if ($this->finalizarConfirmCadastrarCliente) {
+            $this->cancelarCadastrarClienteFinalizar();
 
             return;
         }
@@ -3360,26 +3528,99 @@ trait ManagesPdvVenda
             return;
         }
 
-        $operacao = $this->resolverOperacaoFinalizarPdv($operacao);
-
-        if (! $this->operacaoFinalizarPermitidaPdv($operacao)) {
-            $this->notifyPdvError('Operação não permitida para este terminal.');
-
+        if (! $this->adquirirTravaFinalizarPdv()) {
             return;
         }
 
-        $this->finalizarPixPendingOperacao = $operacao;
-        $this->finalizarSuperTefPendingOperacao = $operacao;
+        try {
+            $operacao = $this->resolverOperacaoFinalizarPdv($operacao);
 
-        if (! $this->validarPreCondicoesFinalizarVenda()) {
-            return;
+            if ($msg = $this->bloquearNfceParaClienteNfe55($operacao)) {
+                $this->notifyPdvError($msg);
+
+                return;
+            }
+
+            if (! $this->operacaoFinalizarPermitidaPdv($operacao)) {
+                $this->notifyPdvError('Operação não permitida para este terminal.');
+
+                return;
+            }
+
+            $this->finalizarPixPendingOperacao = $operacao;
+            $this->finalizarSuperTefPendingOperacao = $operacao;
+
+            if (! $this->validarPreCondicoesFinalizarVenda()) {
+                return;
+            }
+
+            $this->finalizarPixPendingOperacao = null;
+            $this->finalizarSuperTefPendingOperacao = null;
+
+            // Sempre grava a venda primeiro; Sim/Não de impressão abre depois (pdvConfirmImprimirPosVenda).
+            $this->executarFinalizarComOperacao($operacao, true);
+
+            if (! $this->cupomTemItens()) {
+                $this->marcarFinalizarPdvConcluido();
+            }
+        } finally {
+            $this->liberarTravaFinalizarPdv();
+        }
+    }
+
+    /**
+     * Serializa F4/clique concorrente do mesmo F7. O segundo request vê o cupom ainda
+     * preenchido no snapshot Livewire; a trava e a marca de concluído impedem a segunda venda.
+     */
+    protected function chaveFinalizarPdv(): string
+    {
+        $caixa = (int) ($this->caixaSessaoId ?? 0);
+        $sessao = $this->finalizarSessaoId !== '' ? $this->finalizarSessaoId : 'sem-sessao';
+
+        return 'pdv-finalizar:'.$caixa.':'.$sessao;
+    }
+
+    protected function adquirirTravaFinalizarPdv(): bool
+    {
+        if (Cache::get($this->chaveFinalizarPdv().':ok')) {
+            $this->notifyPdvError('Esta venda já foi finalizada.');
+
+            return false;
         }
 
-        $this->finalizarPixPendingOperacao = null;
-        $this->finalizarSuperTefPendingOperacao = null;
+        $lock = Cache::lock($this->chaveFinalizarPdv(), 180);
 
-        // Sempre grava a venda primeiro; Sim/Não de impressão abre depois (pdvConfirmImprimirPosVenda).
-        $this->executarFinalizarComOperacao($operacao, true);
+        if (! $lock->get()) {
+            $this->notifyPdvError('A finalização desta venda já está em andamento.');
+
+            return false;
+        }
+
+        $this->finalizarTravaPdv = $lock;
+
+        if (Cache::get($this->chaveFinalizarPdv().':ok')) {
+            $this->liberarTravaFinalizarPdv();
+            $this->notifyPdvError('Esta venda já foi finalizada.');
+
+            return false;
+        }
+
+        return true;
+    }
+
+    protected function marcarFinalizarPdvConcluido(): void
+    {
+        Cache::put($this->chaveFinalizarPdv().':ok', 1, now()->addMinutes(15));
+    }
+
+    protected function liberarTravaFinalizarPdv(): void
+    {
+        $lock = $this->finalizarTravaPdv;
+        $this->finalizarTravaPdv = null;
+
+        if ($lock !== null) {
+            $lock->release();
+        }
     }
 
     /**
@@ -3392,6 +3633,16 @@ trait ManagesPdvVenda
 
     protected function resolverOperacaoFinalizarPdv(string $operacao): string
     {
+        if ($this->nfe55F4DisponivelPdv()) {
+            if ($this->exigeNfceAutomaticaPdv()
+                || $operacao === PdvFinalizarOperacao::NFCE_TRANSMITIR
+                || PdvFinalizarOperacao::isNfe55($operacao)) {
+                return PdvFinalizarOperacao::NFE_55;
+            }
+
+            return $operacao;
+        }
+
         if ($this->exigeNfceAutomaticaPdv()) {
             return PdvFinalizarOperacao::NFCE_TRANSMITIR;
         }
@@ -3402,6 +3653,10 @@ trait ManagesPdvVenda
     protected function operacaoFinalizarPermitidaPdv(string $operacao): bool
     {
         if (PdvFinalizarOperacao::operacaoPermitida($this->pdvConfig()->terminal(), $operacao)) {
+            return true;
+        }
+
+        if (PdvFinalizarOperacao::isNfe55($operacao) && $this->nfe55F4DisponivelPdv()) {
             return true;
         }
 
@@ -3416,6 +3671,14 @@ trait ManagesPdvVenda
      */
     protected function resolverPdvFinalizarOperacaoBotoes(array $botoes): array
     {
+        if ($this->clienteFinalizarExigeNfe55()) {
+            if ($this->terminalExibeF4Pdv()) {
+                return $this->botoesFinalizarParaNfe55($botoes);
+            }
+
+            return $botoes;
+        }
+
         if (! $this->exigeNfceAutomaticaPdv()) {
             return $botoes;
         }
@@ -3433,11 +3696,125 @@ trait ManagesPdvVenda
 
     protected function resolverPdvFinalizarOperacaoUnica(?string $unica): ?string
     {
+        if ($this->nfe55F4DisponivelPdv()) {
+            if ($this->exigeNfceAutomaticaPdv() || $unica === null || PdvFinalizarOperacao::isFiscal((string) $unica)) {
+                return PdvFinalizarOperacao::NFE_55;
+            }
+
+            return $unica;
+        }
+
         if ($this->exigeNfceAutomaticaPdv()) {
             return PdvFinalizarOperacao::NFCE_TRANSMITIR;
         }
 
         return $unica;
+    }
+
+    protected function clienteFinalizarExigeNfe55(): bool
+    {
+        return PdvNfeModelo55::clienteExigeNfe55PorId(
+            $this->finalizarClienteId ? (int) $this->finalizarClienteId : null
+        );
+    }
+
+    protected function terminalExibeF4Pdv(): bool
+    {
+        return (bool) ($this->pdvConfig()->terminal()?->exibe_f4);
+    }
+
+    protected function nfe55F4DisponivelPdv(): bool
+    {
+        return $this->clienteFinalizarExigeNfe55() && $this->terminalExibeF4Pdv();
+    }
+
+    /**
+     * @param  list<array{key: string, atalho: string, label: string, fiscal: bool, primary: bool}>  $botoes
+     * @return list<array{key: string, atalho: string, label: string, fiscal: bool, primary: bool}>
+     */
+    protected function botoesFinalizarParaNfe55(array $botoes): array
+    {
+        if ($this->exigeNfceAutomaticaPdv()) {
+            $atalho = EmpresaParametros::atalhoConcluirVenda();
+
+            return [[
+                'key' => PdvFinalizarOperacao::NFE_55,
+                'atalho' => $atalho !== '' ? $atalho : 'F4',
+                'label' => PdvNfeModelo55::LABEL_F4,
+                'fiscal' => true,
+                'primary' => true,
+            ]];
+        }
+
+        $ajustados = [];
+
+        foreach ($botoes as $botao) {
+            if (($botao['key'] ?? '') === PdvFinalizarOperacao::NFCE_CONTINGENCIA
+                || ($botao['key'] ?? '') === PdvFinalizarOperacao::FINALIZAR) {
+                continue;
+            }
+
+            if (($botao['key'] ?? '') === PdvFinalizarOperacao::NFCE_TRANSMITIR) {
+                $botao['key'] = PdvFinalizarOperacao::NFE_55;
+                $botao['label'] = PdvNfeModelo55::LABEL_F4;
+            }
+
+            $ajustados[] = $botao;
+        }
+
+        return $ajustados;
+    }
+
+    protected function bloquearNfceParaClienteNfe55(string $operacao): ?string
+    {
+        if (! $this->clienteFinalizarExigeNfe55()) {
+            return null;
+        }
+
+        if (PdvFinalizarOperacao::isFiscal($operacao)) {
+            return PdvNfeModelo55::mensagemBloqueioNfce();
+        }
+
+        return null;
+    }
+
+    protected function validarClienteParaNfe55(): bool
+    {
+        $clienteId = (int) ($this->finalizarClienteId ?? 0);
+        $cliente = $clienteId > 0 ? Person::query()->find($clienteId) : null;
+
+        if (! PdvNfeModelo55::clienteExigeNfe55($cliente)) {
+            $this->notifyPdvError('Selecione o cliente com CNPJ ou produtor rural com IE para emitir NF-e.');
+
+            return false;
+        }
+
+        $faltando = NfeClienteCadastro::camposFaltantesDoCliente($cliente);
+
+        if ($faltando !== []) {
+            $this->notifyPdvError(
+                'Cliente incompleto para NF-e.',
+                implode(', ', $faltando).'. Complete o cadastro (F2 / +) antes de emitir.',
+            );
+
+            return false;
+        }
+
+        try {
+            $empresa = $this->pdvConfig()->empresa();
+
+            if ($empresa === null) {
+                throw new \RuntimeException('Empresa não configurada.');
+            }
+
+            app(NfeVendaMercadoriaService::class)->cfopVendaParaCliente($empresa, $cliente);
+        } catch (\Throwable $e) {
+            $this->notifyPdvError('Não foi possível preparar a NF-e.', $e->getMessage());
+
+            return false;
+        }
+
+        return true;
     }
 
     public function cancelFinalizarImprimir(): void
@@ -3493,6 +3870,12 @@ trait ManagesPdvVenda
     {
         $operacao = $this->resolverOperacaoFinalizarPdv($operacao);
 
+        if (PdvFinalizarOperacao::isNfe55($operacao)) {
+            $this->executarFinalizarVendaNfe55();
+
+            return;
+        }
+
         if (PdvFinalizarOperacao::isFiscal($operacao)) {
             $this->executarFinalizarVendaNfce($operacao, $imprimir);
 
@@ -3500,6 +3883,31 @@ trait ManagesPdvVenda
         }
 
         $this->executarFinalizarVendaPedido($imprimir);
+    }
+
+    protected function executarFinalizarVendaNfe55(): void
+    {
+        if (! $this->terminalExibeF4Pdv()) {
+            $this->notifyPdvError('Operação não permitida para este terminal.');
+
+            return;
+        }
+
+        if (! $this->validarClienteParaNfe55()) {
+            return;
+        }
+
+        if ($this->retomarVendaPdvAguardandoNfe55()) {
+            return;
+        }
+
+        $this->concluirVendaFinalizada(
+            fiscal: true,
+            nfceOperacao: PdvFinalizarOperacao::NFE_55,
+            tituloNotificacao: 'Complete a NF-e modelo 55. A venda só será concluída após a transmissão.',
+            imprimir: null,
+            askPrintAfter: false,
+        );
     }
 
     protected function validarPreCondicoesFinalizarVenda(): bool
@@ -3750,7 +4158,7 @@ trait ManagesPdvVenda
         ?callable $imprimir,
         bool $askPrintAfter = false,
     ): void {
-        if (! $fiscal || blank($nfceOperacao)) {
+        if (! $fiscal || blank($nfceOperacao) || PdvFinalizarOperacao::isNfe55((string) $nfceOperacao)) {
             $this->executarConclusaoVendaFinalizada($fiscal, $nfceOperacao, $tituloNotificacao, $imprimir, $askPrintAfter);
 
             return;
@@ -3827,7 +4235,10 @@ trait ManagesPdvVenda
         $contasReceberCriadas = [];
         $nfceSimulada = false;
         $nfceContingencia = false;
-        $emitirNfceAposCommit = $fiscal && filled($nfceOperacao);
+        $emitirNfceAposCommit = $fiscal
+            && filled($nfceOperacao)
+            && PdvFinalizarOperacao::isFiscal((string) $nfceOperacao);
+        $abrirNfe55AposCommit = PdvFinalizarOperacao::isNfe55((string) $nfceOperacao);
 
         // CPF na nota: se o operador escolheu cliente e o campo ficou vazio, usa o CPF do cadastro.
         if ($cpfNota === '' && $this->finalizarClienteId) {
@@ -3881,7 +4292,7 @@ trait ManagesPdvVenda
         $this->pdvNfceTemposEtapaFinal = 'transacao_venda';
 
         try {
-            DB::transaction(function () use ($fiscal, $nfceOperacao, $formaPagamento, $total, $subtotal, $desconto, $acrescimo, $observacoes, $cpfNota, $troco, $dinheiro, &$vendaId, &$contasReceberCriadas): void {
+            DB::transaction(function () use ($fiscal, $nfceOperacao, $formaPagamento, $total, $subtotal, $desconto, $acrescimo, $observacoes, $cpfNota, $troco, $dinheiro, $abrirNfe55AposCommit, &$vendaId, &$contasReceberCriadas): void {
             if (! $this->exigirSessaoUnicaDoCaixa(true)) {
                 $texto = trim(($this->caixaBloqueioTitulo ?? '').' '.implode(' ', $this->caixaBloqueioLinhas));
 
@@ -3934,12 +4345,14 @@ trait ManagesPdvVenda
                 'observacoes' => $observacoes !== '' ? $observacoes : null,
                 'troco' => $troco,
                 'dinheiro' => $dinheiro,
-                'situacao' => 'F',
-                'fechado_em' => now(),
+                'situacao' => $abrirNfe55AposCommit ? PdvNfeModelo55::SITUACAO_AGUARDANDO_NFE : 'F',
+                'fechado_em' => $abrirNfe55AposCommit ? null : now(),
                 'aberto_em' => $this->resolveCupomIniciadoEm(),
             ]);
 
-            $this->baixarMesaNaVenda((int) $venda->id);
+            if (! $abrirNfe55AposCommit) {
+                $this->baixarMesaNaVenda((int) $venda->id);
+            }
 
             foreach ($this->cupomItens as $item) {
                 $composicaoSelecao = \App\Support\Erp\Pdv\PdvComposicaoSelecao::fromArray($item);
@@ -3977,7 +4390,7 @@ trait ManagesPdvVenda
                     ...$custoSnap,
                 ]);
 
-                if (filled($item['product_id'] ?? null)) {
+                if (! $abrirNfe55AposCommit && filled($item['product_id'] ?? null)) {
                     $product = Product::query()->find($item['product_id']);
 
                     if ($product) {
@@ -4077,12 +4490,21 @@ trait ManagesPdvVenda
                     && (int) ($this->finalizarPixCobrancaId ?? 0) > 0
                 ) {
                     $this->finalizarPagamentos[$pagamentoIdx]['pdv_venda_pagamento_id'] = (int) $pagRow->id;
-                    app(\App\Support\Pix\PixPdvLivroCaixaService::class)->vincularELancar(
-                        (int) $this->finalizarPixCobrancaId,
-                        $venda,
-                        $pagRow,
-                    );
+
+                    if (! $abrirNfe55AposCommit) {
+                        app(\App\Support\Pix\PixPdvLivroCaixaService::class)->vincularELancar(
+                            (int) $this->finalizarPixCobrancaId,
+                            $venda,
+                            $pagRow,
+                        );
+                    }
                 }
+            }
+
+            if ($abrirNfe55AposCommit) {
+                $vendaId = $venda->id;
+
+                return;
             }
 
             $this->consumirCreditoClienteDaVenda($venda, $personId ? (int) $personId : null, (string) $numero);
@@ -4137,6 +4559,22 @@ trait ManagesPdvVenda
         $this->pdvNfceTempos?->marcar('transacao_venda');
         $this->pdvNfceTemposEtapaFinal = 'recarregar_venda';
         $this->pdvNfceTemposContexto['pdv_venda_id'] = (int) $vendaId;
+
+        if ($abrirNfe55AposCommit && $vendaId) {
+            $this->guardarSnapshotFinalizarNfe55((int) $vendaId);
+            $this->closePdvModal();
+
+            Notification::make()
+                ->title($tituloNotificacao)
+                ->body('Total: R$ '.ErpMoney::formatBr($total).' — '.$formaPagamento)
+                ->success()
+                ->send();
+
+            $this->dispatch('erp-pdv-hide-fiscal-progress');
+            $this->abrirOverlayNfePdv((int) $vendaId);
+
+            return;
+        }
 
         $this->persistirPdvUltimoResumoVenda(
             $total,
@@ -4208,6 +4646,19 @@ trait ManagesPdvVenda
 
         $this->limparCupom();
         $this->closePdvModal();
+
+        if ($abrirNfe55AposCommit && $vendaId) {
+            Notification::make()
+                ->title($tituloNotificacao)
+                ->body('Total: R$ '.ErpMoney::formatBr($total).' — '.$formaPagamento)
+                ->success()
+                ->send();
+
+            $this->dispatch('erp-pdv-hide-fiscal-progress');
+            $this->abrirOverlayNfePdv((int) $vendaId);
+
+            return;
+        }
 
         if ($fiscal) {
             $msg = PdvNfceFiscalMensagens::mensagemPdvAposVenda(
@@ -4424,9 +4875,12 @@ trait ManagesPdvVenda
 
         $this->limparCupom();
         $this->closePdvModal();
-        $this->notificarPdvVendaGravadaNfcePendente($pdvVendaId, $exception);
 
-        if ($pdvVendaId && $imprimir !== null) {
+        $nfce = $pdvVendaId ? PdvVenda::query()->with('nfce')->find($pdvVendaId)?->nfce : null;
+        $this->notificarPdvVendaGravadaNfcePendente($pdvVendaId, $exception, $nfce, $askPrintAfter);
+
+        // Emissão normal pendente acabou de ser consultada sem autorização: DANFE só depois de recuperá-la.
+        if ($pdvVendaId && $imprimir !== null && ! NfceImpressaoFiscal::emissaoNormalPendente($nfce)) {
             $imprimir($pdvVendaId);
         }
 
@@ -4456,8 +4910,12 @@ trait ManagesPdvVenda
     /**
      * Venda já gravada; NFC-e falhou. Operador vê texto curto; detalhe fica no log/gestão NFC-e.
      */
-    protected function notificarPdvVendaGravadaNfcePendente(?int $pdvVendaId, \Throwable $exception): void
-    {
+    protected function notificarPdvVendaGravadaNfcePendente(
+        ?int $pdvVendaId,
+        \Throwable $exception,
+        ?PdvVendaNfce $nfce = null,
+        bool $askPrintAfter = false,
+    ): void {
         $msg = PdvNfceFiscalMensagens::mensagemPdvAposVenda('pendente');
 
         Log::warning('PDV: venda gravada com NFC-e pendente', [
@@ -4467,10 +4925,27 @@ trait ManagesPdvVenda
             'message' => $exception->getMessage(),
         ]);
 
-        Notification::make()
+        $numero = 'NFC-e nº '.($nfce?->numero ?: '—');
+        $corpo = match (true) {
+            $nfce?->status === PdvVendaNfce::STATUS_DUPLICIDADE => $numero
+                .': número já usado na SEFAZ por outra chave (rejeição 539). A numeração não foi trocada; '
+                .'confira o conflito na tela NFC-e, aba Duplicidade.',
+            NfceImpressaoFiscal::emissaoNormalPendente($nfce) => $numero
+                .' enviada e aguardando autorização da SEFAZ. O DANFE será impresso depois de recuperada a autorização'
+                .($askPrintAfter ? ' (Sim tenta novamente agora)' : ' (F4/F5 na tela NFC-e)').'.',
+            default => null,
+        };
+
+        $notificacao = Notification::make()
             ->title($msg['titulo'])
-            ->warning()
-            ->send();
+            ->body($corpo)
+            ->warning();
+
+        if ($nfce?->status === PdvVendaNfce::STATUS_DUPLICIDADE) {
+            $notificacao->persistent();
+        }
+
+        $notificacao->send();
     }
 
     /**
@@ -4503,5 +4978,385 @@ trait ManagesPdvVenda
             VendasParametro::forEmpresa($empresaId),
             $serie,
         );
+    }
+
+    protected function guardarSnapshotFinalizarNfe55(int $pdvVendaId): void
+    {
+        session([
+            PdvNfeModelo55::SESSION_VENDA => $pdvVendaId,
+            PdvNfeModelo55::SESSION_FINALIZAR => [
+                'pagamentos' => $this->finalizarPagamentos,
+                'cliente_id' => $this->finalizarClienteId,
+                'form' => $this->finalizarForm,
+                'tabela_prazo' => $this->finalizarTabelaPrazoDiasList(),
+                'cartao_canhoto' => $this->finalizarCartaoCanhotoPayload(),
+                'cheque_numeros' => $this->finalizarParcelasChequeNumerosList(),
+                'pix_cobranca_id' => (int) ($this->finalizarPixCobrancaId ?? 0),
+            ],
+        ]);
+    }
+
+    protected function restaurarSnapshotFinalizarNfe55(): void
+    {
+        $snapshot = session(PdvNfeModelo55::SESSION_FINALIZAR);
+
+        if (! is_array($snapshot)) {
+            return;
+        }
+
+        if (is_array($snapshot['pagamentos'] ?? null) && $snapshot['pagamentos'] !== []) {
+            $this->finalizarPagamentos = $snapshot['pagamentos'];
+        }
+
+        if (array_key_exists('cliente_id', $snapshot)) {
+            $this->finalizarClienteId = $snapshot['cliente_id'] !== null
+                ? (int) $snapshot['cliente_id']
+                : null;
+        }
+
+        if (is_array($snapshot['form'] ?? null) && $snapshot['form'] !== []) {
+            $this->finalizarForm = $snapshot['form'];
+        }
+
+        if ((int) ($snapshot['pix_cobranca_id'] ?? 0) > 0) {
+            $this->finalizarPixCobrancaId = (int) $snapshot['pix_cobranca_id'];
+        }
+    }
+
+    protected function limparSnapshotFinalizarNfe55(): void
+    {
+        session()->forget([
+            PdvNfeModelo55::SESSION_VENDA,
+            PdvNfeModelo55::SESSION_FINALIZAR,
+        ]);
+    }
+
+    /**
+     * Overlay da NF-e do PDV fechou: transmite conclui a venda; sair descarta o rascunho
+     * e devolve o cupom com os pagamentos.
+     */
+    protected function resolverRetornoNfePdv(int $pdvVendaId): void
+    {
+        if ($pdvVendaId <= 0) {
+            $this->dispatch('erp-pdv-focus-search');
+            $this->dispatch('erp-pdv-caixa-opened');
+
+            return;
+        }
+
+        $venda = PdvVenda::query()->with(['itens', 'pagamentos', 'person', 'sessao'])->find($pdvVendaId);
+        $nfe = $venda ? PdvNfeModelo55::nfeAtivaDaVendaPdv($venda) : null;
+        $transmitida = $nfe !== null
+            && in_array((string) $nfe->status, [Nfe::STATUS_TRANSMITIDA, 'autorizada'], true);
+
+        if ($transmitida) {
+            try {
+                $this->efetivarVendaPdvAposNfe55($pdvVendaId);
+            } catch (\Throwable $exception) {
+                Notification::make()
+                    ->title('NF-e transmitida, mas a venda não pôde ser concluída.')
+                    ->body($exception->getMessage())
+                    ->danger()
+                    ->persistent()
+                    ->send();
+                $this->dispatch('erp-pdv-focus-search');
+                $this->dispatch('erp-pdv-caixa-opened');
+
+                return;
+            }
+
+            $total = (float) ($venda?->total ?? 0);
+            $forma = (string) ($venda?->forma_pagamento ?? '');
+            $dinheiro = (float) ($venda?->dinheiro ?? 0);
+            $troco = (float) ($venda?->troco ?? 0);
+
+            $this->persistirPdvUltimoResumoVenda($total, $dinheiro, $troco);
+
+            if ($dinheiro > 0.0001) {
+                $this->abrirGavetaAutomatica();
+            }
+
+            $this->limparCupom();
+            $this->resetFinalizarForm();
+            $this->nfe55PreservarFinalizar = false;
+            $this->limparSnapshotFinalizarNfe55();
+            $this->marcarFinalizarPdvConcluido();
+
+            Notification::make()
+                ->title('Venda finalizada.')
+                ->body('NF-e transmitida. Total: R$ '.ErpMoney::formatBr($total).($forma !== '' ? ' — '.$forma : ''))
+                ->success()
+                ->send();
+
+            $this->dispatch('erp-pdv-focus-search');
+            $this->dispatch('erp-pdv-caixa-opened');
+
+            return;
+        }
+
+        $this->descartarVendaPdvAguardandoNfe55($pdvVendaId);
+        $this->restaurarSnapshotFinalizarNfe55();
+        $this->nfe55PreservarFinalizar = true;
+
+        Notification::make()
+            ->title('NF-e não transmitida.')
+            ->body('O rascunho foi descartado. A venda e os pagamentos permanecem no PDV para continuar ou cancelar.')
+            ->warning()
+            ->send();
+
+        $this->dispatch('erp-pdv-focus-search');
+        $this->dispatch('erp-pdv-caixa-opened');
+    }
+
+    protected function retomarVendaPdvAguardandoNfe55(): bool
+    {
+        $venda = $this->vendaPdvAguardandoNfe55Atual();
+
+        if ($venda === null) {
+            return false;
+        }
+
+        $nfe = PdvNfeModelo55::nfeAtivaDaVendaPdv($venda);
+
+        if ($nfe && in_array((string) $nfe->status, [Nfe::STATUS_TRANSMITIDA, 'autorizada'], true)) {
+            $this->resolverRetornoNfePdv((int) $venda->id);
+
+            return true;
+        }
+
+        $this->descartarVendaPdvAguardandoNfe55((int) $venda->id);
+
+        return false;
+    }
+
+    protected function vendaPdvAguardandoNfe55Atual(): ?PdvVenda
+    {
+        $sessaoId = (int) ($this->caixaSessaoId ?? 0);
+
+        if ($sessaoId <= 0) {
+            return null;
+        }
+
+        $sessionId = (int) session(PdvNfeModelo55::SESSION_VENDA, 0);
+
+        $query = PdvVenda::query()
+            ->where('pdv_caixa_sessao_id', $sessaoId)
+            ->where('situacao', PdvNfeModelo55::SITUACAO_AGUARDANDO_NFE)
+            ->where('user_id', Auth::id());
+
+        if ($sessionId > 0) {
+            $encontrada = (clone $query)->whereKey($sessionId)->first();
+
+            if ($encontrada) {
+                return $encontrada;
+            }
+        }
+
+        return $query->orderByDesc('id')->first();
+    }
+
+    protected function descartarVendaPdvAguardandoNfe55(?int $pdvVendaId = null): void
+    {
+        $venda = $pdvVendaId
+            ? PdvVenda::query()->find($pdvVendaId)
+            : $this->vendaPdvAguardandoNfe55Atual();
+
+        if (! PdvNfeModelo55::vendaAguardandoNfe55($venda)) {
+            return;
+        }
+
+        $nfe = PdvNfeModelo55::nfeAtivaDaVendaPdv($venda);
+
+        if ($nfe && $nfe->status === Nfe::STATUS_ABERTA) {
+            try {
+                $resultado = app(\App\Support\Erp\Nfe\NfePdvRascunhoDescarteService::class)
+                    ->descartarAoSairDoPdv($nfe);
+            } catch (\Throwable) {
+                return;
+            }
+
+            if ($resultado === \App\Support\Erp\Nfe\NfePdvRascunhoDescarteService::RESULTADO_AUTORIZADA) {
+                return;
+            }
+        }
+
+        if (Schema::hasTable('tef_intencoes')) {
+            \App\Models\TefIntencao::query()
+                ->where('pdv_venda_id', (int) $venda->id)
+                ->update([
+                    'pdv_venda_id' => null,
+                    'pdv_venda_pagamento_id' => null,
+                ]);
+        }
+
+        $venda->pagamentos()->delete();
+        $venda->itens()->delete();
+        $venda->delete();
+    }
+
+    /**
+     * Posta estoque, caixa e financeiro uma única vez depois da NF-e autorizada.
+     */
+    protected function efetivarVendaPdvAposNfe55(int $pdvVendaId): void
+    {
+        $this->restaurarSnapshotFinalizarNfe55();
+
+        DB::transaction(function () use ($pdvVendaId): void {
+            $venda = PdvVenda::query()
+                ->with(['itens', 'pagamentos', 'sessao'])
+                ->lockForUpdate()
+                ->find($pdvVendaId);
+
+            if ($venda === null) {
+                throw new \RuntimeException('Venda do PDV não encontrada para concluir após a NF-e.');
+            }
+
+            if ((string) $venda->situacao === 'F' && (int) ($venda->venda_id ?? 0) > 0) {
+                return;
+            }
+
+            if (! PdvNfeModelo55::vendaAguardandoNfe55($venda) && (string) $venda->situacao !== 'F') {
+                throw new \RuntimeException('A venda do PDV não está aguardando a NF-e.');
+            }
+
+            $jaTemEstoque = \App\Models\EstoqueMovimentacao::query()
+                ->where('origem_tipo', 'pdv_venda')
+                ->where('origem_id', (int) $venda->id)
+                ->exists();
+            $jaTemCaixa = \App\Models\PdvCaixaMovimento::query()
+                ->where('pdv_venda_id', (int) $venda->id)
+                ->exists();
+            $jaTemFinanceiro = \App\Models\ContaReceber::query()
+                ->where('pdv_venda_id', (int) $venda->id)
+                ->exists();
+
+            $docSaida = 'PDV-'.str_pad((string) $venda->numero, 6, '0', STR_PAD_LEFT);
+            $stockService = new \App\Support\Erp\Pdv\PdvStockService();
+
+            if (! $jaTemEstoque) {
+                foreach ($venda->itens as $item) {
+                    if (! filled($item->product_id ?? null)) {
+                        continue;
+                    }
+
+                    $product = Product::query()->find($item->product_id);
+
+                    if (! $product) {
+                        continue;
+                    }
+
+                    $composicao = \App\Support\Erp\Pdv\PdvComposicaoSelecao::fromArray(
+                        is_string($item->composicao_json ?? null)
+                            ? (json_decode((string) $item->composicao_json, true) ?: [])
+                            : (is_array($item->composicao_json ?? null) ? $item->composicao_json : []),
+                    );
+
+                    $stockService->baixaItemVenda(
+                        $product,
+                        (float) ($item->quantidade ?? 1),
+                        $item->product_grade_id ? (int) $item->product_grade_id : null,
+                        $item->product_serial_id ? (int) $item->product_serial_id : null,
+                        $docSaida,
+                        $this->pdvEstoqueId ? (int) $this->pdvEstoqueId : null,
+                        null,
+                        new \App\Support\Erp\EstoqueMovimentacaoContext(
+                            tipo: \App\Models\EstoqueMovimentacao::TIPO_VENDA,
+                            empresaId: \App\Support\Erp\ErpContext::currentEmpresaId(),
+                            origemTipo: 'pdv_venda',
+                            origemId: (int) $venda->id,
+                            origemNumero: (string) $venda->numero,
+                        ),
+                        'pdv_venda_item',
+                        (int) $item->id,
+                        $composicao,
+                    );
+                }
+            }
+
+            $this->baixarMesaNaVenda((int) $venda->id);
+
+            foreach ($venda->pagamentos as $pagamento) {
+                $idx = collect($this->finalizarPagamentos)->search(
+                    fn ($row): bool => is_array($row)
+                        && (int) ($row['pdv_venda_pagamento_id'] ?? 0) === (int) $pagamento->id,
+                );
+
+                if (
+                    $idx !== false
+                    && PdvFinalizarPagamentosHelper::isFormaPixGerarQrcodePdv($this->finalizarPagamentos[$idx])
+                    && (int) ($this->finalizarPixCobrancaId ?? 0) > 0
+                ) {
+                    app(\App\Support\Pix\PixPdvLivroCaixaService::class)->vincularELancar(
+                        (int) $this->finalizarPixCobrancaId,
+                        $venda,
+                        $pagamento,
+                    );
+                }
+            }
+
+            if (! $jaTemFinanceiro) {
+                $this->consumirCreditoClienteDaVenda(
+                    $venda,
+                    $venda->person_id ? (int) $venda->person_id : null,
+                    (string) $venda->numero,
+                );
+
+                (new \App\Support\Erp\Pdv\PdvVendaFinanceiroService())->gerarContasReceber(
+                    $venda,
+                    $this->finalizarClienteId ?: ($venda->person_id ? (int) $venda->person_id : null),
+                    $this->finalizarPagamentos !== []
+                        ? $this->finalizarPagamentos
+                        : $venda->pagamentos->map(fn ($p): array => [
+                            'forma' => (string) $p->forma,
+                            'valor' => (string) $p->valor,
+                        ])->all(),
+                    $this->finalizarTabelaPrazoDiasList(),
+                    $this->finalizarCartaoCanhotoPayload(),
+                    $this->finalizarParcelasChequeNumerosList(),
+                );
+            }
+
+            if (! $jaTemCaixa) {
+                (new \App\Support\Erp\Pdv\PdvCaixaMovimentoService($this->pdvConfig()))->registrarEntradasVenda(
+                    (int) $venda->pdv_caixa_sessao_id,
+                    $venda,
+                    $this->finalizarPagamentos !== []
+                        ? $this->finalizarPagamentos
+                        : $venda->pagamentos->map(fn ($p): array => [
+                            'forma' => (string) $p->forma,
+                            'valor' => (string) $p->valor,
+                        ])->all(),
+                    (float) ($venda->troco ?? 0),
+                );
+            }
+
+            $pedidoOrigemId = (int) session('erp.pdv.venda_id', 0);
+            $pedidoOrigem = $pedidoOrigemId > 0 ? $this->travarPedidoImportado($pedidoOrigemId) : null;
+            $orcamentoId = session('erp.pdv.orcamento_id');
+            $orcamentoImportado = filled($orcamentoId) ? $this->travarOrcamentoImportado((int) $orcamentoId) : null;
+
+            $venda->load('itens');
+            $retaguardaVenda = (new \App\Support\Erp\Pdv\PdvVendaRetaguardaMirrorService())->espelhar($venda, $pedidoOrigem);
+
+            $orcamentoImportado?->update(['status' => Orcamento::STATUS_IMPORTADO]);
+
+            if (filled($orcamentoId)) {
+                (new \App\Support\VendasInternas\VendasInternasPdvHookService())
+                    ->onVendaPdvFinalizada((int) $orcamentoId, (int) $retaguardaVenda->id);
+            }
+
+            (new \App\Support\Logistica\LogisticaVendaHookService())
+                ->onVendaFechada($retaguardaVenda, \App\Models\Entrega::ORIGEM_PDV);
+
+            $venda->update([
+                'situacao' => 'F',
+                'fechado_em' => now(),
+            ]);
+
+            Nfe::query()
+                ->where('pdv_venda_id', (int) $venda->id)
+                ->whereNull('venda_id')
+                ->update(['venda_id' => (int) $retaguardaVenda->id]);
+        });
     }
 }

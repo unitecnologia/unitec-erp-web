@@ -96,7 +96,8 @@
     }
 
     function helpText() {
-        const url = currentOriginLabel() + '/gestor/';
+        const isHub = (window.location.pathname || '').replace(/\/+$/, '') === '/gestor/hub';
+        const url = currentOriginLabel() + (isHub ? '/gestor/hub' : '/gestor/');
 
         if (! isSecureEnough()) {
             return (

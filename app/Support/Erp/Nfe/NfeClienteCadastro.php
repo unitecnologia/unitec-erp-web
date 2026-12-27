@@ -98,7 +98,7 @@ final class NfeClienteCadastro
     public static function exigeIe(Person $cliente): bool
     {
         if ($cliente->isPessoaFisica()) {
-            return false;
+            return \App\Support\Erp\Pdv\PdvNfeModelo55::ehProdutorRuralComIe($cliente);
         }
 
         return strtolower(trim((string) ($cliente->tipo_contribuinte ?? ''))) === 'contribuinte';

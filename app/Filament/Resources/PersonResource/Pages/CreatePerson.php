@@ -64,6 +64,8 @@ class CreatePerson extends CreateRecord
         $this->data = $defaults;
         $this->form->fill($defaults);
 
+        $this->preencherDocumentoPrefillDoOverlay();
+
         $this->loadPersonContacts();
         $this->loadPersonVisitaDias();
         $this->mountPersonPhoto();
@@ -101,5 +103,30 @@ class CreatePerson extends CreateRecord
         }
 
         return $this->erpFormReturnRedirectUrl($this->getPersonListRedirectUrl());
+    }
+
+    /**
+     * F7 do PDV: cadastro aberto com CPF/CNPJ já informado na pesquisa.
+     * Só aplica no embed (orcamento/os_embed) para não alterar o cadastro avulso.
+     */
+    protected function preencherDocumentoPrefillDoOverlay(): void
+    {
+        if (! $this->embedsInOrcamento) {
+            return;
+        }
+
+        $digits = preg_replace('/\D/', '', (string) request()->query('cpf_cnpj', '')) ?? '';
+
+        if (! in_array(strlen($digits), [11, 14], true)) {
+            return;
+        }
+
+        $formatado = strlen($digits) === 11
+            ? substr($digits, 0, 3).'.'.substr($digits, 3, 3).'.'.substr($digits, 6, 3).'-'.substr($digits, 9, 2)
+            : substr($digits, 0, 2).'.'.substr($digits, 2, 3).'.'.substr($digits, 5, 3).'/'.substr($digits, 8, 4).'-'.substr($digits, 12, 2);
+
+        $this->data['cpf_cnpj'] = $formatado;
+        $this->finalizarDocumentoPessoa($formatado);
+        $this->form->fill($this->data);
     }
 }

@@ -4,7 +4,7 @@
  * Capture para foco imediato; não usa stopImmediatePropagation (máscara month-year).
  */
 (function () {
-    const VERSION = 'v3-pagar-form-enter-vencimento';
+    const VERSION = 'v4-pagar-form-enter-plano-rapido';
 
     if (window.__erpPagarFormEnterVersion === VERSION) {
         return;
@@ -206,6 +206,10 @@
         }
 
         if (! modalAberto(modal)) {
+            return;
+        }
+
+        if (modal.querySelector('.erp-pagar-plano-rapido')) {
             return;
         }
 

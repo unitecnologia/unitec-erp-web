@@ -94,8 +94,8 @@ trait ManagesNfceBulkTransmit
             return [];
         }
 
+        // A aba já filtra: contingência e substituta transmitida com a original pendente.
         return $this->buildListQuery()
-            ->where('status', PdvVendaNfce::STATUS_CONTINGENCIA)
             ->where('simulada', false)
             ->pluck('id')
             ->map(fn ($id): string => (string) $id)

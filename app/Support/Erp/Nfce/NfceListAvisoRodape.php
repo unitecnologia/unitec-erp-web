@@ -4,6 +4,7 @@ namespace App\Support\Erp\Nfce;
 
 use App\Models\PdvVendaNfce;
 use App\Support\Fiscal\NfceContingenciaJustificativa;
+use App\Support\Fiscal\NfceContingenciaTransmissaoAutomatica;
 
 /**
  * Texto do rodapé amarelo da listagem NFC-e (Contingência / Duplicidade / Rejeitado / Gravados).
@@ -27,8 +28,13 @@ final class NfceListAvisoRodape
             return [
                 'titulo' => 'NFC-e '.$numero.' em contingência',
                 'motivo' => $motivo,
-                'ajuda' => 'A nota foi emitida sem autorização da SEFAZ. Selecione-a e use F5 | Transmitir para regularizar. Se a SEFAZ estiver fora do ar, aguarde e tente de novo.',
+                'ajuda' => NfceContingenciaTransmissaoAutomatica::situacao($record)
+                    ?? 'A nota foi emitida sem autorização da SEFAZ e será transmitida automaticamente, com o mesmo XML e chave, quando a comunicação voltar. F5 | Transmitir envia agora.',
             ];
+        }
+
+        if ($statusFilter === PdvVendaNfce::TAB_CONTINGENCIA) {
+            return NfceSubstituicaoPendente::avisoRodape($record);
         }
 
         if ($statusFilter === PdvVendaNfce::TAB_DUPLICIDADE
@@ -49,9 +55,9 @@ final class NfceListAvisoRodape
                 'motivo' => $motivo,
                 'ajuda' => match (true) {
                     $conflitoConfirmado && str_contains($motivoLower, 'manualmente') => 'Conflito confirmado manualmente (chave antiga / cStat 526). Use F5 | Transmitir — o sistema emite com número novo e ajusta a sequência do terminal.',
-                    $conflitoConfirmado => 'Conflito confirmado: a SEFAZ já tem outra NFC-e com este número (conteúdo diferente desta venda). O F4 não pode restaurar. Use F5 | Transmitir — o sistema emite com número novo e não reutiliza este nas próximas notas.',
+                    $conflitoConfirmado => 'Conflito confirmado: a SEFAZ já tem outra NFC-e com este número (conteúdo diferente desta venda). O F4 não pode restaurar. A numeração não é trocada automaticamente: use F5 | Transmitir, confira o conflito e confirme para emitir com número novo.',
                     $exigeConfirmacaoManual => 'A chave conflitante está fora do prazo de consulta SEFAZ (cStat 526). Confirme no portal público e use F5 | Transmitir — o sistema pedirá confirmação manual e só então emitirá com número novo, sem alterar a venda nem documentos já autorizados.',
-                    default => 'O número pode já ter sido usado na SEFAZ com outra chave. Use F4 | Recuperar para tentar restaurar a nota autorizada. Se o conflito for confirmado como outra emissão, use F5 | Transmitir (novo número).',
+                    default => 'O número pode já ter sido usado na SEFAZ com outra chave. Use F4 | Recuperar para tentar restaurar a nota autorizada. Se o conflito for confirmado como outra emissão, o F5 | Transmitir pede sua confirmação antes de usar número novo.',
                 },
             ];
         }

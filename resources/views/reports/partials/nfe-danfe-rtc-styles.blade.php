@@ -1,28 +1,108 @@
 <style>
     @page {
-        margin: 10mm 5mm 8mm 5mm;
+        margin: 0;
         size: A4 portrait;
     }
 
-    .danfe-rtc {
+    .danfe-rtc__page {
+        position: relative;
+        width: 210mm;
+        height: 297mm;
+        padding: 10mm 5mm 8mm 5mm;
+        box-sizing: border-box;
+        overflow: hidden;
+        background: #fff;
+        page-break-after: always;
+        break-after: page;
+    }
+
+    .danfe-rtc__page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+    }
+
+    /* DomPDF não aplica border-box na folha; a margem A4 fica no @page. */
+    body.danfe-pdf .danfe-rtc__page {
+        position: relative;
         width: 100%;
+        height: 278mm;
+        padding: 0;
+        overflow: visible;
+    }
+
+    body.danfe-pdf .danfe-rtc__doc {
+        table-layout: auto;
+    }
+
+    .danfe-rtc,
+    .danfe-rtc__doc,
+    .danfe-rtc__cabecalho {
+        width: 200mm;
+        max-width: 100%;
         border-collapse: collapse;
+        border-spacing: 0;
         table-layout: fixed;
         font-family: Arial, Helvetica, sans-serif;
-        font-size: 6.5pt;
         color: #000;
+        box-sizing: border-box;
+    }
+
+    .danfe-rtc {
+        font-size: 6.5pt;
         page-break-inside: avoid;
     }
 
     .danfe-rtc td,
-    .danfe-rtc th {
-        border: 1px solid #000;
+    .danfe-rtc th,
+    .danfe-rtc__doc th,
+    .danfe-rtc__doc td {
+        border: 0.2mm solid #000;
         vertical-align: top;
         padding: 1px 2px;
+        box-sizing: border-box;
     }
 
     .danfe-rtc__cabecalho {
-        margin-top: -1px;
+        margin: 0;
+    }
+
+    .danfe-rtc__bloco > td > .danfe-rtc,
+    .danfe-rtc__doc-head .danfe-rtc__cabecalho {
+        width: 200mm;
+        max-width: none;
+        margin-top: 0;
+        margin-bottom: 0;
+        margin-left: calc((100% - 200mm) / 2);
+        margin-right: calc((100% - 200mm) / 2);
+    }
+
+    .danfe-rtc__page > .danfe-rtc + .danfe-rtc__doc {
+        margin-top: -0.2mm;
+    }
+
+    .danfe-rtc__bloco + .danfe-rtc__bloco > td > .danfe-rtc > tbody > tr:first-child > td,
+    .danfe-rtc__bloco + .danfe-rtc__bloco > td > .danfe-rtc > tr:first-child > td,
+    .danfe-rtc__bloco + .danfe-rtc__cols > th,
+    .danfe-rtc__cols + .danfe-rtc__cols > th,
+    .danfe-rtc__fill + .danfe-rtc__compl > td,
+    .danfe-rtc__doc > tbody > tr.danfe-rtc__bloco:first-child > td > .danfe-rtc > tbody > tr:first-child > td,
+    .danfe-rtc__doc > tbody > tr.danfe-rtc__bloco:first-child > td > .danfe-rtc > tr:first-child > td,
+    .danfe-rtc__doc > tbody > tr.danfe-rtc__cols:first-child > th {
+        border-top-width: 0;
+    }
+
+    body.danfe-pdf .danfe-rtc,
+    body.danfe-pdf .danfe-rtc__doc,
+    body.danfe-pdf .danfe-rtc__cabecalho {
+        width: 100%;
+    }
+
+    body.danfe-pdf .danfe-rtc__bloco > td > .danfe-rtc,
+    body.danfe-pdf .danfe-rtc__doc-head .danfe-rtc__cabecalho {
+        width: calc(100% + 0.24mm);
+        max-width: none;
+        margin-left: -0.12mm;
+        margin-right: -0.12mm;
     }
 
     .danfe-rtc__label {
@@ -60,7 +140,7 @@
 
     .danfe-rtc__tipo {
         display: inline-block;
-        border: 1px solid #000;
+        border: 0.2mm solid #000;
         padding: 0 4px;
         font-size: 6.5pt;
         font-weight: 700;
@@ -70,8 +150,11 @@
     .danfe-rtc__barcode {
         display: block;
         width: 100%;
-        max-height: 36px;
-        margin: 1px auto;
+        height: auto;
+        max-width: 100%;
+        margin: 1px auto 2px;
+        image-rendering: -webkit-optimize-contrast;
+        image-rendering: crisp-edges;
     }
 
     .danfe-rtc__emitente {
@@ -133,12 +216,7 @@
     }
 
     .danfe-rtc__doc {
-        width: 100%;
-        border-collapse: collapse;
-        table-layout: fixed;
-        font-family: Arial, Helvetica, sans-serif;
         font-size: 5.5pt;
-        color: #000;
         page-break-inside: auto;
     }
 
@@ -162,19 +240,12 @@
     }
 
     .danfe-rtc__doc th {
-        border: 1px solid #000;
         padding: 1px;
         font-size: 5pt;
         font-weight: 700;
         text-align: center;
         vertical-align: middle;
         background: #f3f3f3;
-    }
-
-    .danfe-rtc__doc td {
-        border: 1px solid #000;
-        padding: 1px 2px;
-        vertical-align: top;
     }
 
     .danfe-rtc__desc {
@@ -200,7 +271,15 @@
     }
 
     .danfe-rtc__compl {
-        page-break-inside: auto;
+        page-break-inside: avoid;
+    }
+
+    .danfe-rtc__fill td {
+        padding: 0;
+        border-top: none;
+        background: #fff;
+        line-height: 0;
+        font-size: 0;
     }
 
     .danfe-rtc__right { text-align: right; }
@@ -216,23 +295,34 @@
     }
 
     .danfe-rtc__folha-html {
-        display: none;
+        display: block;
+        margin-top: 2px;
+        font-size: 6pt;
+        font-weight: 700;
+        text-align: center;
+        line-height: 1.1;
     }
 
-    @media print {
-        .danfe-rtc__folha-html {
-            display: block;
-            font-size: 6pt;
-            font-weight: 700;
-            text-align: center;
-        }
-
-        .danfe-rtc__folha-html::after {
-            content: "Folha " counter(page) "/" counter(pages);
-        }
+    .danfe-rtc__rodape-externo {
+        position: absolute;
+        left: 5mm;
+        right: 5mm;
+        bottom: 4.8mm;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 6pt;
+        font-weight: 400;
+        color: #444;
+        text-align: right;
+        line-height: 1;
+        white-space: nowrap;
     }
 
-    .danfe-pdf .danfe-rtc__folha-html {
-        display: none;
+    body.danfe-pdf .danfe-rtc__rodape-externo {
+        left: 0;
+        right: 0;
+        bottom: -3.2mm;
     }
 </style>

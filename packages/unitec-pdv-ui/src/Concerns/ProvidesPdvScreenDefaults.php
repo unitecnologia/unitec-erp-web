@@ -64,6 +64,8 @@ trait ProvidesPdvScreenDefaults
 
     public string $pdvLaunchItemTotal = '0,00';
 
+    public bool $pdvLaunchQtdFocoLocal = false;
+
     // --- Detalhe do item selecionado ---------------------------------------
     public string $cupomItemQtd = '0';
 
@@ -112,7 +114,7 @@ trait ProvidesPdvScreenDefaults
 
     public function requestExcluirCupomItem(int $index): void {}
 
-    public function handlePdvLaunchQtdEnter(): void {}
+    public function handlePdvLaunchQtdEnter(bool $focoLocal = false): void {}
 
     public function handlePdvLaunchPrecoEnter(mixed $value = null): void {}
 

@@ -118,6 +118,30 @@ class VendasParametro extends Model
     }
 
     /**
+     * Reserva o próximo número NF-e com lock. PDV e retaguarda compartilham o sequencial.
+     * Números já usados (inclusive rascunho descartado) são pulados.
+     */
+    public function reservarNumeroNfeDisponivel(int $empresaId, string $serie): int
+    {
+        for ($tentativa = 0; $tentativa < 50; $tentativa++) {
+            $numero = $this->consumeNumeroNfe();
+
+            $ocupado = Nfe::query()
+                ->withoutGlobalScope(Nfe::ESCOPO_SEM_DESCARTADAS)
+                ->where('empresa_id', $empresaId)
+                ->where('serie', $serie)
+                ->where('numero', (string) $numero)
+                ->exists();
+
+            if (! $ocupado) {
+                return $numero;
+            }
+        }
+
+        throw new \RuntimeException('Não foi possível reservar um número de NF-e livre nesta série.');
+    }
+
+    /**
      * Garante que o próximo número NFC-e seja pelo menos $minimo (ex.: após rejeição 539).
      */
     public function ensureNumeroPeloMenos(int $minimo): void

@@ -29,7 +29,7 @@
     <script src="{{ asset('js/erp-tiktok-midia.js') }}?v={{ $version }}-v2" defer></script>
 @endif
 @if (ErpPageAssets::resourceSegment() === 'contas-pagar')
-    <script src="{{ asset('js/erp-pagar-form-enter.js') }}?v={{ $version }}-v3" data-navigate-track></script>
+    <script src="{{ asset('js/erp-pagar-form-enter.js') }}?v={{ $version }}-v4" data-navigate-track></script>
     <script src="{{ asset('js/erp-pagar-baixa-enter.js') }}?v={{ $version }}-v6" data-navigate-track></script>
 @endif
 @php
@@ -49,7 +49,7 @@
     <script src="{{ asset('js/erp-desconto-item-modal.js') }}?v={{ $descontoJsVersion }}"></script>
 @endif
 @if (ErpPageAssets::resourceSegment() === 'nfe')
-    <script src="{{ asset('js/erp-nfe-lancamento.js') }}?v={{ $version }}" defer></script>
+    <script src="{{ asset('js/erp-nfe-lancamento.js') }}?v={{ $version }}-pdv-nfe-tb" defer></script>
 @endif
 @if (ErpPageAssets::resourceSegment() === 'nfse')
     <script src="{{ asset('js/erp-nfse-lancamento.js') }}?v={{ $version }}" defer></script>

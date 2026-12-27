@@ -19,6 +19,11 @@
         </div>
 
         <p class="gestor-login__foot">Acesse pelo navegador do celular · online</p>
+        @if (filled($hubReturnUrl))
+            <p class="gestor-login__hub-back">
+                <a href="{{ $hubReturnUrl }}">← Voltar para seleção de empresas</a>
+            </p>
+        @endif
     </div>
 
     <x-filament-actions::modals />

@@ -6,7 +6,7 @@
     <style>
         /* NF-e 55: sempre A4 retrato — não herda bobina/térmica do PDV. */
         @page {
-            margin: 5mm;
+            margin: 0;
             size: A4 portrait;
         }
 
@@ -43,6 +43,7 @@
             width: 100%;
             margin: 0;
             padding: 0;
+            background: #fff;
             box-shadow: none;
         }
 
@@ -94,14 +95,19 @@
         .viewer__paper {
             width: min(210mm, 100%);
             margin: 0 auto;
-            padding: 0.25rem;
-            background: #fff;
+            padding: 0;
+            background: transparent;
+            box-shadow: none;
+        }
+
+        .viewer__paper .danfe-rtc__page {
+            margin: 0 auto 0.75rem;
             box-shadow: 0 8px 24px rgba(15, 40, 71, 0.18);
         }
 
         @media print {
             @page {
-                margin: 10mm 5mm 8mm 5mm;
+                margin: 0;
                 size: A4 portrait;
             }
 
@@ -122,6 +128,12 @@
                 width: 100%;
                 box-shadow: none;
                 padding: 0;
+                background: #fff;
+            }
+
+            .viewer__paper .danfe-rtc__page {
+                margin: 0;
+                box-shadow: none;
             }
         }
     </style>
@@ -163,9 +175,33 @@
             window.close();
         }
 
+        function fitDanfePages() {
+            document.querySelectorAll('.danfe-rtc__page').forEach((page) => {
+                const fill = page.querySelector('.danfe-rtc__fill td');
+                if (!fill) {
+                    return;
+                }
+
+                fill.style.height = '0px';
+                const pageRect = page.getBoundingClientRect();
+                const padBottom = parseFloat(window.getComputedStyle(page).paddingBottom) || 0;
+                const last = page.querySelector('.danfe-rtc__compl') || page.querySelector('.danfe-rtc__doc');
+                if (!last) {
+                    return;
+                }
+
+                const extra = (pageRect.bottom - padBottom) - last.getBoundingClientRect().bottom;
+                fill.style.height = Math.max(0, extra) + 'px';
+            });
+        }
+
         function triggerPrint() {
+            fitDanfePages();
             window.print();
         }
+
+        window.addEventListener('load', fitDanfePages);
+        window.addEventListener('beforeprint', fitDanfePages);
 
         if (autoPrint) {
             window.addEventListener('afterprint', () => {

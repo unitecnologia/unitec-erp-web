@@ -115,6 +115,71 @@ final class PdvVendaFinanceiroService
     }
 
     /**
+     * Parcelas da NF-e antes de gravar contas a receber (venda do PDV ainda aguardando NF-e).
+     *
+     * @param  array<int, array{forma: string, valor: string, tipo?: string, tipo_movimento?: string, aparece_contas_receber?: bool}>  $pagamentos
+     * @param  list<int>|null  $tabelaPrazoDias
+     * @param  array{dias?: list<int>}|null  $cartaoCanhoto
+     * @return list<array{numero: string, data_vencimento: string, valor: string}>
+     */
+    public function preverFaturasNfe(
+        array $pagamentos,
+        ?array $tabelaPrazoDias = null,
+        ?array $cartaoCanhoto = null,
+    ): array {
+        $hoje = Carbon::today();
+        $faturas = [];
+        $indice = 0;
+
+        foreach ($pagamentos as $pagamento) {
+            $forma = mb_strtoupper(trim($pagamento['forma'] ?? ''), 'UTF-8');
+            $valor = ErpMoney::parseBr($pagamento['valor'] ?? '0');
+
+            if ($valor <= 0) {
+                continue;
+            }
+
+            if (PdvFinalizarPagamentosHelper::isFormaSuperTef($pagamento)) {
+                continue;
+            }
+
+            if (
+                ! FormaPagamentoDestino::geraContasReceber($pagamento)
+                && ! PdvFinalizarPagamentosHelper::precisaParcelasCarne($pagamento)
+            ) {
+                continue;
+            }
+
+            $tipo = mb_strtolower(trim((string) ($pagamento['tipo'] ?? '')), 'UTF-8');
+            $isCartao = PdvFinalizarPagamentosHelper::isFormaCartao($pagamento);
+
+            $dias = match (true) {
+                $isCartao => $this->normalizarDias($cartaoCanhoto['dias'] ?? null),
+                PdvFinalizarPagamentosHelper::precisaParcelasCarne($pagamento) => $this->normalizarDias($tabelaPrazoDias),
+                default => [30],
+            };
+
+            $n = count($dias);
+            $parcelaBase = floor($valor / $n * 100) / 100;
+
+            foreach (array_values($dias) as $i => $dia) {
+                $indice++;
+                $parcela = $i === $n - 1
+                    ? round($valor - $parcelaBase * ($n - 1), 2)
+                    : $parcelaBase;
+
+                $faturas[] = [
+                    'numero' => str_pad((string) $indice, 3, '0', STR_PAD_LEFT),
+                    'data_vencimento' => $hoje->copy()->addDays(max(0, $dia))->format('Y-m-d'),
+                    'valor' => ErpMoney::formatBr($parcela),
+                ];
+            }
+        }
+
+        return $faturas;
+    }
+
+    /**
      * @param  list<int>|null  $dias
      * @return list<int>
      */

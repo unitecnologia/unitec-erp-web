@@ -254,10 +254,65 @@
             close();
         }
 
+        function looksLikeDocumento(term) {
+            const raw = String(term || '').trim();
+
+            if (raw === '' || /[A-Za-zÀ-ÿ]/.test(raw)) {
+                return false;
+            }
+
+            const digits = raw.replace(/\D/g, '');
+
+            return digits.length === 11 || digits.length === 14;
+        }
+
+        function holdRestoreAtivo() {
+            if (cfg.key === 'pdv') {
+                return !! (
+                    window.erpPdvFinClienteHoldRestore
+                    || document.getElementById('erp-pdv-finalizar-cadastro-title')
+                );
+            }
+
+            if (cfg.key === 'fv') {
+                return !! (
+                    window.erpFvFinClienteHoldRestore
+                    || document.getElementById('erp-fv-fin-cadastro-title')
+                );
+            }
+
+            return false;
+        }
+
+        function pesquisarDocumento(term) {
+            const component = findLivewireNear(input());
+
+            if (! component) {
+                restore();
+
+                return;
+            }
+
+            if (cfg.key === 'pdv') {
+                window.erpPdvFinClienteHoldRestore = true;
+            } else if (cfg.key === 'fv') {
+                window.erpFvFinClienteHoldRestore = true;
+            }
+
+            close();
+            component.call('pesquisarClienteFinalizarPorDocumento', String(term || '').trim());
+        }
+
         function restore() {
             const inputEl = input();
 
             if (! inputEl) {
+                return;
+            }
+
+            if (holdRestoreAtivo()) {
+                close();
+
                 return;
             }
 
@@ -328,6 +383,13 @@
 
                         return;
                     }
+                }
+
+                if ((cfg.key === 'pdv' || cfg.key === 'fv') && looksLikeDocumento(input()?.value)) {
+                    event.stopImmediatePropagation();
+                    pesquisarDocumento(input()?.value);
+
+                    return;
                 }
 
                 restore();
@@ -463,4 +525,27 @@
     window.erpFvCloseFinClienteLookup = function () {
         instances.fv?.close();
     };
+
+    document.addEventListener('livewire:init', () => {
+        Livewire.on('erp-fv-fin-cadastro-cliente-opened', () => {
+            window.erpFvFinClienteHoldRestore = true;
+            window.setTimeout(() => {
+                document.getElementById('erp-fv-fin-cadastro-sim')?.focus();
+            }, 50);
+        });
+
+        Livewire.on('erp-fv-fin-focus-cliente', () => {
+            window.erpFvFinClienteHoldRestore = false;
+            window.setTimeout(() => {
+                const el = document.getElementById('erp-fv-fin-cliente');
+
+                if (! el) {
+                    return;
+                }
+
+                el.focus();
+                el.select?.();
+            }, 40);
+        });
+    });
 })();

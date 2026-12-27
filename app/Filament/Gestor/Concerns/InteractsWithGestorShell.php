@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Support\Erp\ErpAccess;
 use App\Support\Erp\ErpContext;
 use App\Support\Gestor\GestorExecutivoService;
+use App\Support\Gestor\GestorMultiEmpresaService;
 use App\Support\Inventario\InventarioAcesso;
 use Illuminate\Support\Facades\Auth;
 
@@ -21,6 +22,35 @@ trait InteractsWithGestorShell
         $tema = (string) (request()->cookie('gestor_tema') ?? session('gestor_tema', 'light'));
         $this->gestorTema = in_array($tema, ['light', 'dark'], true) ? $tema : 'light';
         $this->empresaGestorId = $this->empresaIdAtiva();
+        app(GestorMultiEmpresaService::class)->capturarHubReturnDaRequest();
+    }
+
+    public function possuiMultiServidoresGestor(): bool
+    {
+        return app(GestorMultiEmpresaService::class)->possuiMultiServidores();
+    }
+
+    /**
+     * @return list<array{id: int, nome: string, cnpj: string, host: string, url_gestor: string, url_acesso: string, atual: bool}>
+     */
+    public function servidoresMultiEmpresaGestor(): array
+    {
+        return app(GestorMultiEmpresaService::class)->opcoesParaUi();
+    }
+
+    public function hubReturnUrlGestor(): ?string
+    {
+        return app(GestorMultiEmpresaService::class)->hubReturnUrlRemoto();
+    }
+
+    public function hubUrlGestor(): string
+    {
+        return \App\Filament\Gestor\Pages\HubGestorPage::getUrl(panel: 'gestor');
+    }
+
+    public function empresasCadastroUrlGestor(): string
+    {
+        return \App\Filament\Gestor\Pages\EmpresasGestorPage::getUrl(panel: 'gestor');
     }
 
     public function toggleTema(): void
@@ -168,7 +198,8 @@ trait InteractsWithGestorShell
                 'icon' => 'mais',
                 'url' => \App\Filament\Gestor\Pages\MaisGestorPage::getUrl(panel: 'gestor'),
                 'active' => $current === \App\Filament\Gestor\Pages\MaisGestorPage::class
-                    || $current === \App\Filament\Gestor\Pages\AprovacoesGestorPage::class,
+                    || $current === \App\Filament\Gestor\Pages\AprovacoesGestorPage::class
+                    || $current === \App\Filament\Gestor\Pages\EmpresasGestorPage::class,
             ],
         ];
     }

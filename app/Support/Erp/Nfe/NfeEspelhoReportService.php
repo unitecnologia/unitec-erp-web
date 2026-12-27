@@ -27,6 +27,7 @@ final class NfeEspelhoReportService
         $data['chave'] = '';
         $data['chaveFormatada'] = '—';
         $data['barcodeDataUri'] = null;
+        $data['danfePages'] = app(NfeDanfePageLayout::class)->paginate($data);
 
         return $data;
     }

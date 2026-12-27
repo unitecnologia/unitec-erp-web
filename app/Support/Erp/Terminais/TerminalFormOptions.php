@@ -135,7 +135,7 @@ final class TerminalFormOptions
     {
         return [
             'exibe_f3' => 'Botão F3 — Contingência (NFCe)',
-            'exibe_f4' => 'Botão F4 — Transmitir (NFCe)',
+            'exibe_f4' => 'Botão F4 — Transmitir (NFC-e / NF-e)',
             'exibe_f5' => 'Botão F5 — Pedido',
             'exibe_f6' => 'Botão F6 — Finalizar',
         ];

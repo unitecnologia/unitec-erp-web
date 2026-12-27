@@ -71,6 +71,10 @@ trait ManagesNfeEspelhoModal
             return;
         }
 
+        if (($this->embedsInPdv ?? false) === true) {
+            return;
+        }
+
         if ($this->nfeModalStatus !== 'ABERTA') {
             Notification::make()
                 ->title('Espelho disponível apenas para NF-e aberta.')

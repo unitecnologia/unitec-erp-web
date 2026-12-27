@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Erp;
 
+use App\Models\PdvVenda;
 use App\Models\PdvVendaNfce;
 use App\Support\Erp\Nfce\NfceEmpresaEscopo;
 use App\Support\Erp\Nfce\NfceListAvisoRodape;
@@ -9,10 +10,13 @@ use App\Support\Erp\Nfce\NfceListCaixaLabel;
 use App\Support\Erp\Nfce\NfceListDavNumero;
 use App\Support\Erp\Nfce\NfceListPeriodo;
 use App\Support\Erp\Nfce\NfceListRowFormatter;
+use App\Support\Erp\Nfce\NfceSubstituicaoPendente;
+use App\Support\Erp\Nfce\NfceSubstituidasCanceladas;
 use App\Support\Fiscal\NfceNumeracao;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Pagination\LengthAwarePaginator as Paginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema as DbSchema;
@@ -266,12 +270,21 @@ class NfceListTable extends Component
 
     protected function records(): LengthAwarePaginator
     {
+        $page = max(1, (int) $this->getPage());
+
+        if ($this->statusFilter === PdvVendaNfce::TAB_CANCELADOS) {
+            $substituidas = NfceSubstituidasCanceladas::ordenacao($this->substituidasCanceladasQuery());
+
+            if ($substituidas !== []) {
+                return $this->recordsComSubstituidas($substituidas, $page);
+            }
+        }
+
         $query = $this->buildListQuery();
         $this->applySort($query);
 
         // Um único COUNT: se zerado, não dispara o SELECT ordenado do período vazio.
         $total = (clone $query)->toBase()->getCountForPagination();
-        $page = max(1, (int) $this->getPage());
 
         if ($total === 0) {
             return new Paginator([], 0, $this->perPage, $page, [
@@ -288,6 +301,84 @@ class NfceListTable extends Component
             'path' => Paginator::resolveCurrentPath(),
             'pageName' => 'page',
         ]);
+    }
+
+    /**
+     * Cancelados com originais substituídas: ordena só id/data/número das duas origens
+     * (poucas linhas, sem XML) e carrega a página atual.
+     *
+     * @param  list<array{id: int, fechado_em: string, numero: int}>  $substituidas
+     */
+    protected function recordsComSubstituidas(array $substituidas, int $page): LengthAwarePaginator
+    {
+        $table = (new PdvVendaNfce)->getTable();
+        $vendas = (new PdvVenda)->getTable();
+
+        $itens = (clone $this->buildFilterQuery())
+            ->select(["{$table}.id", "{$table}.numero"])
+            ->selectSub(
+                PdvVenda::query()->select('fechado_em')->whereColumn("{$vendas}.id", "{$table}.pdv_venda_id")->limit(1),
+                'ordem_fechado_em',
+            )
+            ->toBase()
+            ->get()
+            ->map(static fn ($row): array => [
+                'id' => (int) $row->id,
+                'fechado_em' => (string) ($row->ordem_fechado_em ?? ''),
+                'numero' => (int) $row->numero,
+            ])
+            ->all();
+
+        foreach ($substituidas as $linha) {
+            $itens[] = ['id' => -1 * $linha['id']] + $linha;
+        }
+
+        $porNumero = $this->sortColumn === 'numero';
+        $desc = $this->sortDirection !== 'asc';
+        usort($itens, static function (array $a, array $b) use ($porNumero, $desc): int {
+            $cmp = $porNumero ? $a['numero'] <=> $b['numero'] : strcmp($a['fechado_em'], $b['fechado_em']);
+            $cmp = $cmp !== 0 ? $cmp : $a['id'] <=> $b['id'];
+
+            return $desc ? -$cmp : $cmp;
+        });
+
+        $total = count($itens);
+        $ids = array_column(array_slice($itens, ($page - 1) * $this->perPage, $this->perPage), 'id');
+        $reais = array_values(array_filter($ids, static fn (int $id): bool => $id > 0));
+        $originais = array_map(static fn (int $id): int => -$id, array_values(array_filter($ids, static fn (int $id): bool => $id < 0)));
+
+        $carregados = $reais === []
+            ? collect()
+            : $this->buildListQuery()->whereIn("{$table}.id", $reais)->get()->keyBy('id');
+        $virtuais = new EloquentCollection(array_values(NfceSubstituidasCanceladas::registrosGrade($originais)));
+        $virtuais->load($this->relacoesLista());
+        $virtuais = $virtuais->keyBy(static fn (PdvVendaNfce $r): int => (int) $r->getKey());
+
+        $items = [];
+        foreach ($ids as $id) {
+            $registro = $id > 0 ? $carregados->get($id) : $virtuais->get($id);
+            if ($registro !== null) {
+                $items[] = $registro;
+            }
+        }
+
+        return new Paginator($items, $total, $this->perPage, $page, [
+            'path' => Paginator::resolveCurrentPath(),
+            'pageName' => 'page',
+        ]);
+    }
+
+    protected function substituidasCanceladasQuery(): ?\Illuminate\Database\Query\Builder
+    {
+        return NfceSubstituidasCanceladas::query(
+            NfceEmpresaEscopo::empresaIdAtiva(),
+            $this->periodoDeApplied,
+            $this->periodoAteApplied,
+            $this->chaveFilterApplied,
+            $this->searchColumn,
+            $this->localSearch,
+            fn (Builder $query) => $this->applyLocalSearch($query, $this->localSearch),
+        );
     }
 
     /**
@@ -348,7 +439,7 @@ class NfceListTable extends Component
         );
         NfceEmpresaEscopo::aplicarNaListagem($query, NfceEmpresaEscopo::empresaIdAtiva());
 
-        $query->whereIn("{$table}.status", PdvVendaNfce::statusesForTab($this->statusFilter));
+        NfceSubstituicaoPendente::filtrarAba($query, $table, $this->statusFilter);
         PdvVendaNfce::excluirSimuladasForaTransmitidos($query, $this->statusFilter);
 
         if (filled($this->chaveFilterApplied)) {
@@ -385,34 +476,42 @@ class NfceListTable extends Component
                 "{$table}.motivo_rejeicao",
                 "{$table}.motivo_contingencia",
             ])
-            ->with([
-                'pdvVenda' => static function ($q): void {
-                    $q->select([
-                        'id',
-                        'pdv_caixa_sessao_id',
-                        'user_id',
-                        'vendedor_id',
-                        'venda_id',
-                        'person_id',
-                        'fechado_em',
-                        'cpf_nota',
-                        'nome_nota',
-                        'subtotal',
-                        'acrescimo',
-                        'desconto',
-                        'numero',
-                        'vendedor_nome',
-                        'total',
-                        'origem',
-                    ]);
-                },
-                'pdvVenda.sessao' => static fn ($q) => $q->select(['id', 'terminal_id', 'empresa_id']),
-                'pdvVenda.sessao.terminal' => static fn ($q) => $q->select(['id', 'nome']),
-                'pdvVenda.user' => static fn ($q) => $q->select(['id', 'name']),
-                'pdvVenda.vendedor' => static fn ($q) => $q->select(['id', 'nome']),
-                'pdvVenda.venda' => static fn ($q) => $q->select(['id', 'numero']),
-                'pdvVenda.person' => static fn ($q) => $q->select(['id', 'nome_razao', 'cpf_cnpj']),
-            ]);
+            ->with($this->relacoesLista());
+    }
+
+    /**
+     * @return array<string, \Closure>
+     */
+    protected function relacoesLista(): array
+    {
+        return [
+            'pdvVenda' => static function ($q): void {
+                $q->select([
+                    'id',
+                    'pdv_caixa_sessao_id',
+                    'user_id',
+                    'vendedor_id',
+                    'venda_id',
+                    'person_id',
+                    'fechado_em',
+                    'cpf_nota',
+                    'nome_nota',
+                    'subtotal',
+                    'acrescimo',
+                    'desconto',
+                    'numero',
+                    'vendedor_nome',
+                    'total',
+                    'origem',
+                ]);
+            },
+            'pdvVenda.sessao' => static fn ($q) => $q->select(['id', 'terminal_id', 'empresa_id']),
+            'pdvVenda.sessao.terminal' => static fn ($q) => $q->select(['id', 'nome']),
+            'pdvVenda.user' => static fn ($q) => $q->select(['id', 'name']),
+            'pdvVenda.vendedor' => static fn ($q) => $q->select(['id', 'nome']),
+            'pdvVenda.venda' => static fn ($q) => $q->select(['id', 'numero']),
+            'pdvVenda.person' => static fn ($q) => $q->select(['id', 'nome_razao', 'cpf_cnpj']),
+        ];
     }
 
     protected function applyLocalSearch(Builder $query, string $term): void

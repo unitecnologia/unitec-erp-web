@@ -2374,6 +2374,8 @@ class ForcaVendasTelaVendaPage extends Page
         }
 
         $this->desfazerRepasseCartaoAoVoltarLancamento();
+        $this->finalizarConfirmCadastrarCliente = false;
+        $this->finalizarClienteDocumentoPendente = '';
         $this->etapa = 'venda';
         ErpScreen::set('Tela de Venda');
         $this->dispatch('fv-tela-venda-focus-barcode');

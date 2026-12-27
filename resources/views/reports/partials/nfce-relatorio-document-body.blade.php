@@ -6,6 +6,11 @@
     $hasData = count($resumidoRows) > 0 || count($detalhadoSections) > 0 || count($tributacaoRows) > 0;
     $inutilizacoesRows = $inutilizacoesRows ?? [];
     $temInutilizacoes = count($inutilizacoesRows) > 0;
+    $substituidas = $substituidas ?? null;
+    $notaSubstituidas = $substituidas
+        ? 'Inclui '.$substituidas['qtd'].' NFC-e '.($substituidas['qtd'] === 1 ? 'original cancelada' : 'originais canceladas')
+            .' por substituição (S): R$ '.$substituidas['total'].'. A venda consta na NFC-e substituta.'
+        : null;
 @endphp
 
 <div class="nfce-relatorio-doc">
@@ -48,6 +53,9 @@
                     <span class="nfce-relatorio-doc__total-label">Total --></span>
                     <span class="nfce-relatorio-doc__total-value">{{ $grandTotal }}</span>
                 </div>
+                @if ($notaSubstituidas)
+                    <div class="nfce-relatorio-doc__nota-subst">{{ $notaSubstituidas }}</div>
+                @endif
             </div>
 
             <div class="nfce-relatorio-doc__footer">
@@ -78,7 +86,7 @@
                         <tbody>
                             @foreach ($section['itens'] as $item)
                                 <tr>
-                                    <td class="center">{{ $item['numero'] }}</td>
+                                    <td class="center">{{ $item['numero'] }}@if (! empty($item['substituida'])) <span class="nfce-relatorio-doc__subst">S</span>@endif</td>
                                     <td class="center">{{ $item['emissao'] }}</td>
                                     <td class="chave">{{ $item['chave'] }}</td>
                                     <td class="protocolo">{{ $item['protocolo'] }}</td>
@@ -102,6 +110,9 @@
                 <span class="nfce-relatorio-doc__total-label">Total --></span>
                 <span class="nfce-relatorio-doc__total-value">{{ $grandTotal }}</span>
             </div>
+            @if ($notaSubstituidas)
+                <div class="nfce-relatorio-doc__nota-subst">{{ $notaSubstituidas }}</div>
+            @endif
 
             <div class="nfce-relatorio-doc__footer">
                 <span>Emissão: {{ $printedAt->format('d/m/Y  H:i:s') }}</span>
@@ -138,6 +149,9 @@
                     <span class="nfce-relatorio-doc__total-label">Total --></span>
                     <span class="nfce-relatorio-doc__total-value">{{ $grandTotal }}</span>
                 </div>
+                @if ($notaSubstituidas)
+                    <div class="nfce-relatorio-doc__nota-subst">{{ $notaSubstituidas }}</div>
+                @endif
             </div>
 
             <div class="nfce-relatorio-doc__footer">
