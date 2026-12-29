@@ -1394,6 +1394,11 @@
     line-height: 1.1;
 }
 
+.erp-orcamentos-page:not(.erp-devolucao-venda-page):not(.erp-os-page) .erp-orcamentos-actions__label,
+.erp-orcamentos-page:not(.erp-devolucao-venda-page):not(.erp-os-page) .erp-orcamentos-actions__label kbd {
+    font-size: calc(0.625rem + 2px);
+}
+
 /* â”€â”€ Modal impressÃ£o (F6) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .erp-orcamentos-page .erp-lookup-modal {
     position: fixed;

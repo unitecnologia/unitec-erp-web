@@ -57,7 +57,7 @@ class ErpPageAssets
         'zera-estoque-negativo' => ['css/erp-estoque-menus.css', 'css/erp-zera-estoque.css'],
         'sessoes-pdv-abandonadas' => ['css/erp-form-ui.css', 'css/erp-pdv-sessoes-abandonadas.css'],
         'fabricar-produto' => ['css/erp-list-ui.css', 'css/erp-form-ui.css', 'css/erp-fabricar-produto.css'],
-        'estoque-transferencias' => ['css/erp-estoque-menus.css'],
+        'estoque-transferencias' => ['css/erp-estoque-menus.css', 'css/erp-estoque-transf.css', 'css/erp-form-ui.css'],
         'outras-saidas-movimento' => ['css/erp-os-form.css', 'css/erp-mov-saidas.css'],
         'migra-dados-fb' => ['css/erp-estoque-menus.css'],
         'backup' => ['css/erp-backup.css'],

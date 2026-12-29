@@ -2,213 +2,322 @@
     @php
         $somenteLeitura = (bool) $this->transferFormSomenteLeitura;
         $depositos = $this->depositosEmpresaAtiva();
+        $totais = $this->transferTotais();
+        $tiposPreco = $this->tiposPrecoTransferencia();
+        $tipoPreco = \App\Support\Erp\EstoqueTransferenciaPreco::normalizar((string) ($this->transferForm['tipo_preco'] ?? ''));
+        $precoDigitado = $tipoPreco === \App\Support\Erp\EstoqueTransferenciaPreco::DIGITADO;
+        $dataIso = (string) ($this->transferForm['data'] ?? '');
+        $dataBr = $dataIso;
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $dataIso, $dataPartes) === 1) {
+            $dataBr = $dataPartes[3].'/'.$dataPartes[2].'/'.$dataPartes[1];
+        }
+        $origemId = (string) ($this->transferForm['estoque_origem_id'] ?? '');
+        $destinoId = (string) ($this->transferForm['estoque_destino_id'] ?? '');
+        $origemLabel = '—';
+        $destinoLabel = '—';
+        foreach ($depositos as $dep) {
+            if ((string) $dep['id'] === $origemId) {
+                $origemLabel = $dep['label'];
+            }
+            if ((string) $dep['id'] === $destinoId) {
+                $destinoLabel = $dep['label'];
+            }
+        }
     @endphp
     <div
-        class="erp-fpgto-modal erp-ajuste-modal"
-        x-data
+        class="erp-estoque-transf-modal"
+        data-erp-transf-readonly="{{ $somenteLeitura ? '1' : '0' }}"
+        data-erp-transf-digitado="{{ (! $somenteLeitura && $precoDigitado) ? '1' : '0' }}"
         x-on:keydown.escape.window="$wire.handleTransferEscape()"
-        x-on:keydown.window="
-            if ($event.key === 'F5' && ! {{ $somenteLeitura ? 'true' : 'false' }}) {
-                $event.preventDefault();
-                $wire.confirmarTransferencia();
-            }
-        "
-        x-on:erp-transf-focus-codigo.window="
-            $nextTick(() => {
-                const el = document.getElementById('erp-transf-codigo');
-                if (!el || el.disabled) return;
-                el.removeAttribute('readonly');
-                el.focus();
-                el.select?.();
-            })
-        "
-        x-on:erp-transf-focus-qtd.window="
-            $nextTick(() => {
-                const el = document.getElementById('erp-transf-qtd');
-                if (!el || el.disabled) return;
-                el.focus();
-                el.select?.();
-            })
-        "
-        x-init="
-            @if (! $somenteLeitura)
-                $nextTick(() => {
-                    const el = document.getElementById('erp-transf-codigo');
-                    if (!el || el.disabled) return;
-                    el.removeAttribute('readonly');
-                    el.focus();
-                    el.select?.();
-                })
-            @endif
-        "
     >
-        <div class="erp-fpgto-modal__backdrop erp-ajuste-modal__backdrop" wire:click="closeTransferForm"></div>
+        <div class="erp-estoque-transf-modal__backdrop" wire:click="closeTransferForm"></div>
 
-        <div class="erp-fpgto-modal__dialog erp-ajuste-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="erp-transf-modal-title" style="max-width: 920px;">
-            <header class="erp-ajuste-modal__header">
-                <div>
-                    <p class="erp-ajuste-modal__eyebrow">Estoque</p>
-                    <h2 id="erp-transf-modal-title" class="erp-ajuste-modal__title">
-                        {{ $somenteLeitura ? 'Transferência '.$this->transferForm['numero'] : 'Nova transferência interna' }}
-                    </h2>
-                </div>
-                <button type="button" class="erp-ajuste-modal__close" wire:click="closeTransferForm" aria-label="Fechar">✕</button>
-            </header>
+        <div class="erp-estoque-transf-modal__window" role="dialog" aria-modal="true" aria-labelledby="erp-transf-modal-title" wire:click.stop>
+            <div class="erp-estoque-transf-modal__titlebar">
+                <span id="erp-transf-modal-title">
+                    {{ $somenteLeitura ? 'Transferência '.$this->transferForm['numero'] : 'Transferência de Estoque' }}
+                </span>
+                <button type="button" class="erp-estoque-transf-modal__close" wire:click="closeTransferForm" title="Fechar">✕</button>
+            </div>
 
-            <div class="erp-fpgto-modal__body erp-ajuste-modal__body">
-                <section class="erp-ajuste-modal__section">
-                    <div class="erp-ajuste-modal__section-head">
-                        <span>Cabeçalho</span>
-                        <small>Mesma empresa — depósitos distintos</small>
+            <div class="erp-estoque-transf-modal__body">
+                <section class="erp-estoque-transf-modal__panel erp-estoque-transf-modal__panel--topo">
+                    <div class="erp-estoque-transf-modal__meta">
+                        <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--xs erp-estoque-transf-modal__field--locked">
+                            <span>Número</span>
+                            <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $this->transferForm['numero'] ?? '' }}">
+                        </div>
+                        <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--sm erp-estoque-transf-modal__field--locked">
+                            <span>Data</span>
+                            <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $dataBr }}">
+                        </div>
+                        <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--xs erp-estoque-transf-modal__field--locked">
+                            <span>Situação</span>
+                            <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $this->transferForm['situacao'] ?? '' }}">
+                        </div>
+                        @if ($somenteLeitura)
+                            <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--md erp-estoque-transf-modal__field--locked">
+                                <span>Tipo de preço</span>
+                                <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $tiposPreco[$tipoPreco] ?? $tipoPreco }}">
+                            </div>
+                        @else
+                            <label class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--md">
+                                <span>Tipo de preço</span>
+                                <select wire:model.live="transferForm.tipo_preco">
+                                    @foreach ($tiposPreco as $valor => $rotulo)
+                                        <option value="{{ $valor }}">{{ $rotulo }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                        @endif
+                        <label class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--grow">
+                            <span>Observações</span>
+                            <input type="text" wire:model="transferForm.observacoes" @disabled($somenteLeitura) maxlength="250" autocomplete="off">
+                        </label>
                     </div>
-                    <div class="erp-ajuste-modal__meta">
-                        <label class="erp-ajuste-modal__field">
-                            <span class="erp-ajuste-modal__label">Número</span>
-                            <input type="text" readonly tabindex="-1" value="{{ $this->transferForm['numero'] ?? '' }}" class="erp-ajuste-modal__input erp-ajuste-modal__input--readonly erp-ajuste-modal__input--sm">
-                        </label>
-                        <label class="erp-ajuste-modal__field">
-                            <span class="erp-ajuste-modal__label">Data</span>
-                            <input type="date" wire:model="transferForm.data" @disabled($somenteLeitura) class="erp-ajuste-modal__input erp-ajuste-modal__input--date">
-                        </label>
-                        <label class="erp-ajuste-modal__field">
-                            <span class="erp-ajuste-modal__label">Situação</span>
-                            <input type="text" readonly tabindex="-1" value="{{ $this->transferForm['situacao'] ?? '' }}" class="erp-ajuste-modal__input erp-ajuste-modal__input--readonly erp-ajuste-modal__input--sm">
-                        </label>
+                    <div class="erp-estoque-transf-modal__meta erp-estoque-transf-modal__meta--sub">
+                        <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--md erp-estoque-transf-modal__field--locked">
+                            <span>Usuário</span>
+                            <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $this->transferForm['usuario'] ?? '—' }}">
+                        </div>
+                        <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--md erp-estoque-transf-modal__field--locked">
+                            <span>Aceite</span>
+                            <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $this->transferForm['aceite'] ?? '—' }}">
+                        </div>
+                        <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--sm erp-estoque-transf-modal__field--locked">
+                            <span>Data aceite</span>
+                            <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $this->transferForm['aceite_em'] ?? '—' }}">
+                        </div>
+                        <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--grow erp-estoque-transf-modal__field--locked">
+                            <span>Fiscal</span>
+                            <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $this->transferForm['fiscal'] ?? 'Interna — sem NF-e' }}">
+                        </div>
+                    </div>
+                    <div class="erp-estoque-transf-modal__meta erp-estoque-transf-modal__meta--sub">
+                        @if ($somenteLeitura)
+                            <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--grow erp-estoque-transf-modal__field--locked">
+                                <span>Funcionário responsável</span>
+                                <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $this->transferForm['funcionario'] ?? '—' }}">
+                            </div>
+                            <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--grow erp-estoque-transf-modal__field--locked">
+                                <span>Plano de contas</span>
+                                <input type="text" readonly tabindex="-1" data-erp-locked="1" aria-readonly="true" value="{{ $this->transferForm['plano_contas'] ?? '—' }}">
+                            </div>
+                        @else
+                            <label class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--grow">
+                                <span>Funcionário responsável</span>
+                                <select wire:model="transferForm.funcionario_id">
+                                    <option value="">Selecione…</option>
+                                    @foreach ($this->transferFuncionarios as $func)
+                                        <option value="{{ $func['id'] }}">{{ $func['label'] }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                            <label class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--grow">
+                                <span>Plano de contas</span>
+                                <select wire:model="transferForm.plano_conta_id">
+                                    <option value="">Selecione…</option>
+                                    @foreach ($this->transferPlanosContas as $plano)
+                                        <option value="{{ $plano['id'] }}">{{ $plano['label'] }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                        @endif
                     </div>
 
-                    <div class="erp-ajuste-modal__row3" style="margin-top: .5rem;">
-                        <label class="erp-ajuste-modal__field">
-                            <span class="erp-ajuste-modal__label">Depósito origem</span>
-                            <select wire:model.live="transferForm.estoque_origem_id" @disabled($somenteLeitura) class="erp-ajuste-modal__input">
-                                <option value="">Selecione…</option>
-                                @foreach ($depositos as $dep)
-                                    <option value="{{ $dep['id'] }}">{{ $dep['label'] }}</option>
-                                @endforeach
-                            </select>
+                    <div class="erp-estoque-transf-modal__depositos">
+                        <label class="erp-estoque-transf-modal__deposito erp-estoque-transf-modal__deposito--origem">
+                            <span>Origem</span>
+                            @if ($somenteLeitura)
+                                <strong>{{ $origemLabel }}</strong>
+                            @else
+                                <select wire:model.live="transferForm.estoque_origem_id">
+                                    <option value="">Selecione…</option>
+                                    @foreach ($depositos as $dep)
+                                        <option value="{{ $dep['id'] }}">{{ $dep['label'] }}</option>
+                                    @endforeach
+                                </select>
+                            @endif
                         </label>
-                        <label class="erp-ajuste-modal__field">
-                            <span class="erp-ajuste-modal__label">Depósito destino</span>
-                            <select wire:model="transferForm.estoque_destino_id" @disabled($somenteLeitura) class="erp-ajuste-modal__input">
-                                <option value="">Selecione…</option>
-                                @foreach ($depositos as $dep)
-                                    <option value="{{ $dep['id'] }}">{{ $dep['label'] }}</option>
-                                @endforeach
-                            </select>
-                        </label>
-                        <label class="erp-ajuste-modal__field">
-                            <span class="erp-ajuste-modal__label">Observações</span>
-                            <input type="text" wire:model="transferForm.observacoes" @disabled($somenteLeitura) maxlength="250" class="erp-ajuste-modal__input" autocomplete="off">
+
+                        <button
+                            type="button"
+                            class="erp-estoque-transf-modal__invert"
+                            wire:click="inverterDepositos"
+                            @disabled($somenteLeitura)
+                            title="Inverter origem e destino"
+                        >⇄</button>
+
+                        <label class="erp-estoque-transf-modal__deposito erp-estoque-transf-modal__deposito--destino">
+                            <span>Destino</span>
+                            @if ($somenteLeitura)
+                                <strong>{{ $destinoLabel }}</strong>
+                            @else
+                                <select wire:model.live="transferForm.estoque_destino_id">
+                                    <option value="">Selecione…</option>
+                                    @foreach ($depositos as $dep)
+                                        <option value="{{ $dep['id'] }}">{{ $dep['label'] }}</option>
+                                    @endforeach
+                                </select>
+                            @endif
                         </label>
                     </div>
                 </section>
 
                 @unless ($somenteLeitura)
-                    <section class="erp-ajuste-modal__section">
-                        <div class="erp-ajuste-modal__section-head">
-                            <span>Incluir produto</span>
-                            <small>Pesquisa limitada — disponível = saldo explícito na origem</small>
-                        </div>
-                        <div class="erp-ajuste-modal__row3">
-                            <label class="erp-ajuste-modal__field">
-                                <span class="erp-ajuste-modal__label">Cód. int.</span>
-                                <input
-                                    id="erp-transf-codigo"
-                                    type="text"
-                                    wire:model="transferForm.codigo_interno"
-                                    wire:keydown.enter.prevent="resolveProdutoCodigoInterno"
-                                    class="erp-ajuste-modal__input"
-                                    placeholder="Código"
-                                    data-erp-uppercase
-                                    autocomplete="off"
-                                >
-                            </label>
-                            <label class="erp-ajuste-modal__field" style="position: relative; grid-column: span 1;">
-                                <span class="erp-ajuste-modal__label">Descrição</span>
-                                <input
-                                    type="text"
-                                    wire:model.live.debounce.250ms="transferForm.descricao_busca"
-                                    wire:keydown.enter.prevent="confirmarProdutoSugestao"
-                                    class="erp-ajuste-modal__input"
-                                    placeholder="Buscar…"
-                                    data-erp-uppercase
-                                    autocomplete="off"
-                                >
-                                @if ($this->produtoSugestoes !== [])
-                                    <ul class="erp-ajuste-modal__sugestoes" role="listbox" style="position:absolute;z-index:5;left:0;right:0;top:100%;max-height:180px;overflow:auto;background:#fff;border:1px solid #cbd5e1;margin:0;padding:0;list-style:none;">
-                                        @foreach ($this->produtoSugestoes as $i => $sug)
-                                            <li>
-                                                <button
-                                                    type="button"
-                                                    wire:click="selecionarProdutoSugestao({{ $sug['id'] }})"
-                                                    style="display:block;width:100%;text-align:left;padding:.35rem .5rem;border:0;background:{{ $i === $this->selectedProdutoSugestaoIndex ? '#e2e8f0' : 'transparent' }};cursor:pointer;font-size:.8rem;"
-                                                >
-                                                    <strong>{{ $sug['codigo'] }}</strong> — {{ $sug['descricao'] }}
-                                                    <span style="float:right;opacity:.75;">disp. {{ $sug['disponivel'] }}</span>
-                                                </button>
-                                            </li>
-                                        @endforeach
-                                    </ul>
+                    <section class="erp-estoque-transf-modal__panel erp-estoque-transf-modal__panel--busca">
+                        <div class="erp-estoque-transf-modal__atalhos">
+                            <button type="button" class="erp-estoque-transf-modal__btn" wire:click="repetirUltimaTransferencia">
+                                Repetir última transferência
+                            </button>
+                            <button type="button" class="erp-estoque-transf-modal__btn" wire:click="reporSaidasDestino">
+                                Repor saídas
+                            </button>
+                            <div class="erp-estoque-transf-modal__periodo" role="group" aria-label="Período da reposição">
+                                <label>
+                                    <input type="radio" wire:model.live="transferForm.reposicao_periodo" value="hoje">
+                                    Hoje
+                                </label>
+                                <label>
+                                    <input type="radio" wire:model.live="transferForm.reposicao_periodo" value="ontem">
+                                    Ontem
+                                </label>
+                                <label>
+                                    <input type="radio" wire:model.live="transferForm.reposicao_periodo" value="personalizado">
+                                    Personalizado
+                                </label>
+                                @if (($this->transferForm['reposicao_periodo'] ?? 'hoje') === 'personalizado')
+                                    <input type="date" wire:model="transferForm.reposicao_de" class="erp-estoque-transf-modal__periodo-data">
+                                    <span>a</span>
+                                    <input type="date" wire:model="transferForm.reposicao_ate" class="erp-estoque-transf-modal__periodo-data">
                                 @endif
-                            </label>
-                            <label class="erp-ajuste-modal__field">
-                                <span class="erp-ajuste-modal__label">Disponível</span>
-                                <input type="text" readonly tabindex="-1" value="{{ $this->transferForm['disponivel'] ?? '' }}" class="erp-ajuste-modal__input erp-ajuste-modal__input--readonly">
-                            </label>
+                            </div>
                         </div>
-                        <div class="erp-ajuste-modal__meta" style="margin-top:.4rem;">
-                            <label class="erp-ajuste-modal__field">
-                                <span class="erp-ajuste-modal__label">Quantidade</span>
+                        <div class="erp-estoque-transf-modal__inclusao">
+                            <label class="erp-estoque-transf-modal__busca">
+                                <span>Código / barras / descrição</span>
+                                <div class="erp-estoque-transf-modal__busca-wrap">
+                                    <input
+                                        id="erp-transf-busca"
+                                        type="text"
+                                        data-erp-transf-busca
+                                        autocomplete="off"
+                                        placeholder="Bipe ou digite e pressione Enter"
+                                    >
+                                    <div class="erp-estoque-transf-modal__suggest" data-erp-transf-suggest hidden></div>
+                                </div>
+                            </label>
+                            <label class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--inc">
+                                <span>Quantidade</span>
                                 <input
-                                    id="erp-transf-qtd"
                                     type="text"
-                                    wire:model="transferForm.qtd"
-                                    wire:keydown.enter.prevent="adicionarItemTransferencia"
-                                    class="erp-ajuste-modal__input erp-ajuste-modal__input--sm"
+                                    data-erp-transf-inc-qtd
+                                    value="{{ $this->transferInclusaoQtd }}"
                                     inputmode="decimal"
                                     autocomplete="off"
                                 >
                             </label>
-                            <button type="button" class="erp-ajuste-modal__btn erp-ajuste-modal__btn--primary" wire:click="adicionarItemTransferencia" style="align-self:end;margin-bottom:.15rem;">
-                                Adicionar
-                            </button>
+                            <div class="erp-estoque-transf-modal__field erp-estoque-transf-modal__field--inc{{ $precoDigitado ? '' : ' erp-estoque-transf-modal__field--locked' }}">
+                                <span>Valor Unitário</span>
+                                <input
+                                    type="text"
+                                    data-erp-transf-inc-preco
+                                    value="{{ $this->transferInclusaoValor }}"
+                                    inputmode="decimal"
+                                    autocomplete="off"
+                                    @if (! $precoDigitado)
+                                        readonly
+                                        tabindex="-1"
+                                        data-erp-locked="1"
+                                        aria-readonly="true"
+                                    @endif
+                                >
+                            </div>
                         </div>
                     </section>
                 @endunless
 
-                <section class="erp-ajuste-modal__section">
-                    <div class="erp-ajuste-modal__section-head">
-                        <span>Itens</span>
-                        <small>{{ count($this->transferItens) }} produto(s)</small>
-                    </div>
-                    <div style="max-height: 220px; overflow: auto; border: 1px solid #e2e8f0;">
-                        <table style="width:100%;border-collapse:collapse;font-size:.8rem;">
+                <section class="erp-estoque-transf-modal__panel erp-estoque-transf-modal__panel--itens">
+                    <div class="erp-estoque-transf-modal__grid-wrap">
+                        <table class="erp-estoque-transf-modal__grid">
                             <thead>
-                                <tr style="background:#f8fafc;text-align:left;">
-                                    <th style="padding:.35rem .5rem;">Código</th>
-                                    <th style="padding:.35rem .5rem;">Descrição</th>
-                                    <th style="padding:.35rem .5rem;text-align:right;">Disponível</th>
-                                    <th style="padding:.35rem .5rem;text-align:right;">Qtd</th>
+                                <tr>
+                                    <th>Código</th>
+                                    <th>Produto</th>
+                                    <th>Unidade</th>
+                                    <th>Saldo Origem</th>
+                                    <th>Saldo Destino</th>
+                                    <th>Qtd. Transferir</th>
+                                    <th>Valor Unitário</th>
+                                    <th>Total</th>
+                                    <th>Saldo Final Origem</th>
+                                    <th>Saldo Final Destino</th>
                                     @unless ($somenteLeitura)
-                                        <th style="padding:.35rem .5rem;width:2.5rem;"></th>
+                                        <th class="erp-estoque-transf-modal__col-acao"></th>
                                     @endunless
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody data-erp-transf-grid>
                                 @forelse ($this->transferItens as $idx => $item)
-                                    <tr style="border-top:1px solid #e2e8f0;">
-                                        <td style="padding:.35rem .5rem;">{{ $item['codigo'] }}</td>
-                                        <td style="padding:.35rem .5rem;">{{ $item['descricao'] }}</td>
-                                        <td style="padding:.35rem .5rem;text-align:right;">{{ $item['disponivel'] }}</td>
-                                        <td style="padding:.35rem .5rem;text-align:right;font-weight:600;">{{ $item['qtd'] }}</td>
+                                    @php
+                                        $qtdN = \App\Support\Erp\BrDecimal::parse($item['qtd'] ?? 0, 3);
+                                        $origemN = (float) ($item['saldo_origem_n'] ?? 0);
+                                        $destinoN = (float) ($item['saldo_destino_n'] ?? 0);
+                                        $unitN = (float) ($item['valor_unitario_n'] ?? 0);
+                                    @endphp
+                                    <tr
+                                        data-erp-transf-row="{{ $idx }}"
+                                        data-saldo-origem="{{ $origemN }}"
+                                        data-saldo-destino="{{ $destinoN }}"
+                                        data-valor-unitario="{{ $unitN }}"
+                                    >
+                                        <td>{{ $item['codigo'] }}</td>
+                                        <td class="erp-estoque-transf-modal__prod" title="{{ $item['descricao'] }}">{{ $item['descricao'] }}</td>
+                                        <td class="erp-estoque-transf-modal__un">{{ $item['unidade'] }}</td>
+                                        <td class="erp-estoque-transf-modal__num" data-erp-transf-saldo-origem>{{ $item['saldo_origem'] }}</td>
+                                        <td class="erp-estoque-transf-modal__num" data-erp-transf-saldo-destino>{{ $item['saldo_destino'] }}</td>
+                                        <td class="erp-estoque-transf-modal__num">
+                                            @if ($somenteLeitura)
+                                                {{ $item['qtd'] }}
+                                            @else
+                                                <input
+                                                    type="text"
+                                                    class="erp-estoque-transf-modal__qtd"
+                                                    data-erp-transf-qtd
+                                                    data-row-index="{{ $idx }}"
+                                                    value="{{ $item['qtd'] }}"
+                                                    inputmode="decimal"
+                                                    autocomplete="off"
+                                                >
+                                            @endif
+                                        </td>
+                                        <td class="erp-estoque-transf-modal__num">
+                                            @if (! $somenteLeitura && $precoDigitado)
+                                                <input
+                                                    type="text"
+                                                    class="erp-estoque-transf-modal__qtd"
+                                                    data-erp-transf-preco
+                                                    data-row-index="{{ $idx }}"
+                                                    value="{{ $item['valor_unitario'] ?? '0,00' }}"
+                                                    inputmode="decimal"
+                                                    autocomplete="off"
+                                                >
+                                            @else
+                                                <span data-erp-transf-unitario>{{ $item['valor_unitario'] ?? '0,00' }}</span>
+                                            @endif
+                                        </td>
+                                        <td class="erp-estoque-transf-modal__num" data-erp-transf-total>{{ $item['valor_total'] ?? '0,00' }}</td>
+                                        <td class="erp-estoque-transf-modal__num" data-erp-transf-final-origem>{{ number_format($origemN - $qtdN, 3, ',', '.') }}</td>
+                                        <td class="erp-estoque-transf-modal__num" data-erp-transf-final-destino>{{ number_format($destinoN + $qtdN, 3, ',', '.') }}</td>
                                         @unless ($somenteLeitura)
-                                            <td style="padding:.35rem .5rem;text-align:center;">
-                                                <button type="button" wire:click="removerItemTransferencia({{ $idx }})" aria-label="Remover" style="border:0;background:transparent;cursor:pointer;color:#b91c1c;">✕</button>
+                                            <td class="erp-estoque-transf-modal__acao">
+                                                <button type="button" data-erp-transf-remove="{{ $idx }}" title="Remover" aria-label="Remover">✕</button>
                                             </td>
                                         @endunless
                                     </tr>
                                 @empty
-                                    <tr>
-                                        <td colspan="{{ $somenteLeitura ? 4 : 5 }}" style="padding:.75rem;text-align:center;color:#64748b;">Nenhum item</td>
+                                    <tr data-erp-transf-empty>
+                                        <td colspan="{{ $somenteLeitura ? 10 : 11 }}">Nenhum item</td>
                                     </tr>
                                 @endforelse
                             </tbody>
@@ -217,31 +326,28 @@
                 </section>
 
                 @if ($somenteLeitura && $this->transferMovimentacoes !== [])
-                    <section class="erp-ajuste-modal__section">
-                        <div class="erp-ajuste-modal__section-head">
-                            <span>Histórico de movimentações</span>
-                        </div>
-                        <div style="max-height: 180px; overflow: auto; border: 1px solid #e2e8f0;">
-                            <table style="width:100%;border-collapse:collapse;font-size:.75rem;">
+                    <section class="erp-estoque-transf-modal__panel erp-estoque-transf-modal__panel--hist">
+                        <div class="erp-estoque-transf-modal__hist-wrap">
+                            <table class="erp-estoque-transf-modal__hist">
                                 <thead>
-                                    <tr style="background:#f8fafc;text-align:left;">
-                                        <th style="padding:.3rem .45rem;">Data</th>
-                                        <th style="padding:.3rem .45rem;">Tipo</th>
-                                        <th style="padding:.3rem .45rem;">Depósito</th>
-                                        <th style="padding:.3rem .45rem;text-align:right;">Qtd</th>
-                                        <th style="padding:.3rem .45rem;text-align:right;">Saldo ant.</th>
-                                        <th style="padding:.3rem .45rem;text-align:right;">Saldo at.</th>
+                                    <tr>
+                                        <th>Data</th>
+                                        <th>Tipo</th>
+                                        <th>Depósito</th>
+                                        <th>Qtd</th>
+                                        <th>Saldo ant.</th>
+                                        <th>Saldo at.</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     @foreach ($this->transferMovimentacoes as $mov)
-                                        <tr style="border-top:1px solid #e2e8f0;">
-                                            <td style="padding:.3rem .45rem;">{{ $mov['data'] }}</td>
-                                            <td style="padding:.3rem .45rem;">{{ $mov['tipo'] }}</td>
-                                            <td style="padding:.3rem .45rem;">{{ $mov['deposito'] }}</td>
-                                            <td style="padding:.3rem .45rem;text-align:right;">{{ $mov['qtd'] }}</td>
-                                            <td style="padding:.3rem .45rem;text-align:right;">{{ $mov['saldo_antes'] }}</td>
-                                            <td style="padding:.3rem .45rem;text-align:right;">{{ $mov['saldo_depois'] }}</td>
+                                        <tr>
+                                            <td>{{ $mov['data'] }}</td>
+                                            <td>{{ $mov['tipo'] }}</td>
+                                            <td>{{ $mov['deposito'] }}</td>
+                                            <td>{{ $mov['qtd'] }}</td>
+                                            <td>{{ $mov['saldo_antes'] }}</td>
+                                            <td>{{ $mov['saldo_depois'] }}</td>
                                         </tr>
                                     @endforeach
                                 </tbody>
@@ -251,21 +357,31 @@
                 @endif
             </div>
 
-            <footer class="erp-ajuste-modal__footer" style="display:flex;gap:.5rem;justify-content:flex-end;padding:.75rem 1rem;border-top:1px solid #e2e8f0;">
-                <button type="button" class="erp-ajuste-modal__btn" wire:click="closeTransferForm">
-                    {{ $somenteLeitura ? 'Fechar' : 'Cancelar' }}
-                </button>
-                @unless ($somenteLeitura)
-                    <button
-                        type="button"
-                        class="erp-ajuste-modal__btn erp-ajuste-modal__btn--primary"
-                        wire:click="confirmarTransferencia"
-                        wire:loading.attr="disabled"
-                    >
-                        <span wire:loading.remove wire:target="confirmarTransferencia">Confirmar (F5)</span>
-                        <span wire:loading wire:target="confirmarTransferencia">Confirmando…</span>
+            <footer class="erp-estoque-transf-modal__footer">
+                <div class="erp-estoque-transf-modal__totais">
+                    <span>Produtos: <strong data-erp-transf-total-produtos>{{ $totais['produtos'] }}</strong></span>
+                    <span>Quantidade: <strong data-erp-transf-total-qtd>{{ $totais['quantidade'] }}</strong></span>
+                    <span>Valor: <strong data-erp-transf-total-valor>{{ $totais['valor'] ?? '0,00' }}</strong></span>
+                </div>
+                <div class="erp-estoque-transf-modal__acoes">
+                    <span class="erp-estoque-transf-modal__status" data-erp-transf-status hidden></span>
+                    <button type="button" class="erp-estoque-transf-modal__btn" data-erp-transf-print>Imprimir</button>
+                    <button type="button" class="erp-estoque-transf-modal__btn" wire:click="closeTransferForm">
+                        {{ $somenteLeitura ? 'Fechar' : 'Cancelar' }}
                     </button>
-                @endunless
+                    @unless ($somenteLeitura)
+                        <button
+                            type="button"
+                            class="erp-estoque-transf-modal__btn erp-estoque-transf-modal__btn--ok"
+                            data-erp-transf-confirm
+                            wire:loading.attr="disabled"
+                            wire:target="confirmarTransferencia"
+                        >
+                            <span data-erp-transf-confirm-idle>Confirmar (F5)</span>
+                            <span data-erp-transf-confirm-busy hidden>Confirmando…</span>
+                        </button>
+                    @endunless
+                </div>
             </footer>
         </div>
     </div>

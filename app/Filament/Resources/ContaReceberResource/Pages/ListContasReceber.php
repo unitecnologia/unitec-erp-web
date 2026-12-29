@@ -532,6 +532,101 @@ class ListContasReceber extends ListRecords
         return $this->searchFieldsActive === ['cliente'];
     }
 
+    /**
+     * A digitação fica no navegador. Este hook não recarrega a grade.
+     */
+    public function updatedLocalSearch(string $value): void
+    {
+    }
+
+    /**
+     * Confirma o texto do filtro (Enter). Cliente com linha marcada usa confirmReceberClienteSearch.
+     */
+    public function applyReceberLocalSearch(string $term = ''): void
+    {
+        $term = trim($term);
+
+        if ($this->isLocalClienteSearchColumn()) {
+            $term = mb_strtoupper($term, 'UTF-8');
+
+            if ($term === '') {
+                $this->localClienteConfirmedTerm = '';
+                $this->clienteFilter = 'todos';
+            } elseif (
+                $this->localClienteConfirmedTerm !== ''
+                && $term === $this->localClienteConfirmedTerm
+                && is_numeric($this->clienteFilter)
+            ) {
+                $this->skipRender();
+
+                return;
+            } else {
+                $this->localClienteConfirmedTerm = '';
+                $this->clienteFilter = 'todos';
+            }
+
+            $this->localSearch = $term;
+            $this->closeLocalClienteLookup();
+            $this->clearListSelection();
+            $this->rememberReceberFiltro();
+            $this->pushContaReceberListRefresh();
+
+            return;
+        }
+
+        if ($term === trim($this->localSearch) && $this->clienteFilter === 'todos') {
+            $this->skipRender();
+
+            return;
+        }
+
+        $this->localSearch = $term;
+        $this->clienteFilter = 'todos';
+        $this->localClienteConfirmedTerm = '';
+        $this->closeLocalClienteLookup();
+        $this->clearListSelection();
+        $this->rememberReceberFiltro();
+        $this->pushContaReceberListRefresh();
+    }
+
+    public function confirmReceberClienteSearch(int $personId): void
+    {
+        if (! $this->isLocalClienteSearchColumn() || $personId <= 0) {
+            $this->skipRender();
+
+            return;
+        }
+
+        $person = Person::query()
+            ->where('ativo', true)
+            ->where('is_cliente', true)
+            ->find($personId);
+
+        if (! $person) {
+            $this->skipRender();
+
+            return;
+        }
+
+        $nome = mb_strtoupper((string) $person->nome_razao, 'UTF-8');
+
+        if ((string) $this->clienteFilter === (string) $person->id && $this->localSearch === $nome) {
+            $this->localClienteConfirmedTerm = $nome;
+            $this->closeLocalClienteLookup();
+            $this->skipRender();
+
+            return;
+        }
+
+        $this->localClienteConfirmedTerm = $nome;
+        $this->closeLocalClienteLookup();
+        $this->localSearch = $nome;
+        $this->clienteFilter = (string) $person->id;
+        $this->clearListSelection();
+        $this->rememberReceberFiltro();
+        $this->pushContaReceberListRefresh();
+    }
+
     public function toggleSearchField(string $column): void
     {
         $allowed = [
@@ -751,6 +846,9 @@ class ListContasReceber extends ListRecords
         foreach ($this->searchFieldsActive as $campo) {
             $params['campos'][] = $campo;
         }
+
+        $params['gerar'] = 1;
+        $params['return'] = ContaReceberResource::getUrl('index');
 
         $this->redirect(route('erp.reports.contas-receber', $params), navigate: false);
     }

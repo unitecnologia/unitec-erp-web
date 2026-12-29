@@ -4,11 +4,14 @@ namespace App\Support\Erp\Reports\Tabular\Definitions;
 
 use App\Models\Product;
 use App\Support\Erp\Reports\Tabular\AbstractTabularReport;
+use App\Support\Erp\Reports\Tabular\Concerns\FiltersEstoqueDeposito;
 use App\Support\Erp\Reports\Tabular\Concerns\ResolvesValidadeSituacao;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ValidadeProdutosReport extends AbstractTabularReport
 {
+    use FiltersEstoqueDeposito;
     use ResolvesValidadeSituacao;
 
     public function slug(): string
@@ -53,6 +56,7 @@ class ValidadeProdutosReport extends AbstractTabularReport
     public function filterFields(): array
     {
         return $this->withColumnsField([
+            ...$this->estoqueDepositoFilterFields(),
             ['key' => 'grupo', 'label' => 'Grupo', 'type' => 'text'],
             ['key' => 'q', 'label' => 'Pesquisa', 'type' => 'text'],
             [
@@ -72,6 +76,7 @@ class ValidadeProdutosReport extends AbstractTabularReport
         $q = trim((string) $request->query('q', ''));
         $situacaoFiltro = (string) $request->query('situacao', 'todos');
         $diasAlerta = static::parseDiasAlerta($request->query('dias_alerta'), 30);
+        $estoqueFiltro = $this->resolveEstoqueDepositoFiltro($request);
 
         if (! array_key_exists($situacaoFiltro, static::situacaoOptions())) {
             $situacaoFiltro = 'todos';
@@ -79,29 +84,38 @@ class ValidadeProdutosReport extends AbstractTabularReport
 
         $productsTable = (new Product)->getTable();
 
-        $products = Product::query()
+        $query = Product::query()
+            ->where($productsTable.'.ativo', true)
+            ->whereNotNull($productsTable.'.validade')
+            ->when($grupo !== '', fn ($query) => $query->where($productsTable.'.grupo', 'like', '%'.$grupo.'%'))
+            ->when($q !== '', function ($query) use ($q, $productsTable): void {
+                $like = '%'.$q.'%';
+                $query->where(function ($inner) use ($like, $productsTable): void {
+                    $inner->where($productsTable.'.codigo', 'like', $like)
+                        ->orWhere($productsTable.'.descricao', 'like', $like)
+                        ->orWhere($productsTable.'.codigo_barras', 'like', $like);
+                });
+            });
+
+        if ($estoqueFiltro === '') {
+            $estoqueExpr = static::sqlTable($productsTable).'.estoque';
+        } else {
+            $this->applyEstoqueDepositoJoin($query, $productsTable, $estoqueFiltro);
+            $estoqueExpr = $this->estoqueDepositoQuantidadeSql($productsTable, $estoqueFiltro);
+        }
+
+        $products = $query
             ->select([
                 "{$productsTable}.id",
                 "{$productsTable}.codigo",
                 "{$productsTable}.descricao",
                 "{$productsTable}.grupo",
                 "{$productsTable}.unidade",
-                "{$productsTable}.estoque",
                 "{$productsTable}.validade",
                 "{$productsTable}.codigo_barras",
+                DB::raw('('.$estoqueExpr.') as estoque_atual'),
             ])
-            ->where('ativo', true)
-            ->whereNotNull('validade')
-            ->when($grupo !== '', fn ($query) => $query->where('grupo', 'like', '%'.$grupo.'%'))
-            ->when($q !== '', function ($query) use ($q): void {
-                $like = '%'.$q.'%';
-                $query->where(function ($inner) use ($like): void {
-                    $inner->where('codigo', 'like', $like)
-                        ->orWhere('descricao', 'like', $like)
-                        ->orWhere('codigo_barras', 'like', $like);
-                });
-            })
-            ->orderByRaw('validade ASC')
+            ->orderBy($productsTable.'.validade')
             ->limit(5000)
             ->get();
 
@@ -120,7 +134,7 @@ class ValidadeProdutosReport extends AbstractTabularReport
                 'descricao' => (string) ($product->descricao ?? ''),
                 'grupo' => (string) ($product->grupo ?? ''),
                 'unidade' => mb_strtoupper((string) ($product->unidade ?: 'UN'), 'UTF-8'),
-                'estoque' => static::formatQuantity((float) $product->estoque),
+                'estoque' => static::formatQuantity((float) ($product->estoque_atual ?? 0)),
                 'validade' => static::formatDate($product->validade),
                 'dias' => $dias === null ? '' : (string) $dias,
                 'situacao' => static::situacaoLabel($situacao),
@@ -132,6 +146,11 @@ class ValidadeProdutosReport extends AbstractTabularReport
             'ALERTA: '.$diasAlerta.' DIA(S)',
         ];
 
+        $estoqueResumo = $this->estoqueDepositoSummaryLine($estoqueFiltro);
+        if ($estoqueResumo !== null) {
+            $summary[] = $estoqueResumo;
+        }
+
         if ($situacaoFiltro !== 'todos') {
             $summary[] = 'SITUAÇÃO: '.mb_strtoupper(static::situacaoOptions()[$situacaoFiltro], 'UTF-8');
         }
@@ -141,13 +160,13 @@ class ValidadeProdutosReport extends AbstractTabularReport
         }
 
         return $this->result(
-            [
+            $this->withEstoqueDepositoFilterValue([
                 'grupo' => $grupo,
                 'q' => $q,
                 'situacao' => $situacaoFiltro,
                 'dias_alerta' => (string) $diasAlerta,
                 'cols' => $columns,
-            ],
+            ], $estoqueFiltro),
             $columns,
             $rows,
             $summary,

@@ -66,7 +66,7 @@ class ContaPagarListTable extends Component
         $this->fornecedorFilter = $fornecedorFilter;
         $this->searchFieldsActive = $searchFieldsActive;
         $this->localSearchByField = $localSearchByField;
-        $this->localSearchDe = $localSearchDe;
+        $this->localSearchDe = '';
         $this->localSearchAte = $localSearchAte;
         $this->skipFornecedorSearch = $skipFornecedorSearch;
         $this->selecionadosParaBaixa = $selecionadosParaBaixa;
@@ -111,7 +111,7 @@ class ContaPagarListTable extends Component
             fornecedorFilter: $this->fornecedorFilter,
             searchFieldsActive: $this->searchFieldsActive,
             localSearchByField: $this->localSearchByField,
-            localSearchDe: $this->localSearchDe,
+            localSearchDe: '',
             localSearchAte: $this->localSearchAte,
             skipFornecedorSearch: $this->skipFornecedorSearch,
             applyDefaultOrder: false,

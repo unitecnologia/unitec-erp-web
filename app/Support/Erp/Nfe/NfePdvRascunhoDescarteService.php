@@ -6,6 +6,7 @@ use App\Models\Empresa;
 use App\Models\Nfe;
 use App\Models\NfeEvento;
 use App\Support\Fiscal\NfeConsultaService;
+use App\Support\Fiscal\NfeCstatSituacao;
 use RuntimeException;
 use Throwable;
 use Unitec\FiscalEngine\Exception\FiscalEngineException;
@@ -22,10 +23,13 @@ final class NfePdvRascunhoDescarteService
 
     public const RESULTADO_AUSENTE = 'ausente';
 
+    public const RESULTADO_PENDENTE = 'pendente';
+
     private const EVENTOS_DE_RASCUNHO = [
         NfeEvento::TIPO_CRIADA,
         NfeEvento::TIPO_EDITADA,
         NfeEvento::TIPO_IMPRESSAO,
+        NfeEvento::TIPO_ERRO_TRANSMISSAO,
     ];
 
     public function __construct(
@@ -48,7 +52,7 @@ final class NfePdvRascunhoDescarteService
         }
 
         if ($nfe->status !== Nfe::STATUS_ABERTA) {
-            throw new RuntimeException('Somente rascunho aberto da NF-e do PDV pode ser descartado.');
+            return self::RESULTADO_PENDENTE;
         }
 
         if (! (bool) ($nfe->origem_pdv ?? false) && (int) ($nfe->pdv_venda_id ?? 0) <= 0) {
@@ -60,6 +64,10 @@ final class NfePdvRascunhoDescarteService
 
             if ($consulta === self::RESULTADO_AUTORIZADA) {
                 return self::RESULTADO_AUTORIZADA;
+            }
+
+            if ($consulta === self::RESULTADO_PENDENTE) {
+                return self::RESULTADO_PENDENTE;
             }
         }
 
@@ -82,6 +90,17 @@ final class NfePdvRascunhoDescarteService
             ->exists();
     }
 
+    /**
+     * A última tentativa de transmissão já voltou rejeição definitiva da SEFAZ.
+     * Timeout, duplicidade, lote em processamento e falha sem cStat ficam de fora.
+     */
+    public function ultimaTransmissaoFoiRejeicaoDefinitiva(Nfe $nfe): bool
+    {
+        return NfeCstatSituacao::rejeicaoDefinitivaTransmissao(
+            $this->cStatUltimaFalhaTransmissao($nfe),
+        );
+    }
+
     private function consultarSituacao(Nfe $nfe): string
     {
         $empresa = $nfe->empresa_id
@@ -89,23 +108,13 @@ final class NfePdvRascunhoDescarteService
             : null;
 
         if ($empresa === null) {
-            throw new RuntimeException('Empresa da NF-e não encontrada para consultar a situação fiscal.');
+            return $this->resultadoAposConsultaInconclusiva($nfe);
         }
 
         try {
             $response = $this->consulta->consultarNfe($nfe, $empresa);
-        } catch (FiscalEngineException $exception) {
-            throw new RuntimeException(
-                'Não foi possível consultar a situação da NF-e na SEFAZ antes de sair: '.$exception->getMessage(),
-                0,
-                $exception,
-            );
-        } catch (Throwable $exception) {
-            throw new RuntimeException(
-                'Não foi possível consultar a situação da NF-e na SEFAZ antes de sair.',
-                0,
-                $exception,
-            );
+        } catch (FiscalEngineException|Throwable) {
+            return $this->resultadoAposConsultaInconclusiva($nfe);
         }
 
         if ($response->autorizada) {
@@ -122,28 +131,59 @@ final class NfePdvRascunhoDescarteService
         }
 
         if ($response->cancelada || $response->denegada) {
-            throw new RuntimeException(
-                'A SEFAZ informou situação '.$response->statusCodigo.' ('.$response->statusMotivo.'). '
-                .'A NF-e não pode ser descartada. Regularize a nota antes de sair.',
-            );
+            return self::RESULTADO_PENDENTE;
         }
 
         $codigo = trim((string) $response->statusCodigo);
 
-        if ($codigo !== '' && $codigo !== NfeConsultaService::CSTAT_NAO_CONSTA) {
-            throw new RuntimeException(
-                'Consulta SEFAZ inconclusiva (cStat '.$codigo
-                .($response->statusMotivo !== '' ? ' — '.$response->statusMotivo : '')
-                .'). A NF-e não foi descartada.',
-            );
+        if (NfeCstatSituacao::naoConsta($codigo) || $codigo === NfeConsultaService::CSTAT_NAO_CONSTA) {
+            return self::RESULTADO_DESCARTADA;
         }
 
-        return self::RESULTADO_DESCARTADA;
+        if (NfeCstatSituacao::processando($codigo) || NfeCstatSituacao::duplicidade($codigo)) {
+            return self::RESULTADO_PENDENTE;
+        }
+
+        return $this->resultadoAposConsultaInconclusiva($nfe);
+    }
+
+    /**
+     * Consulta falhou ou não confirmou a nota. Rejeição definitiva da transmissão
+     * já define que não houve autorização; os demais casos permanecem pendentes.
+     */
+    private function resultadoAposConsultaInconclusiva(Nfe $nfe): string
+    {
+        return $this->ultimaTransmissaoFoiRejeicaoDefinitiva($nfe)
+            ? self::RESULTADO_DESCARTADA
+            : self::RESULTADO_PENDENTE;
+    }
+
+    private function cStatUltimaFalhaTransmissao(Nfe $nfe): string
+    {
+        $evento = NfeEvento::query()
+            ->where('nfe_id', $nfe->id)
+            ->where('tipo', NfeEvento::TIPO_ERRO_TRANSMISSAO)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($evento === null) {
+            return '';
+        }
+
+        $metadata = $evento->metadata;
+        $codigo = is_array($metadata) ? trim((string) ($metadata['cStat'] ?? '')) : '';
+
+        if ($codigo === '' && preg_match('/cStat\s+(\d{3})/i', (string) $evento->descricao, $matches) === 1) {
+            $codigo = $matches[1];
+        }
+
+        return NfeCstatSituacao::normalizar($codigo);
     }
 
     private function descartarLocalmente(Nfe $nfe): void
     {
         $numero = ltrim((string) $nfe->numero, '0') ?: (string) $nfe->numero;
+        $rejeitada = $this->ultimaTransmissaoFoiRejeicaoDefinitiva($nfe);
 
         $nfe->itens()->delete();
         $nfe->faturas()->delete();
@@ -176,12 +216,16 @@ final class NfePdvRascunhoDescarteService
             'situacao' => Nfe::SITUACAO_DESCARTADA,
         ]);
 
+        $destino = $rejeitada
+            ? 'foi rejeitado pela SEFAZ e não autorizado'
+            : 'não foi transmitido';
+
         NfeEventoLogger::registrar(
             (int) $nfe->id,
             NfeEvento::TIPO_EDITADA,
             'Rascunho da NF-e do PDV descartado',
-            'Saída sem transmissão. O número '.$numero.' (série '.($nfe->serie ?: '1')
-                .') não foi transmitido e deve ser inutilizado depois.',
+            'Saída sem autorização. O número '.$numero.' (série '.($nfe->serie ?: '1')
+                .') '.$destino.' e deve ser inutilizado depois.',
         );
     }
 }

@@ -611,8 +611,8 @@ class ErpMenu
 
         $financeiroItems = [
             static::link('Relatório Comissão de Operadores', route('erp.reports.comissao-vendedores'), permission: 'vendas.print', icon: 'heroicon-o-banknotes', iconColor: 'erp-menu-bar__icon--green'),
-            static::link('Relatório de Contas a Receber', route('erp.reports.tabular', ['slug' => 'contas-receber']), permission: 'contas_receber.print', icon: 'heroicon-o-arrow-down-circle', iconColor: 'erp-menu-bar__icon--teal'),
-            static::link('Relatório de Contas a Pagar', route('erp.reports.tabular', ['slug' => 'contas-pagar']), permission: 'contas_pagar.print', icon: 'heroicon-o-arrow-up-circle', iconColor: 'erp-menu-bar__icon--red'),
+            static::link('Relatório de Contas a Receber', route('erp.reports.contas-receber.filtros'), permission: 'contas_receber.print', icon: 'heroicon-o-arrow-down-circle', iconColor: 'erp-menu-bar__icon--teal'),
+            static::link('Relatório de Contas a Pagar', route('erp.reports.contas-pagar.filtros'), permission: 'contas_pagar.print', icon: 'heroicon-o-arrow-up-circle', iconColor: 'erp-menu-bar__icon--red'),
             static::link('Relatório Resumo Caixa', route('erp.reports.tabular', ['slug' => 'resumo-caixa']), permission: 'caixa.print', icon: 'heroicon-o-chart-pie', iconColor: 'erp-menu-bar__icon--blue'),
             static::link('Relatório de Movimento Caixa', route('erp.reports.tabular', ['slug' => 'movimento-caixa']), permission: 'caixa.print', icon: 'heroicon-o-arrows-right-left', iconColor: 'erp-menu-bar__icon--amber'),
             static::link('Relatório Balanço Financeiro', route('erp.reports.tabular', ['slug' => 'balanco-financeiro']), permission: 'caixa.print', icon: 'heroicon-o-scale', iconColor: 'erp-menu-bar__icon--indigo'),

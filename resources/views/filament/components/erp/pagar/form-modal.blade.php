@@ -1,7 +1,6 @@
 @php
     $editando = $this->contaFormRecordId !== null;
     $formVisivel = (bool) $this->contaFormModalOpen;
-    $mostrarParcelas = ! $editando && (int) $this->contaFormParcelas > 1;
 @endphp
 {{-- Sempre no DOM (display): evita morph reabrir após corrida Livewire. --}}
 <div
@@ -16,14 +15,15 @@
         if (! $wire.contaFormModalOpen) return;
         if ($event.key === 'Escape') {
             $event.preventDefault();
-            if (saving || $wire.contaFormSalvando || $wire.fornecedorRapidoSalvando || $wire.planoContaRapidoSalvando) return;
+            if (saving || window.__erpPagarSalvando || $wire.contaFormSalvando || $wire.fornecedorRapidoSalvando || $wire.planoContaRapidoSalvando) return;
             $wire.handleContaFormEscape();
             return;
         }
         if ($wire.fornecedorRapidoModalOpen || $wire.planoContaRapidoModalOpen) return;
         if ($event.key === 'F5') {
             $event.preventDefault();
-            if ($event.repeat || saving || $wire.contaFormSalvando) return;
+            if ($event.repeat || saving || window.__erpPagarSalvando || $wire.contaFormSalvando) return;
+            if (window.ErpPagarParcelas) { window.ErpPagarParcelas.salvar($wire, false, (busy) => { saving = busy }); return; }
             saving = true;
             Promise.resolve($wire.salvarContaForm()).finally(() => { saving = false });
         }
@@ -56,7 +56,7 @@
                 wire:click="closeContaFormModal"
                 x-bind:disabled="saving"
                 wire:loading.attr="disabled"
-                wire:target="salvarContaForm,salvarContaFormENovo"
+                wire:target="salvarContaForm,salvarContaFormENovo,salvarContaFormComPreview"
                 title="ESC | Sair"
                 aria-label="Fechar"
             >&times;</button>
@@ -71,7 +71,20 @@
 
                 <label class="erp-pagar-form-modal__field erp-pagar-form-modal__field--md">
                     <span>Emissão</span>
-                    <input type="date" class="erp-pagar-form-modal__input" wire:model="contaFormEmissao" @disabled($this->contaFormSomenteDre)>
+                    <input
+                        type="text"
+                        class="erp-pagar-form-modal__input"
+                        wire:model="contaFormEmissao"
+                        data-erp-date
+                        data-mask="date-br"
+                        data-erp-date-wire="br"
+                        data-erp-date-initial="{{ $this->contaFormEmissao }}"
+                        placeholder="DD/MM/AAAA"
+                        maxlength="10"
+                        inputmode="numeric"
+                        autocomplete="off"
+                        @disabled($this->contaFormSomenteDre)
+                    >
                     @error('contaFormEmissao') <em class="erp-pagar-form-modal__error">{{ $message }}</em> @enderror
                 </label>
 
@@ -163,9 +176,18 @@
                 <label class="erp-pagar-form-modal__field erp-pagar-form-modal__field--md">
                     <span>Vencimento</span>
                     <input
-                        type="date"
+                        type="text"
                         class="erp-pagar-form-modal__input"
-                        wire:model.live="contaFormVencimento"
+                        wire:model="contaFormVencimento"
+                        data-erp-date
+                        data-mask="date-br"
+                        data-erp-date-wire="br"
+                        data-erp-date-initial="{{ $this->contaFormVencimento }}"
+                        data-erp-pagar-vencimento
+                        placeholder="DD/MM/AAAA"
+                        maxlength="10"
+                        inputmode="numeric"
+                        autocomplete="off"
                         @disabled($this->contaFormSomenteDre)
                     >
                     @error('contaFormVencimento') <em class="erp-pagar-form-modal__error">{{ $message }}</em> @enderror
@@ -212,7 +234,8 @@
                     <input
                         type="text"
                         class="erp-pagar-form-modal__input erp-pagar-form-modal__input--money"
-                        wire:model.blur="contaFormValor"
+                        wire:model="contaFormValor"
+                        data-erp-pagar-valor
                         inputmode="decimal"
                         data-mask="money-br"
                         autocomplete="off"
@@ -239,7 +262,8 @@
                         <input
                             type="number"
                             class="erp-pagar-form-modal__input"
-                            wire:model.live="contaFormParcelas"
+                            wire:model="contaFormParcelas"
+                            data-erp-pagar-parcelas
                             min="1"
                             max="120"
                             step="1"
@@ -253,7 +277,8 @@
                             <input
                                 type="number"
                                 class="erp-pagar-form-modal__input erp-pagar-form-modal__input--intervalo"
-                                wire:model.live="contaFormIntervalo"
+                                wire:model="contaFormIntervalo"
+                                data-erp-pagar-intervalo
                                 min="1"
                                 max="3650"
                                 step="1"
@@ -261,7 +286,8 @@
                             >
                             <select
                                 class="erp-pagar-form-modal__input erp-pagar-form-modal__input--unidade"
-                                wire:model.live="contaFormIntervaloUnidade"
+                                wire:model="contaFormIntervaloUnidade"
+                                data-erp-pagar-unidade
                                 @disabled((int) $this->contaFormParcelas <= 1)
                             >
                                 <option value="meses">Meses</option>
@@ -274,42 +300,22 @@
                 @endif
             </div>
 
-            @if ($mostrarParcelas && $this->contaFormParcelasPreview !== [])
-                <div class="erp-pagar-form-modal__preview">
+            @if (! $editando)
+                <div class="erp-pagar-form-modal__preview" data-erp-pagar-preview hidden>
                     <div class="erp-pagar-form-modal__preview-title">Prévia das parcelas</div>
-                    <table class="erp-pagar-form-modal__preview-table">
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>Vencimento</th>
-                                <th>Valor</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach ($this->contaFormParcelasPreview as $index => $parcela)
-                                <tr wire:key="pagar-parcela-preview-{{ $index }}">
-                                    <td>{{ $parcela['n'] }}</td>
-                                    <td>
-                                        <input
-                                            type="date"
-                                            class="erp-pagar-form-modal__input"
-                                            wire:model.live="contaFormParcelasPreview.{{ $index }}.vencimento"
-                                        >
-                                    </td>
-                                    <td>
-                                        <input
-                                            type="text"
-                                            class="erp-pagar-form-modal__input erp-pagar-form-modal__input--money"
-                                            wire:model.blur="contaFormParcelasPreview.{{ $index }}.valor_br"
-                                            inputmode="decimal"
-                                            data-mask="money-br"
-                                            autocomplete="off"
-                                        >
-                                    </td>
+                    <div class="erp-pagar-form-modal__preview-scroll">
+                        <table class="erp-pagar-form-modal__preview-table">
+                            <thead>
+                                <tr>
+                                    <th>Parcela</th>
+                                    <th>Vencimento</th>
+                                    <th>Valor</th>
                                 </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody data-erp-pagar-preview-body></tbody>
+                        </table>
+                    </div>
+                    <div class="erp-pagar-form-modal__preview-erro" data-erp-pagar-preview-erro hidden></div>
                 </div>
             @endif
         </div>
@@ -320,9 +326,10 @@
                 class="erp-pagar-form-modal__btn erp-pagar-form-modal__btn--save"
                 x-bind:disabled="saving"
                 wire:loading.attr="disabled"
-                wire:target="salvarContaForm,salvarContaFormENovo"
+                wire:target="salvarContaForm,salvarContaFormENovo,salvarContaFormComPreview"
                 x-on:click="
-                    if (saving || $wire.contaFormSalvando || $wire.fornecedorRapidoModalOpen || $wire.planoContaRapidoModalOpen) return;
+                    if (saving || window.__erpPagarSalvando || $wire.contaFormSalvando || $wire.fornecedorRapidoModalOpen || $wire.planoContaRapidoModalOpen) return;
+                    if (window.ErpPagarParcelas) { window.ErpPagarParcelas.salvar($wire, false, (busy) => { saving = busy }); return; }
                     saving = true;
                     Promise.resolve($wire.salvarContaForm()).finally(() => { saving = false });
                 "
@@ -336,9 +343,10 @@
                     class="erp-pagar-form-modal__btn erp-pagar-form-modal__btn--save-new"
                     x-bind:disabled="saving"
                     wire:loading.attr="disabled"
-                    wire:target="salvarContaForm,salvarContaFormENovo"
+                    wire:target="salvarContaForm,salvarContaFormENovo,salvarContaFormComPreview"
                     x-on:click="
-                        if (saving || $wire.contaFormSalvando || $wire.fornecedorRapidoModalOpen || $wire.planoContaRapidoModalOpen) return;
+                        if (saving || window.__erpPagarSalvando || $wire.contaFormSalvando || $wire.fornecedorRapidoModalOpen || $wire.planoContaRapidoModalOpen) return;
+                        if (window.ErpPagarParcelas) { window.ErpPagarParcelas.salvar($wire, true, (busy) => { saving = busy }); return; }
                         saving = true;
                         Promise.resolve($wire.salvarContaFormENovo()).finally(() => { saving = false });
                     "
@@ -353,7 +361,7 @@
                 wire:click="closeContaFormModal"
                 x-bind:disabled="saving"
                 wire:loading.attr="disabled"
-                wire:target="salvarContaForm,salvarContaFormENovo"
+                wire:target="salvarContaForm,salvarContaFormENovo,salvarContaFormComPreview"
             >
                 <kbd>ESC</kbd> | Sair
             </button>

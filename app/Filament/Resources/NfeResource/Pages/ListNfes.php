@@ -133,6 +133,13 @@ class ListNfes extends ListRecords
             return;
         }
 
+        $pdvOverlayVendaId = (int) request()->query('pdv_venda_id', 0);
+        if (request()->boolean('pdv') && $pdvOverlayVendaId > 0) {
+            $this->abrirNfeDePdvVenda($pdvOverlayVendaId);
+
+            return;
+        }
+
         // Fatia 4B1: reabrir NF-e aberta existente (não cria rascunho).
         $nfeId = (int) request()->query('nfe_id', 0);
         if ($nfeId > 0) {

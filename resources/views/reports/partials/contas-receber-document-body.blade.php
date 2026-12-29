@@ -1,165 +1,224 @@
 @php
     use App\Support\Erp\Reports\ContaReceberRelatorio;
+    $colCount = max(count($columns), 1);
+    $agrupar = $agrupar ?? 'nenhum';
 @endphp
-@include('reports.partials.contas-receber-cartoes-document-styles')
 <style>
-    @page { size: A4 landscape; margin: 5mm; }
+    @page {
+        size: A4 landscape;
+        margin: 7mm 6mm 10mm 6mm;
+        @bottom-right {
+            content: "Pág. " counter(page) " / " counter(pages);
+            font-size: 8px;
+            font-family: Arial, Helvetica, sans-serif;
+        }
+    }
 
     .cr-receber-doc {
-        font-size: 8.5px;
-        line-height: 1.15;
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 8px;
+        line-height: 1.12;
+        color: #111;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__frame {
-        padding: 2mm 2.5mm;
+    .cr-receber-doc__frame {
+        padding: 1.5mm 2mm 2mm;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__rule {
-        margin: 1mm 0;
+    .cr-receber-doc__header {
+        display: table;
+        width: 100%;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__logo-cell {
-        width: 10mm;
+    .cr-receber-doc__logo-cell,
+    .cr-receber-doc__company-cell {
+        display: table-cell;
+        vertical-align: middle;
+    }
+
+    .cr-receber-doc__logo-cell {
+        width: 9mm;
         padding-right: 2mm;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__logo {
-        width: 9mm;
-        height: 9mm;
+    .cr-receber-doc__logo {
+        width: 8mm;
+        height: 8mm;
+        text-align: center;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__logo img {
+    .cr-receber-doc__logo img {
         max-width: 8mm;
         max-height: 8mm;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__logo-fallback {
-        margin-top: 1.2mm;
-        font-size: 11px;
-    }
-
-    .cr-receber-doc .cr-cartoes-doc__company-name {
-        font-size: 11px;
-        margin-bottom: 0;
+    .cr-receber-doc__company-name {
+        display: block;
+        font-size: 10px;
+        font-weight: 700;
         line-height: 1.15;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__company-cell {
-        font-size: 8px;
-        line-height: 1.2;
+    .cr-receber-doc__company-cell {
+        font-size: 7.5px;
+        line-height: 1.15;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__title {
-        font-size: 11px;
-        letter-spacing: 0.03em;
+    .cr-receber-doc__rule {
+        height: 0;
+        border: none;
+        border-top: 1px solid #111;
         margin: 0.8mm 0;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__filters {
-        gap: 0.6mm 2.5mm;
-        margin-bottom: 1.2mm;
-        font-size: 8px;
+    .cr-receber-doc__title {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        margin: 0.4mm 0;
+        text-align: center;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__table th,
-    .cr-receber-doc .cr-cartoes-doc__table td {
-        padding: 0.45mm 0.7mm;
-        font-size: 8px;
-        line-height: 1.15;
+    .cr-receber-doc__filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4mm 2.4mm;
+        margin: 0.4mm 0 1.4mm;
+        padding-bottom: 0.6mm;
+        font-size: 7.5px;
+        line-height: 1.25;
+        clear: both;
+    }
+
+    .cr-receber-doc__table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+    }
+
+    .cr-receber-doc__table th,
+    .cr-receber-doc__table td {
+        border: 1px solid #666;
+        padding: 0.28mm 0.55mm;
+        font-size: 7.5px;
+        line-height: 1.12;
         vertical-align: middle;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__table th {
-        font-size: 7.5px;
+    .cr-receber-doc__table th {
+        font-size: 7px;
         font-weight: 700;
+        background: #e8eef6;
+        text-align: left;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__resumo {
+    .cr-receber-doc__table td.num,
+    .cr-receber-doc__table th.num {
+        text-align: right;
+    }
+
+    .cr-receber-doc__table tbody tr.cr-receber-doc__data td {
+        background: #fff;
+    }
+
+    .cr-receber-doc__table tbody tr.cr-receber-doc__data--alt td {
+        background: #f4f7fb;
+    }
+
+    .cr-receber-doc__group td {
+        background: #d9e4f2 !important;
+        font-weight: 700;
+        font-size: 8px;
+        padding: 0.45mm 0.7mm;
+    }
+
+    .cr-receber-doc__subtotal td {
+        background: #eef3f9 !important;
+        font-weight: 700;
+        font-size: 7.5px;
+    }
+
+    .cr-receber-doc__empty {
+        text-align: center;
+        padding: 3mm !important;
+    }
+
+    .cr-receber-doc__resumo {
         width: 100%;
         margin-top: 1.2mm;
         border-collapse: collapse;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__resumo td {
+    .cr-receber-doc__resumo td {
         border: 1px solid #333;
-        padding: 0.7mm 1.4mm;
-        font-size: 8.5px;
+        padding: 0.55mm 1.1mm;
+        font-size: 8px;
         font-weight: 700;
         background: #f3f6fb;
         white-space: nowrap;
     }
 
-    .cr-receber-doc .cr-cartoes-doc__footer {
-        margin-top: 1.2mm;
-        font-size: 8px;
+    .cr-receber-doc__footer {
+        margin-top: 1mm;
+        font-size: 7.5px;
+        display: flex;
+        justify-content: space-between;
     }
 
     @media print {
-        .cr-receber-doc .cr-cartoes-doc__frame {
-            border: 0;
+        .cr-receber-doc__frame {
             padding: 0;
         }
 
-        .cr-receber-doc .cr-cartoes-doc__table thead {
+        .cr-receber-doc__table thead {
             display: table-header-group;
         }
 
-        .cr-receber-doc .cr-cartoes-doc__table tr,
-        .cr-receber-doc .cr-cartoes-doc__resumo tr {
+        .cr-receber-doc__table tr,
+        .cr-receber-doc__resumo tr {
             break-inside: avoid;
             page-break-inside: avoid;
         }
     }
 </style>
-<div class="cr-cartoes-doc cr-receber-doc">
-    <div class="cr-cartoes-doc__frame">
-        <div class="cr-cartoes-doc__header">
-            <div class="cr-cartoes-doc__logo-cell">
-                <div class="cr-cartoes-doc__logo">
+<div class="cr-receber-doc">
+    <div class="cr-receber-doc__frame">
+        <div class="cr-receber-doc__header">
+            <div class="cr-receber-doc__logo-cell">
+                <div class="cr-receber-doc__logo">
                     @if (filled($logoDataUri))
                         <img src="{{ $logoDataUri }}" alt="Logomarca">
                     @elseif (filled($logoUrl ?? null))
                         <img src="{{ $logoUrl }}" alt="Logomarca">
-                    @else
-                        <span class="cr-cartoes-doc__logo-fallback">U</span>
                     @endif
                 </div>
             </div>
-
-            <div class="cr-cartoes-doc__company-cell">
-                <span class="cr-cartoes-doc__company-name">{{ mb_strtoupper($empresa?->nome ?? 'UNITECNOLOGIA SISTEMAS', 'UTF-8') }}</span>
+            <div class="cr-receber-doc__company-cell">
+                <span class="cr-receber-doc__company-name">{{ mb_strtoupper($empresa?->nome ?? 'UNITECNOLOGIA SISTEMAS', 'UTF-8') }}</span>
                 <span>
-                    @if (filled($empresa?->responsavel))
-                        {{ mb_strtoupper($empresa->responsavel, 'UTF-8') }}
-                        &nbsp;&nbsp;
-                    @endif
                     @if (filled($empresaEndereco))
                         {{ $empresaEndereco }}
                         &nbsp;&nbsp;
                     @endif
-                    FONE: {{ $empresa?->telefone ?: '' }}&nbsp;&nbsp;EMAIL: {{ $empresa?->email ?: '' }}
+                    FONE: {{ $empresa?->telefone ?: '' }}
                 </span>
             </div>
         </div>
 
-        <hr class="cr-cartoes-doc__rule">
+        <hr class="cr-receber-doc__rule">
+        <div class="cr-receber-doc__title">{{ $reportTitle }}</div>
 
-        <div class="cr-cartoes-doc__title">{{ $reportTitle }}</div>
-
-        <div class="cr-cartoes-doc__filters">
-            <span>| FORMA: {{ mb_strtoupper($formaLabel, 'UTF-8') }}</span>
-            <span>| SITUAÇÃO: {{ mb_strtoupper($situacaoLabel, 'UTF-8') }}</span>
-            <span>| PERÍODO (VENC.): {{ mb_strtoupper($periodoLabel, 'UTF-8') }}</span>
-            @if ($searchLabel)
-                <span>| PESQUISA: {{ $searchLabel }}</span>
-            @endif
+        <div class="cr-receber-doc__filters">
+            @foreach ($summaryLines as $line)
+                <span>| {{ $line }}</span>
+            @endforeach
             <span>| QTD: {{ $resumo['qtd'] }}</span>
         </div>
 
-        <table class="cr-cartoes-doc__table">
+        <table class="cr-receber-doc__table">
             <colgroup>
                 @foreach ($columns as $column)
                     <col style="width: {{ ContaReceberRelatorio::columnWidthPercent($column, $columns) }}">
@@ -175,36 +234,63 @@
                 </tr>
             </thead>
             <tbody>
-                @forelse ($contas as $conta)
-                    <tr>
-                        @foreach ($columns as $column)
-                            <td class="{{ ContaReceberRelatorio::isNumericColumn($column) ? 'num' : '' }}">
-                                {{ ContaReceberRelatorio::cellValue($conta, $column) }}
-                            </td>
-                        @endforeach
-                    </tr>
+                @php $printed = 0; @endphp
+                @forelse ($groups as $group)
+                    @if ($agrupar !== 'nenhum')
+                        <tr class="cr-receber-doc__group">
+                            <td colspan="{{ $colCount }}">{{ mb_strtoupper(ContaReceberRelatorio::agruparLabels()[$agrupar] ?? 'GRUPO', 'UTF-8') }}: {{ $group['label'] }}</td>
+                        </tr>
+                    @endif
+
+                    @foreach ($group['rows'] as $row)
+                        @php $printed++; @endphp
+                        <tr class="cr-receber-doc__data{{ $printed % 2 === 0 ? ' cr-receber-doc__data--alt' : '' }}">
+                            @foreach ($columns as $column)
+                                <td class="{{ ContaReceberRelatorio::isNumericColumn($column) ? 'num' : '' }}">
+                                    {{ ContaReceberRelatorio::cellValue($row, $column) }}
+                                </td>
+                            @endforeach
+                        </tr>
+                    @endforeach
+
+                    @if ($agrupar !== 'nenhum')
+                        <tr class="cr-receber-doc__subtotal">
+                            <td colspan="{{ $colCount }}">{{ ContaReceberRelatorio::totalsLabel($group['totals'], 'SUBTOTAL') }}</td>
+                        </tr>
+                    @endif
                 @empty
                     <tr>
-                        <td colspan="{{ max(count($columns), 1) }}" class="cr-cartoes-doc__empty">
+                        <td colspan="{{ $colCount }}" class="cr-receber-doc__empty">
                             Nenhum título encontrado com os filtros atuais.
                         </td>
                     </tr>
                 @endforelse
+
+                @if ($printed === 0 && count($groups) > 0)
+                    <tr>
+                        <td colspan="{{ $colCount }}" class="cr-receber-doc__empty">
+                            Nenhum título encontrado com os filtros atuais.
+                        </td>
+                    </tr>
+                @endif
             </tbody>
         </table>
 
-        <table class="cr-cartoes-doc__resumo">
+        <table class="cr-receber-doc__resumo">
             <tr>
                 <td>{{ $resumo['qtd'] }} títulos</td>
-                <td>Total dos títulos {{ ContaReceberRelatorio::formatMoney((float) $resumo['valor']) }}</td>
-                <td>Total recebido {{ ContaReceberRelatorio::formatMoney((float) $resumo['recebido']) }}</td>
-                <td>Saldo a receber {{ ContaReceberRelatorio::formatMoney((float) $resumo['saldo']) }}</td>
+                <td>Valor original {{ ContaReceberRelatorio::formatMoney((float) $resumo['valor']) }}</td>
+                <td>Recebido {{ ContaReceberRelatorio::formatMoney((float) $resumo['recebido']) }}</td>
+                <td>Saldo {{ ContaReceberRelatorio::formatMoney((float) $resumo['saldo']) }}</td>
+                <td>Juros {{ ContaReceberRelatorio::formatMoney((float) $resumo['juros']) }}</td>
+                <td>Multas {{ ContaReceberRelatorio::formatMoney((float) $resumo['multa']) }}</td>
+                <td>Valor corrigido {{ ContaReceberRelatorio::formatMoney((float) $resumo['valor_corrigido']) }}</td>
             </tr>
         </table>
 
-        <div class="cr-cartoes-doc__footer">
+        <div class="cr-receber-doc__footer">
             <span>Relatório emitido em {{ $printedAt->format('d/m/Y - H:i:s') }}</span>
-            <span>Pág. 1</span>
+            <span class="cr-receber-doc__page">A4 paisagem</span>
         </div>
     </div>
 </div>

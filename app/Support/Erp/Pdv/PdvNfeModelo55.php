@@ -110,12 +110,36 @@ final class PdvNfeModelo55
             && (string) ($venda->situacao ?? '') === self::SITUACAO_AGUARDANDO_NFE;
     }
 
+    public static function situacaoFiscalIndefinida(?Nfe $nfe): bool
+    {
+        if ($nfe === null) {
+            return false;
+        }
+
+        if (in_array((string) $nfe->status, [Nfe::STATUS_TRANSMITIDA, 'autorizada'], true)) {
+            return false;
+        }
+
+        if ($nfe->status !== Nfe::STATUS_ABERTA) {
+            return true;
+        }
+
+        $descarte = app(\App\Support\Erp\Nfe\NfePdvRascunhoDescarteService::class);
+
+        if (! $descarte->precisaConsultarAntesDeDescartar($nfe)) {
+            return false;
+        }
+
+        return ! $descarte->ultimaTransmissaoFoiRejeicaoDefinitiva($nfe);
+    }
+
     public static function nfeAtivaDaVendaPdv(PdvVenda $venda): ?Nfe
     {
         $query = Nfe::query()
             ->whereNotIn('status', [
                 Nfe::STATUS_CANCELADA,
                 Nfe::STATUS_INUTILIZADA,
+                Nfe::STATUS_DESCARTADA,
             ])
             ->where(function ($q) use ($venda): void {
                 $q->where('pdv_venda_id', (int) $venda->id);
@@ -135,13 +159,6 @@ final class PdvNfeModelo55
             'pdv' => '1',
             'pdv_venda_id' => $pdvVendaId,
         ];
-
-        $venda = PdvVenda::query()->find($pdvVendaId);
-        $nfe = $venda ? self::nfeAtivaDaVendaPdv($venda) : null;
-
-        if ($nfe && $nfe->status === Nfe::STATUS_ABERTA) {
-            $params['nfe_id'] = (int) $nfe->id;
-        }
 
         return NfeResource::getUrl('index').'?'.http_build_query($params);
     }

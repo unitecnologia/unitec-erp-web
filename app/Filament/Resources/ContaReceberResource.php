@@ -104,7 +104,7 @@ class ContaReceberResource extends Resource
                     ->alignEnd()
                     ->weight(FontWeight::SemiBold),
                 TextColumn::make('recebido_em')
-                    ->label('Recebido Em')
+                    ->label('Receb. Em')
                     ->date('d/m/Y')
                     ->placeholder('—')
                     ->alignCenter()

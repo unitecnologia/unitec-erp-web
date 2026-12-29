@@ -1331,7 +1331,7 @@ body:has(.erp-caixa-form-modal) [data-filament-notifications] {
 }
 
 .erp-caixa-page .erp-caixa-actions__label {
-    font-size: 0.625rem;
+    font-size: calc(0.625rem + 2px);
     font-weight: 700;
     line-height: 1.1;
 }

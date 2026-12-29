@@ -603,6 +603,12 @@ trait ManagesNfeItemGrid
             return;
         }
 
+        if (($this->embedsInPdv ?? false) && filled($this->nfeFiscalOverlayTitulo ?? null)) {
+            $this->closeNfeFiscalOverlay();
+
+            return;
+        }
+
         $this->closeNfeModal();
     }
 

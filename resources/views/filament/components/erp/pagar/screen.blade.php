@@ -62,44 +62,32 @@
                     @if ($fieldKey === 'fornecedor')
                         <span
                             class="erp-pagar__locate-search-field erp-pagar__locate-search-field--fornecedor"
-                            x-data="{
-                                hideFornecedorLookup() {
-                                    this.$root.querySelectorAll('.erp-cliente-filter-lookup').forEach((el) => {
-                                        el.style.display = 'none';
-                                    });
-                                }
-                            }"
+                            data-erp-pagar-search-host
                         >
                             <input
                                 type="text"
-                                wire:model.live.debounce.150ms="localSearchByField.fornecedor"
+                                value="{{ $this->localSearchByField['fornecedor'] ?? '' }}"
                                 wire:key="pagar-local-search-fornecedor"
-                                wire:focus="openLocalFornecedorLookup"
-                                wire:keydown.arrow-up.prevent="moveLocalFornecedorSelection(-1)"
-                                wire:keydown.arrow-down.prevent="moveLocalFornecedorSelection(1)"
-                                x-on:keydown.enter.prevent="hideFornecedorLookup(); $wire.handleLocalFornecedorEnter()"
-                                x-on:keydown.escape.prevent="hideFornecedorLookup(); $wire.closeLocalFornecedorLookup()"
-                                x-on:input="if (String($event.target.value || '').trim() === '') { hideFornecedorLookup(); $wire.closeLocalFornecedorLookup() }"
+                                data-erp-pagar-search
+                                data-search-field="fornecedor"
+                                data-fornecedor-lookup="1"
+                                data-lookup-url="{{ route('erp.contas-pagar.fornecedores-lookup') }}"
+                                data-confirmed-term="{{ $this->localFornecedorConfirmedTerm }}"
                                 class="erp-pagar__input erp-pagar__search-text erp-pagar__search-text--fornecedor"
                                 placeholder="{{ $placeholders['fornecedor'] }}"
                                 autocomplete="off"
                                 data-erp-uppercase
                             >
-                            @if ($this->localFornecedorLookupOpen && filled($this->localSearchByField['fornecedor'] ?? null))
-                                @if ($this->localFornecedorResults !== [])
-                                    @include('filament.components.erp.shared.local-fornecedor-lookup-panel')
-                                @else
-                                    <div class="erp-cliente-filter-lookup erp-cliente-filter-lookup--empty">
-                                        Nenhum fornecedor encontrado.
-                                    </div>
-                                @endif
-                            @endif
+                            <div class="erp-pagar-search-lookup" wire:ignore></div>
                         </span>
                     @else
                         <input
                             type="text"
-                            wire:model.live.debounce.300ms="localSearchByField.{{ $fieldKey }}"
+                            value="{{ $this->localSearchByField[$fieldKey] ?? '' }}"
                             wire:key="pagar-local-search-{{ $fieldKey }}"
+                            data-erp-pagar-search
+                            data-search-field="{{ $fieldKey }}"
+                            data-fornecedor-lookup="0"
                             class="erp-pagar__input erp-pagar__search-text"
                             placeholder="{{ $placeholders[$fieldKey] ?? 'Digite para pesquisar' }}"
                             autocomplete="off"

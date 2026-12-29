@@ -1,24 +1,22 @@
 @php
     $buildUrl = function (array $extra = []) use ($reportUrl, $filters): string {
-        $params = array_filter([
-            'situacao' => ($filters['situacao'] ?? 'todos') !== 'todos' ? $filters['situacao'] : null,
-            'forma' => ($filters['forma'] ?? 'todos') !== 'todos' ? $filters['forma'] : null,
-            'cliente' => ($filters['cliente'] ?? 'todos') !== 'todos' ? $filters['cliente'] : null,
-            'campo' => ($filters['campo'] ?? 'cliente') !== 'cliente' ? $filters['campo'] : null,
-            'q' => filled($filters['q'] ?? null) ? $filters['q'] : null,
-            'de' => filled($filters['de'] ?? null) ? $filters['de'] : null,
-            'ate' => filled($filters['ate'] ?? null) ? $filters['ate'] : null,
-            ...$extra,
-        ], fn ($value): bool => filled($value) || is_array($value));
+        $params = [];
 
-        foreach ($filters['campos'] ?? [] as $campo) {
-            $params['campos'][] = $campo;
+        foreach ($filters as $key => $value) {
+            if ($key === 'cols' && is_array($value)) {
+                foreach ($value as $column) {
+                    $params['cols'][] = $column;
+                }
+                continue;
+            }
+
+            if (filled($value) || $value === '0' || $value === 0) {
+                $params[$key] = $value;
+            }
         }
 
-        if (isset($filters['cols']) && is_array($filters['cols'])) {
-            foreach ($filters['cols'] as $column) {
-                $params['cols'][] = $column;
-            }
+        foreach ($extra as $key => $value) {
+            $params[$key] = $value;
         }
 
         return $reportUrl.'?'.http_build_query($params);
@@ -30,7 +28,7 @@
     <meta charset="utf-8">
     <title>Visualizar — Relatório de Contas a Receber</title>
     <style>
-        @page { margin: 5mm; size: A4 landscape; }
+        @page { margin: 7mm 6mm 10mm 6mm; size: A4 landscape; }
         * { box-sizing: border-box; }
         body {
             margin: 0;
@@ -64,82 +62,56 @@
             font-size: 0.75rem;
             font-weight: 700;
             cursor: pointer;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
         }
         .viewer__btn:hover { border-color: #1e5a9e; background: #ffffff; }
         .viewer__btn--close {
             background: linear-gradient(180deg, #fef2f2 0%, #fee2e2 100%);
             border-color: #fca5a5;
         }
-        .viewer__layout {
-            display: grid;
-            grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
-            flex: 1;
-            min-height: 0;
+        .viewer__btn--page {
+            min-width: 4.4rem;
+            padding: 0.28rem 0.45rem;
         }
-        .viewer__filters {
-            overflow: auto;
-            padding: 0.85rem;
-            background: #eef4fb;
-            border-right: 1px solid #94a3b8;
+        .viewer__btn:disabled {
+            opacity: 0.45;
+            cursor: default;
         }
-        .viewer__filters h2 {
-            margin: 0 0 0.75rem;
-            font-size: 0.85rem;
+        .viewer__pager {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            margin-right: 0.35rem;
+        }
+        .viewer__page-edit {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            font-size: 0.75rem;
+            font-weight: 700;
             color: #0f2847;
         }
-        .viewer__field { margin-bottom: 0.7rem; }
-        .viewer__field label {
-            display: block;
-            margin-bottom: 0.2rem;
-            font-size: 0.72rem;
-            font-weight: 700;
-            color: #334155;
-        }
-        .viewer__field select,
-        .viewer__field input:not([type="checkbox"]) {
-            width: 100%;
-            min-height: 2rem;
-            padding: 0.25rem 0.4rem;
+        .viewer__page-edit input {
+            width: 2.8rem;
+            height: 1.7rem;
+            padding: 0 0.25rem;
             border: 1px solid #94a3b8;
             border-radius: 4px;
+            text-align: center;
             font: inherit;
-            font-size: 0.78rem;
+            font-weight: 700;
         }
-        .viewer__columns {
-            display: grid;
-            gap: 0.15rem;
-            padding: 0.35rem 0.45rem;
-            border: 1px solid #cbd5e1;
-            border-radius: 4px;
-            background: #fff;
+        @media screen {
+            body.cr-pager-on .cr-page-hide { display: none !important; }
         }
-        .viewer__columns label {
-            display: flex;
-            align-items: center;
-            justify-content: flex-start;
-            gap: 0.4rem;
-            font-size: 0.72rem;
-            font-weight: 600;
-            margin: 0;
-            text-align: left;
-        }
-        .viewer__columns input[type="checkbox"] {
-            width: 0.95rem;
-            height: 0.95rem;
-            min-height: 0;
-            margin: 0;
-            flex: 0 0 auto;
-            accent-color: #1d4ed8;
-        }
-        .viewer__columns span {
-            flex: 0 1 auto;
-            text-align: left;
-        }
-        .viewer__actions { margin-top: 0.75rem; }
         .viewer__canvas {
             overflow: auto;
             padding: 0.85rem;
             background: #dbe4f0;
+            flex: 1;
         }
         .viewer__paper {
             width: min(100%, 297mm);
@@ -150,10 +122,12 @@
         @media print {
             body { background: #fff; }
             .viewer__toolbar,
-            .viewer__filters { display: none !important; }
-            .viewer__layout { display: block; }
+            .viewer__pager { display: none !important; }
             .viewer__canvas { padding: 0; background: #fff; }
             .viewer__paper { width: 100%; box-shadow: none; }
+            body.cr-pager-on tr.cr-page-hide { display: table-row !important; }
+            body.cr-pager-on table.cr-page-hide { display: table !important; }
+            body.cr-pager-on .cr-receber-doc__footer.cr-page-hide { display: flex !important; }
         }
     </style>
 </head>
@@ -161,105 +135,34 @@
     <div class="viewer">
         <div class="viewer__toolbar">
             <span class="viewer__title">Relatório de Contas a Receber</span>
+            <div class="viewer__pager" data-erp-no-print="1">
+                <button type="button" class="viewer__btn viewer__btn--page" id="cr-page-first" title="Primeira página">Primeira</button>
+                <button type="button" class="viewer__btn viewer__btn--page" id="cr-page-prev" title="Página anterior">Anterior</button>
+                <label class="viewer__page-edit">
+                    <input id="cr-page-input" type="text" inputmode="numeric" value="1" aria-label="Página atual">
+                    <span>/ <strong id="cr-page-total">1</strong></span>
+                </label>
+                <button type="button" class="viewer__btn viewer__btn--page" id="cr-page-next" title="Próxima página">Próxima</button>
+                <button type="button" class="viewer__btn viewer__btn--page" id="cr-page-last" title="Última página">Última</button>
+            </div>
+            <a class="viewer__btn" href="{{ $filtersUrl }}">Filtros</a>
             <button type="button" class="viewer__btn" onclick="window.print()">Imprimir</button>
             <button type="button" class="viewer__btn" onclick="savePdf()">Salvar PDF</button>
             <button type="button" class="viewer__btn" onclick="saveCsv()">Exportar CSV</button>
             <button type="button" class="viewer__btn viewer__btn--close" onclick="closePreview()">Fechar</button>
         </div>
 
-        <div class="viewer__layout">
-            <aside class="viewer__filters">
-                <h2>Filtros do relatório</h2>
-                <form method="get" action="{{ $reportUrl }}" id="report-filters-form">
-                    <input type="hidden" name="cliente" value="{{ ($filters['cliente'] ?? 'todos') !== 'todos' ? $filters['cliente'] : '' }}">
-                    <input type="hidden" name="campo" value="{{ ($filters['campo'] ?? 'cliente') !== 'cliente' ? $filters['campo'] : '' }}">
-                    @foreach ($filters['campos'] ?? [] as $campo)
-                        <input type="hidden" name="campos[]" value="{{ $campo }}">
-                    @endforeach
-
-                    <div class="viewer__field">
-                        <label for="situacao">Situação</label>
-                        <select id="situacao" name="situacao">
-                            @foreach ($filterOptions['situacao'] as $value => $label)
-                                <option value="{{ $value }}" @selected(($filters['situacao'] ?? 'todos') === $value)>{{ $label }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-
-                    <div class="viewer__field">
-                        <label for="forma">Forma</label>
-                        <select id="forma" name="forma">
-                            @foreach ($filterOptions['forma'] as $value => $label)
-                                <option value="{{ $value }}" @selected(($filters['forma'] ?? 'todos') === $value)>{{ $label }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-
-                    <div class="viewer__field">
-                        <label for="de">Vencimento de</label>
-                        <input id="de" type="date" name="de" value="{{ $filters['de'] ?? '' }}">
-                    </div>
-
-                    <div class="viewer__field">
-                        <label for="ate">Vencimento até</label>
-                        <input id="ate" type="date" name="ate" value="{{ $filters['ate'] ?? '' }}">
-                    </div>
-
-                    <div class="viewer__field">
-                        <label for="q">Texto da pesquisa</label>
-                        <input id="q" type="text" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Opcional">
-                    </div>
-
-                    <div class="viewer__field">
-                        <label>Colunas</label>
-                        <div class="viewer__columns">
-                            @foreach ($filterOptions['columns'] as $value => $label)
-                                <label>
-                                    <input
-                                        type="checkbox"
-                                        name="cols[]"
-                                        value="{{ $value }}"
-                                        @checked(in_array($value, $filters['cols'] ?? [], true))
-                                    >
-                                    <span>{{ $label }}</span>
-                                </label>
-                            @endforeach
-                        </div>
-                    </div>
-
-                    <div class="viewer__actions">
-                        @include('reports.partials.viewer-mostrar-resultados-btn')
-                    </div>
-                </form>
-            </aside>
-
-            <div class="viewer__canvas">
-                <div class="viewer__paper">
-                    @include('reports.partials.contas-receber-document-body')
-                </div>
+        <div class="viewer__canvas">
+            <div class="viewer__paper">
+                @include('reports.partials.contas-receber-document-body')
             </div>
         </div>
     </div>
 
     <script>
         const closeUrl = @json($closeUrl);
-        const reportFiltersForm = document.getElementById('report-filters-form');
         const pdfDownloadUrl = @json($buildUrl(['pdf' => 1]));
         const csvDownloadUrl = @json($buildUrl(['csv' => 1]));
-
-        if (reportFiltersForm) {
-            reportFiltersForm.addEventListener('submit', function (event) {
-                event.preventDefault();
-                const params = new URLSearchParams();
-                new FormData(reportFiltersForm).forEach(function (value, key) {
-                    if (String(value).trim() !== '') {
-                        params.append(key, value);
-                    }
-                });
-                const query = params.toString();
-                window.location.replace(query === '' ? reportFiltersForm.action : reportFiltersForm.action + '?' + query);
-            });
-        }
 
         function savePdf() { window.open(pdfDownloadUrl, '_blank'); }
         function saveCsv() { window.open(csvDownloadUrl, '_blank'); }
@@ -270,6 +173,143 @@
             }
             window.location.href = closeUrl;
         }
+
+        (function () {
+            var paper = document.querySelector('.viewer__paper');
+            var canvas = document.querySelector('.viewer__canvas');
+            var input = document.getElementById('cr-page-input');
+            var totalEl = document.getElementById('cr-page-total');
+            var btnFirst = document.getElementById('cr-page-first');
+            var btnPrev = document.getElementById('cr-page-prev');
+            var btnNext = document.getElementById('cr-page-next');
+            var btnLast = document.getElementById('cr-page-last');
+            var current = 1;
+            var total = 1;
+            var pageOf = [];
+            var blocks = [];
+
+            function clamp(page) {
+                page = parseInt(page, 10);
+                if (!page || page < 1) return 1;
+                if (page > total) return total;
+                return page;
+            }
+
+            function setHidden(el, hide) {
+                if (!el) return;
+                if (hide) el.classList.add('cr-page-hide');
+                else el.classList.remove('cr-page-hide');
+            }
+
+            function showPage(page) {
+                current = clamp(page);
+                for (var i = 0; i < blocks.length; i++) {
+                    setHidden(blocks[i], pageOf[i] !== current);
+                }
+                if (input) input.value = String(current);
+                if (totalEl) totalEl.textContent = String(total);
+                if (btnFirst) btnFirst.disabled = current <= 1;
+                if (btnPrev) btnPrev.disabled = current <= 1;
+                if (btnNext) btnNext.disabled = current >= total;
+                if (btnLast) btnLast.disabled = current >= total;
+                if (canvas) canvas.scrollTop = 0;
+            }
+
+            function buildPages() {
+                var doc = document.querySelector('.cr-receber-doc');
+                if (!paper || !doc) return;
+
+                document.body.classList.remove('cr-pager-on');
+                blocks = [];
+                pageOf = [];
+
+                var header = doc.querySelector('.cr-receber-doc__header');
+                var rule = doc.querySelector('.cr-receber-doc__rule');
+                var title = doc.querySelector('.cr-receber-doc__title');
+                var filters = doc.querySelector('.cr-receber-doc__filters');
+                var thead = doc.querySelector('.cr-receber-doc__table thead');
+                var rows = doc.querySelectorAll('.cr-receber-doc__table tbody tr');
+                var resumo = doc.querySelector('.cr-receber-doc__resumo');
+                var footer = doc.querySelector('.cr-receber-doc__footer');
+
+                var pageHeight = Math.max(320, Math.round(paper.clientWidth * (210 / 297)));
+                var headerH = (header ? header.offsetHeight : 0)
+                    + (rule ? rule.offsetHeight : 0)
+                    + (title ? title.offsetHeight : 0)
+                    + (filters ? filters.offsetHeight : 0)
+                    + (thead ? thead.offsetHeight : 0)
+                    + 16;
+                var usable = Math.max(80, pageHeight - headerH);
+                var page = 1;
+                var used = 0;
+
+                for (var r = 0; r < rows.length; r++) {
+                    var rowH = rows[r].offsetHeight || 14;
+                    if (used > 0 && used + rowH > usable) {
+                        page += 1;
+                        used = 0;
+                    }
+                    blocks.push(rows[r]);
+                    pageOf.push(page);
+                    used += rowH;
+                }
+
+                var tailH = (resumo ? resumo.offsetHeight : 0) + (footer ? footer.offsetHeight : 0) + 8;
+                if (used > 0 && used + tailH > usable) {
+                    page += 1;
+                }
+                if (resumo) {
+                    blocks.push(resumo);
+                    pageOf.push(page);
+                }
+                if (footer) {
+                    blocks.push(footer);
+                    pageOf.push(page);
+                }
+
+                total = Math.max(1, page);
+                document.body.classList.add('cr-pager-on');
+                showPage(current);
+            }
+
+            function jumpFromInput() {
+                showPage(input ? input.value : 1);
+            }
+
+            if (btnFirst) btnFirst.addEventListener('click', function () { showPage(1); });
+            if (btnPrev) btnPrev.addEventListener('click', function () { showPage(current - 1); });
+            if (btnNext) btnNext.addEventListener('click', function () { showPage(current + 1); });
+            if (btnLast) btnLast.addEventListener('click', function () { showPage(total); });
+            if (input) {
+                input.addEventListener('keydown', function (event) {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        jumpFromInput();
+                    }
+                });
+                input.addEventListener('change', jumpFromInput);
+            }
+
+            window.addEventListener('beforeprint', function () {
+                document.body.classList.remove('cr-pager-on');
+            });
+            window.addEventListener('afterprint', function () {
+                document.body.classList.add('cr-pager-on');
+                showPage(current);
+            });
+
+            var resizeTimer = null;
+            window.addEventListener('resize', function () {
+                clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(buildPages, 150);
+            });
+
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', buildPages);
+            } else {
+                buildPages();
+            }
+        })();
 
         @if ($autoPrint)
         window.addEventListener('load', function () { window.print(); });

@@ -298,11 +298,13 @@ trait ManagesNfeEmissaoModal
                 ->descartarAoSairDoPdv($nfe);
         } catch (\Throwable $exception) {
             Notification::make()
-                ->title('Não foi possível sair da NF-e.')
-                ->body($exception->getMessage())
+                ->title('Situação fiscal da NF-e indefinida.')
+                ->body($exception->getMessage().' A pendência foi preservada. Não cancele nem emita outra NF-e desta venda até regularizar.')
                 ->warning()
                 ->persistent()
                 ->send();
+
+            $this->fecharNfeModalAgora();
 
             return;
         }
@@ -324,6 +326,15 @@ trait ManagesNfeEmissaoModal
                 ->send();
 
             return;
+        }
+
+        if ($resultado === \App\Support\Erp\Nfe\NfePdvRascunhoDescarteService::RESULTADO_PENDENTE) {
+            Notification::make()
+                ->title('Situação fiscal da NF-e indefinida.')
+                ->body('A consulta à SEFAZ falhou ou não confirmou a nota. A pendência foi preservada. Não cancele nem emita outra NF-e desta venda até regularizar.')
+                ->warning()
+                ->persistent()
+                ->send();
         }
 
         $this->fecharNfeModalAgora();

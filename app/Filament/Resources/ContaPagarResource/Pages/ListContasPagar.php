@@ -9,8 +9,10 @@ use App\Filament\Resources\ContaPagarResource;
 use App\Filament\Resources\ContaPagarResource\Pages\Concerns\ManagesContaPagarBaixaModal;
 use App\Filament\Resources\ContaPagarResource\Pages\Concerns\ManagesContaPagarDesdobramentos;
 use App\Filament\Resources\ContaPagarResource\Pages\Concerns\ManagesContaPagarFormModal;
+use App\Filament\Resources\ContaPagarResource\Pages\Concerns\ManagesContaPagarViewModal;
 use App\Livewire\Erp\ContaPagarListTable;
 use App\Models\ContaPagar;
+use App\Models\Person;
 use App\Support\Erp\Audit\ErpOperacaoLogService;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\ErpScreen;
@@ -37,6 +39,7 @@ class ListContasPagar extends ListRecords
     use ManagesContaPagarBaixaModal;
     use ManagesContaPagarDesdobramentos;
     use ManagesContaPagarFormModal;
+    use ManagesContaPagarViewModal;
 
     protected static string $resource = ContaPagarResource::class;
 
@@ -76,8 +79,7 @@ class ListContasPagar extends ListRecords
         $this->searchColumn = $this->searchFieldsActive[array_key_last($this->searchFieldsActive)] ?? 'vencimento';
         $this->hydrateLocalSearchByFieldFromLegacy();
 
-        if ($this->activeDateSearchColumn() !== null
-            && ($this->localSearchDe === '' || $this->localSearchAte === '')) {
+        if ($this->activeDateSearchColumn() !== null) {
             $this->applyCurrentMonthDateFilter();
         }
     }
@@ -168,7 +170,7 @@ class ListContasPagar extends ListRecords
             fornecedorFilter: $this->fornecedorFilter,
             searchFieldsActive: $this->normalizedSearchFieldsActive(),
             localSearchByField: $this->localSearchByField,
-            localSearchDe: $this->localSearchDe,
+            localSearchDe: '',
             localSearchAte: $this->localSearchAte,
             skipFornecedorSearch: $this->shouldSkipFornecedorSearchWhileTyping(),
         );
@@ -261,6 +263,7 @@ class ListContasPagar extends ListRecords
         $components[] = View::make('filament.components.erp.pagar.form-modal');
         $components[] = View::make('filament.components.erp.pagar.estorno-confirm-modal');
         $components[] = View::make('filament.components.erp.pagar.exclusao-confirm-modal');
+        $components[] = View::make('filament.components.erp.pagar.view-modal');
 
         return $schema
             ->gap(false)
@@ -340,7 +343,7 @@ class ListContasPagar extends ListRecords
 
         $hasDate = collect($active)->contains(fn (string $item): bool => $this->isDateSearchColumn($item));
 
-        if ($hasDate && (! $hadDate || $this->localSearchDe === '' || $this->localSearchAte === '')) {
+        if ($hasDate) {
             $this->applyCurrentMonthDateFilter();
         }
 
@@ -437,35 +440,115 @@ class ListContasPagar extends ListRecords
         }
     }
 
+    /**
+     * A digitação fica no navegador. Este hook não recarrega a grade.
+     */
     public function updatedLocalSearchByField(mixed $value = null, ?string $key = null): void
     {
-        $fornecedorTerm = (string) ($this->localSearchByField['fornecedor'] ?? '');
+    }
 
-        if ($this->isLocalFornecedorSearchActive()) {
-            $this->onLocalFornecedorSearchTyped($fornecedorTerm);
-        } else {
-            $this->closeLocalFornecedorLookup();
-            $this->fornecedorFilter = 'todos';
-            $this->localFornecedorConfirmedTerm = '';
+    /**
+     * Confirma o texto de um campo (Enter). Fornecedor com linha marcada usa confirmPagarFornecedorSearch.
+     */
+    public function applyPagarLocalSearch(string $field, string $term = ''): void
+    {
+        $field = trim($field);
+        $term = trim($term);
+        $active = $this->normalizedSearchFieldsActive();
+
+        if ($field === '' || ! in_array($field, $active, true) || $this->isDateSearchColumn($field)) {
+            $this->skipRender();
+
+            return;
         }
 
+        if ($field === 'fornecedor') {
+            $term = mb_strtoupper($term, 'UTF-8');
+
+            if ($term === '') {
+                $this->localFornecedorConfirmedTerm = '';
+                $this->fornecedorFilter = 'todos';
+            } elseif (
+                $this->localFornecedorConfirmedTerm !== ''
+                && $term === $this->localFornecedorConfirmedTerm
+                && is_numeric($this->fornecedorFilter)
+            ) {
+                $this->skipRender();
+
+                return;
+            } else {
+                $this->localFornecedorConfirmedTerm = '';
+                $this->fornecedorFilter = 'todos';
+            }
+
+            $this->localSearchByField['fornecedor'] = $term;
+            $this->closeLocalFornecedorLookup();
+            $this->syncLegacyLocalSearch();
+            $this->clearListSelection();
+            $this->pushContaPagarListRefresh();
+
+            return;
+        }
+
+        $atual = trim((string) ($this->localSearchByField[$field] ?? ''));
+
+        if ($term === $atual) {
+            $this->skipRender();
+
+            return;
+        }
+
+        $this->localSearchByField[$field] = $term;
         $this->syncLegacyLocalSearch();
         $this->clearListSelection();
+        $this->pushContaPagarListRefresh();
+    }
 
-        $typingFornecedor = ($key === null || $key === 'fornecedor')
-            && $this->shouldSkipFornecedorSearchWhileTyping();
+    public function confirmPagarFornecedorSearch(int $personId): void
+    {
+        if (! $this->isLocalFornecedorSearchActive() || $personId <= 0) {
+            $this->skipRender();
 
-        if (! $typingFornecedor) {
-            $this->resetTable();
+            return;
         }
+
+        $person = Person::query()
+            ->where('ativo', true)
+            ->where('is_fornecedor', true)
+            ->find($personId);
+
+        if (! $person) {
+            $this->skipRender();
+
+            return;
+        }
+
+        $nome = mb_strtoupper((string) $person->nome_razao, 'UTF-8');
+
+        if (
+            (string) $this->fornecedorFilter === (string) $person->id
+            && (string) ($this->localSearchByField['fornecedor'] ?? '') === $nome
+        ) {
+            $this->localFornecedorConfirmedTerm = $nome;
+            $this->closeLocalFornecedorLookup();
+            $this->skipRender();
+
+            return;
+        }
+
+        $this->localFornecedorConfirmedTerm = $nome;
+        $this->closeLocalFornecedorLookup();
+        $this->localSearchByField['fornecedor'] = $nome;
+        $this->fornecedorFilter = (string) $person->id;
+        $this->syncLegacyLocalSearch();
+        $this->clearListSelection();
+        $this->pushContaPagarListRefresh();
     }
 
     public function applyLocalDateFilter(?string $de = null, ?string $ate = null): void
     {
-        // JS chama sem argumentos após syncLivewire — não zerar de/até.
-        if (func_num_args() >= 1) {
-            $this->localSearchDe = trim((string) $de);
-        }
+        // JS chama sem argumentos após syncLivewire — não zerar até.
+        $this->localSearchDe = '';
 
         if (func_num_args() >= 2) {
             $this->localSearchAte = trim((string) $ate);
@@ -477,6 +560,7 @@ class ListContasPagar extends ListRecords
 
     public function updatedLocalSearchDe(): void
     {
+        $this->localSearchDe = '';
         $this->clearListSelection();
         $this->resetTable();
     }
@@ -526,8 +610,11 @@ class ListContasPagar extends ListRecords
     protected function applyCurrentMonthDateFilter(): void
     {
         $hoje = ErpTimezone::toLocal();
-        $this->localSearchDe = $hoje->copy()->startOfMonth()->toDateString();
-        $this->localSearchAte = $hoje->copy()->endOfMonth()->toDateString();
+        $this->localSearchDe = '';
+
+        if ($this->localSearchAte === '') {
+            $this->localSearchAte = $hoje->copy()->endOfMonth()->toDateString();
+        }
     }
 
     public function updatedTableRecordsPerPage(): void
@@ -811,23 +898,40 @@ class ListContasPagar extends ListRecords
             return;
         }
 
-        $situacao = match ($this->situacaoFilter) {
-            'a_pagar' => 'abertos',
-            'atrasadas' => 'vencidos',
-            'pagas' => 'baixados',
-            default => 'todos',
-        };
-
+        $dateColumn = $this->activeDateSearchColumn();
         $params = array_filter([
-            'situacao' => $situacao,
-            'de' => filled($this->localSearchDe) ? $this->localSearchDe : null,
-            'ate' => filled($this->localSearchAte) ? $this->localSearchAte : null,
+            'situacao' => $this->situacaoFilter !== 'todos' ? $this->situacaoFilter : null,
+            'fornecedor' => ($this->fornecedorFilter !== 'todos' && is_numeric($this->fornecedorFilter))
+                ? $this->fornecedorFilter
+                : null,
+            'gerar' => 1,
+            'return' => ContaPagarResource::getUrl('index'),
         ], fn ($value): bool => filled($value));
 
-        $this->redirect(route('erp.reports.tabular', [
-            'slug' => 'contas-pagar',
-            ...$params,
-        ]), navigate: false);
+        if ($dateColumn === 'emissao') {
+            if (filled($this->localSearchDe)) {
+                $params['emissao_de'] = $this->localSearchDe;
+            }
+            if (filled($this->localSearchAte)) {
+                $params['emissao_ate'] = $this->localSearchAte;
+            }
+        } elseif ($dateColumn === 'pago_em') {
+            if (filled($this->localSearchDe)) {
+                $params['pag_de'] = $this->localSearchDe;
+            }
+            if (filled($this->localSearchAte)) {
+                $params['pag_ate'] = $this->localSearchAte;
+            }
+        } elseif ($dateColumn === 'vencimento') {
+            if (filled($this->localSearchDe)) {
+                $params['venc_de'] = $this->localSearchDe;
+            }
+            if (filled($this->localSearchAte)) {
+                $params['venc_ate'] = $this->localSearchAte;
+            }
+        }
+
+        $this->redirect(route('erp.reports.contas-pagar', $params), navigate: false);
     }
 
     public function refreshTable(): void
@@ -856,6 +960,12 @@ class ListContasPagar extends ListRecords
     protected function atualizarGradeAposBaixa(): void
     {
         $this->pushContaPagarListRefresh(renderPage: true);
+    }
+
+    #[On('erp-pagar-open-view')]
+    public function onErpPagarOpenView(int $contaId): void
+    {
+        $this->openContaPagarView($contaId);
     }
 
     #[On('erp-pagar-toggle-baixa')]
@@ -930,7 +1040,7 @@ class ListContasPagar extends ListRecords
             fornecedorFilter: $this->fornecedorFilter,
             searchFieldsActive: $this->normalizedSearchFieldsActive(),
             localSearchByField: $this->localSearchByField,
-            localSearchDe: $this->localSearchDe,
+            localSearchDe: '',
             localSearchAte: $this->localSearchAte,
             skipFornecedorSearch: $this->shouldSkipFornecedorSearchWhileTyping(),
             perPage: (int) ($this->tableRecordsPerPage ?? 50),

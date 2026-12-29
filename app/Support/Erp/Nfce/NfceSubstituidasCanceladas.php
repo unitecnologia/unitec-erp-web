@@ -16,9 +16,10 @@ use Throwable;
 
 /**
  * NFC-e original cancelada por substituição (evento 110112). É um documento fiscal próprio, mas fica
- * só em nfce_substituicoes: a venda guarda a substituta em pdv_venda_nfce. Entra na aba Cancelados,
- * nos totais e no pacote do contador pelo fechamento da venda, igual ao portal. O valor é o total
- * da venda, que é o vNF da original (a substituta repete a mesma venda).
+ * só em nfce_substituicoes: a venda guarda a substituta em pdv_venda_nfce. A tela operacional de
+ * NFC-e não lista essas originais. Elas entram no relatório F7, no pacote de XMLs e no Portal do
+ * Contador pelo fechamento da venda. O valor é o total da venda, que é o vNF da original
+ * (a substituta repete a mesma venda).
  */
 final class NfceSubstituidasCanceladas
 {
@@ -80,7 +81,7 @@ final class NfceSubstituidasCanceladas
             return $query;
         }
 
-        $coluna = $coluna !== '' ? $coluna : 'serie';
+        $coluna = $coluna !== '' ? $coluna : 'numero';
         if (isset(self::BUSCA_NA_ORIGINAL[$coluna])) {
             return $query->where(self::BUSCA_NA_ORIGINAL[$coluna], 'like', '%'.$termo.'%');
         }

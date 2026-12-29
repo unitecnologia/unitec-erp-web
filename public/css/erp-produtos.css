@@ -624,7 +624,7 @@
 }
 
 .erp-produtos-page .erp-produtos-actions__label {
-    font-size: 0.625rem;
+    font-size: calc(0.625rem + 2px);
     line-height: 1.1;
 }
 

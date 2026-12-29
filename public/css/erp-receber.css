@@ -73,8 +73,11 @@
     position: absolute;
     top: calc(100% + 2px);
     left: 0;
-    right: 0;
+    right: auto;
     z-index: 40;
+    min-width: 100%;
+    width: max(100%, 46rem);
+    max-width: min(56rem, calc(100vw - 1.5rem));
     max-height: 14rem;
     overflow: auto;
     border: 1px solid #8ea8c8;
@@ -104,6 +107,10 @@
 .erp-receber-page .erp-cliente-filter-lookup__table td {
     color: #000;
     font-weight: 600;
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .erp-receber-page .erp-cliente-filter-lookup__table th {
@@ -159,7 +166,7 @@
     min-height: 1.75rem;
     box-sizing: border-box;
     padding: 0.18rem 2.35rem 0.18rem 0.4rem !important;
-    font-size: 0.75rem;
+    font-size: calc(0.75rem + 2px);
 }
 
 .erp-receber-page .erp-receber__btn {
@@ -185,6 +192,10 @@
     display: flex;
     flex: 1 1 auto;
     min-width: 8rem;
+}
+
+.erp-receber-page .erp-receber-search-lookup {
+    display: contents;
 }
 
 .erp-receber-page .erp-receber__locate-label {
@@ -246,7 +257,7 @@
     height: 1.75rem;
     min-height: 1.75rem;
     padding-block: 0.18rem;
-    font-size: 0.75rem;
+    font-size: calc(0.75rem + 2px);
 }
 
 .erp-receber-page .erp-receber__page-size-group {
@@ -345,29 +356,42 @@
     border: 1px solid var(--erp-border-light) !important;
     border-left: 4px solid var(--erp-brand-primary) !important;
     border-right: 4px solid var(--erp-brand-primary) !important;
+    border-radius: var(--erp-radius-md, 8px) !important;
+    border-top-left-radius: var(--erp-radius-md, 8px) !important;
+    border-top-right-radius: var(--erp-radius-md, 8px) !important;
+    border-bottom-left-radius: var(--erp-radius-md, 8px) !important;
+    border-bottom-right-radius: var(--erp-radius-md, 8px) !important;
     box-sizing: border-box;
 }
 
 /* Listagem leve: grade alinhada às barras de filtro/rodapé */
 .erp-list-page.erp-receber-page .erp-list-grid-area {
-    overflow-x: hidden;
+    overflow-x: auto;
     max-width: 100%;
     margin-inline: 0;
+    border-radius: var(--erp-radius-md, 8px);
     box-sizing: border-box;
 }
 
 .erp-list-page.erp-receber-page .erp-list-grid-area .fi-ta-ctn {
     width: 100% !important;
-    max-width: 100% !important;
+    min-width: 108rem;
+    max-width: none !important;
     min-height: 100%;
     height: auto;
     overflow: visible;
+    border-radius: var(--erp-radius-md, 8px) !important;
+    border-top-left-radius: var(--erp-radius-md, 8px) !important;
+    border-top-right-radius: var(--erp-radius-md, 8px) !important;
+    border-bottom-left-radius: var(--erp-radius-md, 8px) !important;
+    border-bottom-right-radius: var(--erp-radius-md, 8px) !important;
     box-sizing: border-box;
 }
 
 .erp-list-page.erp-receber-page .erp-list-grid-area .fi-ta-table {
     width: 100% !important;
-    max-width: 100% !important;
+    min-width: 108rem;
+    max-width: none !important;
     table-layout: fixed;
 }
 
@@ -420,7 +444,7 @@
 .erp-receber-page .fi-ta-header-cell {
     padding: 0.28rem 0.18rem !important;
     line-height: 1.1 !important;
-    font-size: 0.75rem !important;
+    font-size: calc(0.75rem + 2px) !important;
     letter-spacing: 0;
     color: var(--erp-text-on-brand, #fff) !important;
     background: var(--erp-bg-header, linear-gradient(180deg, #1e5a9e 0%, #164a85 100%)) !important;
@@ -433,8 +457,19 @@
     box-shadow: 0 2px 4px rgba(15, 52, 96, 0.2);
 }
 
+.erp-receber-page .fi-ta-table thead,
+.erp-receber-page .fi-ta-table thead tr {
+    border-top-left-radius: var(--erp-radius-md, 8px);
+    border-top-right-radius: var(--erp-radius-md, 8px);
+}
+
+.erp-receber-page .fi-ta-header-cell:first-child {
+    border-top-left-radius: var(--erp-radius-md, 8px);
+}
+
 .erp-receber-page .fi-ta-header-cell:last-child {
     border-right: none !important;
+    border-top-right-radius: var(--erp-radius-md, 8px);
     box-shadow: var(--erp-receber-scrollbar-size, 17px) 0 0 0 #164a85;
 }
 
@@ -443,7 +478,8 @@
     height: 1.375rem !important;
     max-height: 1.375rem !important;
     line-height: 1.15 !important;
-    font-size: 0.75rem !important;
+    font-size: calc(0.75rem + 2px) !important;
+    font-weight: 700 !important;
     vertical-align: middle !important;
     border-right: 1px solid #b8c8d8 !important;
     border-bottom: 1px solid var(--erp-border-light, #d4e0ef) !important;
@@ -455,6 +491,14 @@
 .erp-receber-page .fi-ta-cell:last-child {
     border-right: none !important;
     position: relative;
+}
+
+.erp-receber-page .fi-ta-table tbody tr:last-child .fi-ta-cell:first-child {
+    border-bottom-left-radius: var(--erp-radius-md, 8px);
+}
+
+.erp-receber-page .fi-ta-table tbody tr:last-child .fi-ta-cell:last-child {
+    border-bottom-right-radius: var(--erp-radius-md, 8px);
 }
 
 .erp-receber-page .fi-ta-row .fi-ta-cell:last-child::after {
@@ -518,7 +562,7 @@
 .erp-receber-page .fi-ta-text-item,
 .erp-receber-page .fi-ta-col,
 .erp-receber-page .fi-ta-col .fi-ta-text {
-    font-size: 0.75rem !important;
+    font-size: calc(0.75rem + 2px) !important;
     line-height: 1.15 !important;
     padding: 0 !important;
     margin: 0 !important;
@@ -610,9 +654,9 @@
 
 .erp-receber-page .fi-ta-header-cell:nth-child(2),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(2) {
-    width: 4.6rem !important;
-    min-width: 4.6rem !important;
-    max-width: 4.6rem !important;
+    width: 5.6rem !important;
+    min-width: 5.6rem !important;
+    max-width: 5.6rem !important;
     padding-inline: 0.12rem !important;
     text-align: center;
     white-space: nowrap;
@@ -622,21 +666,32 @@
 .erp-receber-page .fi-ta-header-cell:nth-child(3),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(3) {
     width: auto;
+    min-width: 12rem;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .erp-receber-page .fi-ta-header-cell:nth-child(4),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(4),
-.erp-receber-page .fi-ta-header-cell:nth-child(8),
-.erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(8),
 .erp-receber-page .fi-ta-header-cell:nth-child(15),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(15) {
-    /* Bem justa com dd/mm/aaaa — !important evita a tabela esticar a coluna */
-    width: 4.85rem !important;
-    min-width: 4.85rem !important;
-    max-width: 4.85rem !important;
-    padding-inline: 0.08rem !important;
+    width: 6.35rem !important;
+    min-width: 6.35rem !important;
+    max-width: 6.35rem !important;
+    padding-inline: 0.1rem !important;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+    box-sizing: border-box;
+}
+
+.erp-receber-page .fi-ta-header-cell:nth-child(8),
+.erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(8) {
+    width: 6.7rem !important;
+    min-width: 6.7rem !important;
+    max-width: 6.7rem !important;
+    padding-inline: 0.1rem !important;
     text-align: center;
     white-space: nowrap;
     overflow: hidden;
@@ -646,27 +701,34 @@
 
 .erp-receber-page .fi-ta-header-cell:nth-child(5),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(5) {
-    width: auto;
+    width: 12rem !important;
+    min-width: 12rem !important;
+    max-width: 12rem !important;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+    box-sizing: border-box;
 }
 
 .erp-receber-page .fi-ta-header-cell:nth-child(6),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(6) {
-    width: 5%;
+    width: 6.3rem !important;
+    min-width: 6.3rem !important;
+    max-width: 6.3rem !important;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .erp-receber-page .fi-ta-header-cell:nth-child(7),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(7) {
-    width: 4.5%;
+    width: 5.4rem !important;
+    min-width: 5.4rem !important;
+    max-width: 5.4rem !important;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-/* Colunas monetárias (Valor, Desconto, Juros, Multa, V.Recebido, Saldo):
-   largura fixa e igual — justa para "R$ 9.999,99" */
+/* Colunas monetárias: cabeçalho e valor completos (R$ 99.999,99 / V.Recebido) */
 .erp-receber-page .fi-ta-header-cell:nth-child(9),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(9),
 .erp-receber-page .fi-ta-header-cell:nth-child(11),
@@ -675,20 +737,29 @@
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(12),
 .erp-receber-page .fi-ta-header-cell:nth-child(13),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(13),
-.erp-receber-page .fi-ta-header-cell:nth-child(14),
-.erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(14),
 .erp-receber-page .fi-ta-header-cell:nth-child(16),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(16) {
-    width: 5.4rem !important;
-    min-width: 5.4rem !important;
-    max-width: 5.4rem !important;
+    width: 5.9rem !important;
+    min-width: 5.9rem !important;
+    max-width: 5.9rem !important;
+    padding-inline: 0.12rem !important;
+    box-sizing: border-box;
+}
+
+.erp-receber-page .fi-ta-header-cell:nth-child(14),
+.erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(14) {
+    width: 6.45rem !important;
+    min-width: 6.45rem !important;
+    max-width: 6.45rem !important;
     padding-inline: 0.12rem !important;
     box-sizing: border-box;
 }
 
 .erp-receber-page .fi-ta-header-cell:nth-child(10),
 .erp-receber-page .fi-ta-row .fi-ta-cell:nth-child(10) {
-    width: 4.25%;
+    width: 5.5rem !important;
+    min-width: 5.5rem !important;
+    max-width: 5.5rem !important;
 }
 
 .erp-receber-page .fi-ta-header-cell:nth-child(17),
@@ -710,6 +781,7 @@
     width: 100%;
     min-width: 0;
     font-variant-numeric: tabular-nums;
+    font-weight: 700;
     line-height: 1.15;
 }
 
@@ -725,6 +797,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    font-weight: 700;
 }
 
 .erp-receber-page .erp-receber__eye-btn {
@@ -1098,23 +1171,24 @@
     flex-wrap: wrap;
     gap: 0.75rem;
     margin-left: auto;
-    align-items: flex-end;
+    align-items: center;
 }
 
 .erp-receber-page .erp-receber__filter-group {
     display: flex;
-    flex-direction: column;
-    gap: 0.28rem;
-    align-items: flex-start;
+    flex-direction: row;
+    gap: 0.35rem;
+    align-items: center;
 }
 
 .erp-receber-page .erp-receber__filter-group-label {
-    font-size: 0.62rem;
+    font-size: 0.75rem;
     font-weight: 750;
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: #64748b;
-    padding-left: 0.15rem;
+    padding-left: 0;
+    line-height: 1;
 }
 
 .erp-receber-page .erp-receber__filter-segment {
@@ -1131,7 +1205,7 @@
 .erp-receber-page .erp-receber__filter-chip {
     appearance: none;
     font-family: inherit;
-    font-size: var(--erp-font-size-xs, 0.75rem);
+    font-size: calc(0.75rem + 2px);
     font-weight: 600;
     line-height: 1.1;
     padding: 0.2rem 0.65rem;
@@ -1237,7 +1311,7 @@
 }
 
 .erp-receber-page .erp-receber-actions__label {
-    font-size: 0.625rem;
+    font-size: calc(0.625rem + 2px);
     font-weight: 700;
     line-height: 1.1;
 }

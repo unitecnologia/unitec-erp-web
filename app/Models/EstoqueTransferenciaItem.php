@@ -16,6 +16,8 @@ class EstoqueTransferenciaItem extends Model
         'produto_codigo',
         'produto_descricao',
         'qtd',
+        'valor_unitario',
+        'valor_total',
         'qtd_disponivel_origem',
     ];
 
@@ -23,6 +25,8 @@ class EstoqueTransferenciaItem extends Model
     {
         return [
             'qtd' => 'decimal:3',
+            'valor_unitario' => 'decimal:4',
+            'valor_total' => 'decimal:2',
             'qtd_disponivel_origem' => 'decimal:3',
         ];
     }

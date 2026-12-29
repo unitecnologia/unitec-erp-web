@@ -4,7 +4,7 @@
         :fornecedor-filter="$this->fornecedorFilter"
         :search-fields-active="$this->searchFieldsActive"
         :local-search-by-field="$this->localSearchByField"
-        :local-search-de="$this->localSearchDe"
+        :local-search-de="''"
         :local-search-ate="$this->localSearchAte"
         :skip-fornecedor-search="$this->shouldSkipContaPagarFornecedorSearch()"
         :per-page="(int) ($this->tableRecordsPerPage ?? 50)"

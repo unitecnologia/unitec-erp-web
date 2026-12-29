@@ -8,12 +8,15 @@ use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpSchema;
 use App\Support\Erp\ProductEstoqueSaldoService;
 use App\Support\Erp\Reports\Tabular\AbstractTabularReport;
+use App\Support\Erp\Reports\Tabular\Concerns\FiltersEstoqueDeposito;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class PosicaoEstoqueReport extends AbstractTabularReport
 {
+    use FiltersEstoqueDeposito;
+
     private const ROW_LIMIT = 10000;
 
     private const EPS = 0.0000001;
@@ -101,6 +104,7 @@ class PosicaoEstoqueReport extends AbstractTabularReport
     public function filterFields(): array
     {
         return $this->withColumnsField([
+            ...$this->estoqueDepositoFilterFields(),
             [
                 'key' => 'grupo',
                 'label' => 'Grupo',
@@ -150,13 +154,16 @@ class PosicaoEstoqueReport extends AbstractTabularReport
         $fornecedor = trim((string) $request->query('fornecedor', ''));
         $situacao = $this->resolveSituacao($request->query('situacao'));
         $ordem = $this->resolveOrdem($request->query('ordem'));
+        $estoqueFiltro = $this->resolveEstoqueDepositoFiltro($request);
 
         $saldos = app(ProductEstoqueSaldoService::class);
         $empresaId = (int) (ErpContext::currentEmpresaId() ?? 0);
-        $estoqueExpr = $this->estoqueExpression($saldos, $empresaId);
+        $products = (new Product)->getTable();
+        $estoqueExpr = $estoqueFiltro === ''
+            ? $this->estoqueExpression($saldos, $empresaId)
+            : $this->estoqueDepositoQuantidadeSql($products, $estoqueFiltro);
         $custoExpr = $this->custoUnitarioExpression();
         $valorExpr = "(({$estoqueExpr}) * ({$custoExpr}))";
-        $products = (new Product)->getTable();
         $people = (new Person)->getTable();
         $peopleSql = static::sqlTable($people);
         $vendaExpr = $this->precoVendaExpression($products, $empresaId);
@@ -189,6 +196,7 @@ class PosicaoEstoqueReport extends AbstractTabularReport
             ]);
 
         $this->applyEmpresaPrecoJoin($query, $products, $empresaId);
+        $this->applyEstoqueDepositoJoin($query, $products, $estoqueFiltro);
 
         $this->applyTextFilter($query, "{$products}.grupo", $grupo);
         $this->applyTextFilter($query, "{$products}.grupo", $subgrupo);
@@ -290,6 +298,10 @@ class PosicaoEstoqueReport extends AbstractTabularReport
 
         $summary = [];
 
+        $estoqueResumo = $this->estoqueDepositoSummaryLine($estoqueFiltro);
+        if ($estoqueResumo !== null) {
+            $summary[] = $estoqueResumo;
+        }
         if ($grupo !== '') {
             $summary[] = 'GRUPO: '.mb_strtoupper($grupo, 'UTF-8');
         }
@@ -333,7 +345,7 @@ class PosicaoEstoqueReport extends AbstractTabularReport
         }
 
         $built = $this->result(
-            [
+            $this->withEstoqueDepositoFilterValue([
                 'grupo' => $grupo,
                 'subgrupo' => $subgrupo,
                 'marca' => $marca,
@@ -341,7 +353,7 @@ class PosicaoEstoqueReport extends AbstractTabularReport
                 'situacao' => $situacao,
                 'ordem' => $ordem,
                 'cols' => $columns,
-            ],
+            ], $estoqueFiltro),
             $columns,
             $rows,
             $summary,

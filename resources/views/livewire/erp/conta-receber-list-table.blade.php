@@ -14,7 +14,7 @@
         ['key' => 'juros', 'label' => 'Juros', 'sortable' => false, 'align' => 'start', 'html' => true],
         ['key' => 'multa', 'label' => 'Multa', 'sortable' => false, 'align' => 'start', 'html' => true],
         ['key' => 'valor_recebido', 'label' => 'V.Recebido', 'sortable' => false, 'align' => 'start', 'html' => true],
-        ['key' => 'recebido_em', 'label' => 'Recebido Em', 'sortable' => false, 'align' => 'center'],
+        ['key' => 'recebido_em', 'label' => 'Receb. Em', 'sortable' => false, 'align' => 'center'],
         ['key' => 'saldo', 'label' => 'Saldo', 'sortable' => false, 'align' => 'start', 'html' => true],
         ['key' => 'visualizar', 'label' => '', 'sortable' => false, 'align' => 'center', 'html' => true],
     ];

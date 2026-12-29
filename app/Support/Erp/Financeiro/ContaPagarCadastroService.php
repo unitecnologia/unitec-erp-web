@@ -49,8 +49,8 @@ class ContaPagarCadastroService
             throw new InvalidArgumentException('Informe um valor maior que zero.');
         }
 
-        $emissao = Carbon::parse((string) $dados['emissao'])->startOfDay();
-        $vencimentoBase = Carbon::parse((string) $dados['vencimento'])->startOfDay();
+        $emissao = $this->parseData((string) $dados['emissao'], 'emissão');
+        $vencimentoBase = $this->parseData((string) $dados['vencimento'], 'vencimento');
         $historico = mb_strtoupper(trim((string) ($dados['historico'] ?? '')), 'UTF-8');
         $documentoBase = mb_strtoupper(trim((string) ($dados['documento'] ?? '')), 'UTF-8');
         $compraId = (int) ($dados['compra_id'] ?? 0);
@@ -81,12 +81,7 @@ class ContaPagarCadastroService
             $criadas = [];
 
             foreach ($preview as $i => $parcela) {
-                $documento = $documentoBase;
-                if ($parcelas > 1 && $documento !== '') {
-                    $documento .= '-'.str_pad((string) ($i + 1), 2, '0', STR_PAD_LEFT);
-                } elseif ($parcelas > 1) {
-                    $documento = str_pad((string) ($i + 1), 2, '0', STR_PAD_LEFT).'/'.$parcelas;
-                }
+                $documento = $this->documentoParcela($documentoBase, $i + 1, $parcelas);
 
                 $payload = [
                     'empresa_id' => $empresaId,
@@ -141,7 +136,7 @@ class ContaPagarCadastroService
             throw new InvalidArgumentException('Informe ao menos uma parcela.');
         }
 
-        $emissao = Carbon::parse((string) $dados['emissao'])->startOfDay();
+        $emissao = $this->parseData((string) $dados['emissao'], 'emissão');
         $historico = mb_strtoupper(trim((string) ($dados['historico'] ?? '')), 'UTF-8');
         $documentoBase = mb_strtoupper(trim((string) ($dados['documento'] ?? '')), 'UTF-8');
         $compraId = (int) ($dados['compra_id'] ?? 0);
@@ -173,9 +168,7 @@ class ContaPagarCadastroService
 
                 $documento = mb_strtoupper(trim((string) ($parcela['documento'] ?? '')), 'UTF-8');
                 if ($documento === '') {
-                    $documento = $documentoBase !== ''
-                        ? $documentoBase.'-'.str_pad((string) ($i + 1), 2, '0', STR_PAD_LEFT)
-                        : ($i + 1).'/'.$totalParcelas;
+                    $documento = $this->documentoParcela($documentoBase, $i + 1, $totalParcelas);
                 }
 
                 $vencimentoRaw = trim((string) ($parcela['vencimento'] ?? ''));
@@ -183,11 +176,7 @@ class ContaPagarCadastroService
                     throw new InvalidArgumentException('Parcela '.($i + 1).' sem vencimento.');
                 }
 
-                if (preg_match('/^\d{2}\/\d{2}\/\d{4}$/', $vencimentoRaw) === 1) {
-                    $vencimento = Carbon::createFromFormat('d/m/Y', $vencimentoRaw)->startOfDay();
-                } else {
-                    $vencimento = Carbon::parse($vencimentoRaw)->startOfDay();
-                }
+                $vencimento = $this->parseData($vencimentoRaw, 'vencimento da parcela '.($i + 1));
 
                 $payload = [
                     'empresa_id' => $empresaId,
@@ -256,10 +245,10 @@ class ContaPagarCadastroService
         $planoContaId = $this->normalizarPlanoContaId($dados['plano_conta_id'] ?? null);
 
         $fill = [
-            'emissao' => Carbon::parse((string) $dados['emissao'])->toDateString(),
+            'emissao' => $this->parseData((string) $dados['emissao'], 'emissão')->toDateString(),
             'documento' => $documento !== '' ? $documento : null,
             'fornecedor_id' => $fornecedorId,
-            'vencimento' => Carbon::parse((string) $dados['vencimento'])->toDateString(),
+            'vencimento' => $this->parseData((string) $dados['vencimento'], 'vencimento')->toDateString(),
             'produto' => $historico !== '' ? $historico : null,
             'valor' => $valor,
         ];
@@ -335,7 +324,7 @@ class ContaPagarCadastroService
     /**
      * Prévia de parcelas (vencimento + valor) sem gravar.
      *
-     * @return list<array{n: int, vencimento: string, valor: float, valor_br: string}>
+     * @return list<array{n: int, rotulo: string, vencimento: string, vencimento_br: string, valor: float, valor_br: string}>
      */
     public function montarParcelas(
         float|string $valorTotal,
@@ -354,7 +343,7 @@ class ContaPagarCadastroService
         }
 
         $valores = $this->distribuirValor($total, $parcelas);
-        $base = Carbon::parse($vencimentoBase)->startOfDay();
+        $base = $this->parseData($vencimentoBase, 'vencimento');
         $out = [];
 
         for ($i = 0; $i < $parcelas; $i++) {
@@ -362,7 +351,9 @@ class ContaPagarCadastroService
             $valor = $valores[$i];
             $out[] = [
                 'n' => $i + 1,
+                'rotulo' => $this->rotuloParcela($i + 1, $parcelas),
                 'vencimento' => $venc->toDateString(),
+                'vencimento_br' => $venc->format('d/m/Y'),
                 'valor' => $valor,
                 'valor_br' => ErpMoney::formatBr($valor),
             ];
@@ -383,7 +374,7 @@ class ContaPagarCadastroService
         $valores = [];
 
         for ($i = 0; $i < $parcelas; $i++) {
-            $parte = $base + ($i < $resto ? 1 : 0);
+            $parte = $base + ($i === $parcelas - 1 ? $resto : 0);
             $valores[] = round($parte / 100, 2);
         }
 
@@ -410,6 +401,64 @@ class ContaPagarCadastroService
         }
 
         return $base->copy()->addMonthsNoOverflow($passo);
+    }
+
+    public function rotuloParcela(int $numero, int $total): string
+    {
+        $total = max(1, $total);
+        $numero = max(1, $numero);
+
+        return str_pad((string) $numero, 2, '0', STR_PAD_LEFT)
+            .'/'.str_pad((string) $total, 2, '0', STR_PAD_LEFT);
+    }
+
+    public function documentoParcela(string $documentoBase, int $numero, int $total): string
+    {
+        $documentoBase = mb_strtoupper(trim($documentoBase), 'UTF-8');
+
+        if ($total <= 1) {
+            return $documentoBase;
+        }
+
+        $rotulo = $this->rotuloParcela($numero, $total);
+
+        if ($documentoBase === '') {
+            return $rotulo;
+        }
+
+        $junto = $documentoBase.' '.$rotulo;
+
+        return mb_strlen($junto, 'UTF-8') <= 40
+            ? $junto
+            : mb_substr($documentoBase, 0, 40 - mb_strlen($rotulo, 'UTF-8') - 1, 'UTF-8').' '.$rotulo;
+    }
+
+    public function parseData(string $raw, string $campo = 'data'): Carbon
+    {
+        $raw = trim($raw);
+
+        if ($raw === '') {
+            throw new InvalidArgumentException('Informe a '.$campo.'.');
+        }
+
+        if (preg_match('/^(\d{2})\/(\d{2})\/(\d{4})$/', $raw, $m) === 1) {
+            if (! checkdate((int) $m[2], (int) $m[1], (int) $m[3])) {
+                throw new InvalidArgumentException('Informe a '.$campo.' no formato DD/MM/AAAA.');
+            }
+
+            return Carbon::createFromFormat('d/m/Y', $raw)->startOfDay();
+        }
+
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) === 1) {
+            $dt = Carbon::createFromFormat('Y-m-d', $raw);
+            if (! $dt || $dt->format('Y-m-d') !== $raw) {
+                throw new InvalidArgumentException('Informe a '.$campo.' no formato DD/MM/AAAA.');
+            }
+
+            return $dt->startOfDay();
+        }
+
+        throw new InvalidArgumentException('Informe a '.$campo.' no formato DD/MM/AAAA.');
     }
 
     private function resolveEmpresaId(int $compraId): ?int

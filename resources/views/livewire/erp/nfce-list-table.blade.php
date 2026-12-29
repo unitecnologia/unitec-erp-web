@@ -29,12 +29,16 @@
     }
 @endphp
 
-{{-- wire:key por aba/epoch: Contingência tem coluna extra; sem remount o morph reaproveitava linhas da aba anterior. --}}
-<div
-    class="fi-ta-ctn overflow-x-auto"
-    wire:key="erp-nfce-grid-{{ $statusFilter }}-e{{ $listEpoch }}-p{{ $records->currentPage() }}"
->
-    <table class="fi-ta-table">
+{{--
+    Raiz do componente sem wire:key dinâmico: chave diferente faz o morph trocar o elemento raiz e o
+    Livewire recria o componente sem os listeners (#[On]) — pesquisa/período/chave do pai deixam de chegar.
+    O remount por aba/epoch/página (Contingência tem coluna extra) fica na <table>.
+--}}
+<div class="fi-ta-ctn overflow-x-auto">
+    <table
+        class="fi-ta-table"
+        wire:key="erp-nfce-grid-{{ $statusFilter }}-e{{ $listEpoch }}-p{{ $records->currentPage() }}"
+    >
         <thead>
             <tr>
                 @foreach ($columns as $column)
@@ -82,17 +86,10 @@
                     );
                     // Na aba Contingência também entra a substituta já transmitida com a original pendente (F5 conclui).
                     $podeMarcar = $isContingenciaTab && ! $record->simulada;
-                    // Original cancelada por substituição: registro só de consulta (sem ações fiscais).
-                    $substituida = \App\Support\Erp\Nfce\NfceSubstituidasCanceladas::ehOriginal($record);
-                    $substituidaTitulo = $substituida ? \App\Support\Erp\Nfce\NfceSubstituidasCanceladas::descricao($record) : '';
                 @endphp
                 <tr
-                    class="{{ $rowClass }}{{ $substituida ? ' erp-nfce-row--substituida' : '' }}"
-                    @if ($substituida)
-                        title="{{ $substituidaTitulo }}"
-                    @else
-                        data-record-key="{{ $recordKey }}"
-                    @endif
+                    class="{{ $rowClass }}"
+                    data-record-key="{{ $recordKey }}"
                     wire:key="nfce-row-{{ $statusFilter }}-{{ $recordKey }}"
                 >
                     @foreach ($columns as $column)
@@ -108,12 +105,6 @@
                                         title="Marcar para transmitir"
                                     >
                                 @endif
-                            </td>
-                            @continue
-                        @endif
-                        @if ($column['key'] === 'historico' && $substituida)
-                            <td @class(['fi-ta-cell', 'erp-nfce-col--historico', 'text-center'])>
-                                <span class="erp-nfce__subst-tag" title="{{ $substituidaTitulo }}" aria-label="{{ $substituidaTitulo }}">S</span>
                             </td>
                             @continue
                         @endif

@@ -66,7 +66,7 @@
     align-items: center;
     gap: 0.25rem;
     white-space: nowrap;
-    font-size: 0.72rem;
+    font-size: calc(0.72rem + 2px);
     font-weight: 650;
     color: var(--erp-text-muted);
 }
@@ -101,7 +101,7 @@
     height: 1.75rem;
     min-height: 1.75rem;
     padding: 0.18rem 1.85rem 0.18rem 0.35rem !important;
-    font-size: 0.75rem;
+    font-size: calc(0.75rem + 2px);
     cursor: pointer;
 }
 
@@ -184,12 +184,19 @@
     flex: 1 1 auto;
 }
 
+.erp-pagar-page .erp-pagar-search-lookup {
+    display: contents;
+}
+
 .erp-pagar-page .erp-cliente-filter-lookup {
     position: absolute;
     top: calc(100% + 2px);
     left: 0;
-    right: 0;
+    right: auto;
     z-index: 60;
+    min-width: 100%;
+    width: max(100%, 46rem);
+    max-width: min(56rem, calc(100vw - 1.5rem));
     max-height: 14rem;
     overflow: auto;
     border: 1px solid #8ea8c8;
@@ -219,6 +226,10 @@
 .erp-pagar-page .erp-cliente-filter-lookup__table td {
     color: #000;
     font-weight: 600;
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .erp-pagar-page .erp-cliente-filter-lookup__table th {
@@ -281,7 +292,7 @@
     height: 1.75rem;
     min-height: 1.75rem;
     padding-block: 0.18rem;
-    font-size: 0.75rem;
+    font-size: calc(0.75rem + 2px);
 }
 
 .erp-pagar-page .erp-pagar__page-size-group {
@@ -385,6 +396,11 @@
     border: 1px solid var(--erp-border-light) !important;
     border-left: 4px solid var(--erp-brand-primary) !important;
     border-right: 4px solid var(--erp-brand-primary) !important;
+    border-radius: var(--erp-radius-md, 8px) !important;
+    border-top-left-radius: var(--erp-radius-md, 8px) !important;
+    border-top-right-radius: var(--erp-radius-md, 8px) !important;
+    border-bottom-left-radius: var(--erp-radius-md, 8px) !important;
+    border-bottom-right-radius: var(--erp-radius-md, 8px) !important;
     box-sizing: border-box;
 }
 
@@ -428,6 +444,7 @@
     overflow-x: auto;
     overflow-y: auto;
     margin-inline: 0;
+    border-radius: var(--erp-radius-md, 8px);
     box-sizing: border-box;
 }
 
@@ -437,6 +454,11 @@
     min-height: 100%;
     height: auto;
     overflow: visible;
+    border-radius: var(--erp-radius-md, 8px) !important;
+    border-top-left-radius: var(--erp-radius-md, 8px) !important;
+    border-top-right-radius: var(--erp-radius-md, 8px) !important;
+    border-bottom-left-radius: var(--erp-radius-md, 8px) !important;
+    border-bottom-right-radius: var(--erp-radius-md, 8px) !important;
     box-sizing: border-box;
 }
 
@@ -448,54 +470,103 @@
     table-layout: auto !important;
 }
 
-.erp-pagar-page .fi-ta-table .erp-pagar-col--baixa { width: 2.25rem; min-width: 2.25rem; }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--numero { min-width: 5.8rem; }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--num_compra { min-width: 7.2rem; }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--emissao { min-width: 6.8rem; }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--vencimento,
-.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--vencimento,
-.erp-pagar-page .fi-ta-cell.erp-pagar-col--vencimento {
-    width: 1% !important;
-    min-width: 4.9rem !important;
-    max-width: 5.15rem !important;
-    padding-inline: 0.22rem !important;
-    text-align: center !important;
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--baixa,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--baixa,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--baixa {
+    width: 2.25rem !important;
+    min-width: 2.25rem !important;
+    max-width: 2.25rem !important;
 }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--competencia,
-.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--competencia,
-.erp-pagar-page .fi-ta-cell.erp-pagar-col--competencia {
-    width: 1% !important;
-    min-width: 5.25rem !important;
-    max-width: 5.5rem !important;
-    padding-inline: 0.22rem !important;
-    text-align: center !important;
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--numero,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--numero,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--numero {
+    width: 3.6rem !important;
+    min-width: 3.4rem !important;
+    max-width: 4rem !important;
 }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--pago_em { min-width: 6.4rem; }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--documento { min-width: 3.4rem; }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--nota_fiscal { min-width: 7.6rem; }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--fornecedor {
-    width: 36%;
-    min-width: 24rem;
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--num_compra,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--num_compra,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--num_compra {
+    width: 6.5rem !important;
+    min-width: 6.4rem !important;
+    max-width: 6.7rem !important;
 }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--valor,
-.erp-pagar-page .fi-ta-table .erp-pagar-col--valor_pago { min-width: 6.2rem; }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--desconto,
-.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--desconto,
-.erp-pagar-page .fi-ta-cell.erp-pagar-col--desconto {
-    width: 1% !important;
-    min-width: 5.5rem !important;
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--emissao,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--emissao,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--emissao,
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--pago_em,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--pago_em,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--pago_em {
+    width: 5.8rem !important;
+    min-width: 5.7rem !important;
     max-width: 6rem !important;
 }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--juros { min-width: 4.8rem; }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--pago_em {
-    width: 1%;
-    min-width: 6.1rem;
-    max-width: 6.6rem;
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--documento,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--documento,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--documento {
+    width: 8.4rem;
+    min-width: 7.6rem;
 }
-.erp-pagar-page .fi-ta-table .erp-pagar-col--saldo {
-    width: 1%;
-    min-width: 4.8rem;
-    max-width: 5.6rem;
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--nota_fiscal,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--nota_fiscal,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--nota_fiscal {
+    width: 7.4rem;
+    min-width: 6.8rem;
+}
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--fornecedor,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--fornecedor,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--fornecedor {
+    width: auto;
+    min-width: 14rem;
+}
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--vencimento,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--vencimento,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--vencimento {
+    width: 6.1rem !important;
+    min-width: 6rem !important;
+    max-width: 6.3rem !important;
+    text-align: center !important;
+}
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--competencia,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--competencia,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--competencia {
+    width: 6.3rem !important;
+    min-width: 6.2rem !important;
+    max-width: 6.5rem !important;
+    text-align: center !important;
+}
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--valor,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--valor,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--valor,
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--valor_pago,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--valor_pago,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--valor_pago,
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--saldo,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--saldo,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--saldo {
+    width: 6.6rem !important;
+    min-width: 6.4rem !important;
+    max-width: 7rem !important;
+}
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--desconto,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--desconto,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--desconto,
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--juros,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--juros,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--juros {
+    width: 6.2rem !important;
+    min-width: 6rem !important;
+    max-width: 6.6rem !important;
+}
+.erp-pagar-page .fi-ta-table col.erp-pagar-col--visualizar,
+.erp-pagar-page .fi-ta-header-cell.erp-pagar-col--visualizar,
+.erp-pagar-page .fi-ta-cell.erp-pagar-col--visualizar {
+    width: 2.4rem !important;
+    min-width: 2.4rem !important;
+    max-width: 2.4rem !important;
+    padding-inline: 0 !important;
+    overflow: hidden;
+    text-align: center;
 }
 
 .erp-pagar-page .erp-pagar-money {
@@ -506,6 +577,7 @@
     width: 100%;
     min-width: 0;
     font-variant-numeric: tabular-nums;
+    font-weight: 700;
     line-height: 1.15;
     color: inherit;
 }
@@ -542,8 +614,19 @@
     box-shadow: 0 2px 4px rgba(15, 52, 96, 0.2);
 }
 
+.erp-pagar-page .fi-ta-table thead,
+.erp-pagar-page .fi-ta-table thead tr {
+    border-top-left-radius: var(--erp-radius-md, 8px);
+    border-top-right-radius: var(--erp-radius-md, 8px);
+}
+
+.erp-pagar-page .fi-ta-header-cell:first-child {
+    border-top-left-radius: var(--erp-radius-md, 8px);
+}
+
 .erp-pagar-page .fi-ta-header-cell:last-child {
     border-right: none !important;
+    border-top-right-radius: var(--erp-radius-md, 8px);
     box-shadow: var(--erp-pagar-scrollbar-size, 17px) 0 0 0 #164a85;
 }
 
@@ -552,7 +635,8 @@
     height: 1.375rem !important;
     max-height: 1.375rem !important;
     line-height: 1.15 !important;
-    font-size: 0.75rem !important;
+    font-size: calc(0.75rem + 2px) !important;
+    font-weight: 700 !important;
     vertical-align: middle !important;
     border-right: 1px solid #b8c8d8 !important;
     border-bottom: 1px solid var(--erp-border-light, #d4e0ef) !important;
@@ -564,6 +648,14 @@
 .erp-pagar-page .fi-ta-cell:last-child {
     border-right: none !important;
     position: relative;
+}
+
+.erp-pagar-page .fi-ta-table tbody tr:last-child .fi-ta-cell:first-child {
+    border-bottom-left-radius: var(--erp-radius-md, 8px);
+}
+
+.erp-pagar-page .fi-ta-table tbody tr:last-child .fi-ta-cell:last-child {
+    border-bottom-right-radius: var(--erp-radius-md, 8px);
 }
 
 .erp-list-page.erp-pagar-page .erp-list-grid-area .fi-ta-row .fi-ta-cell:last-child::after {
@@ -620,7 +712,7 @@
 .erp-pagar-page .fi-ta-text-item,
 .erp-pagar-page .fi-ta-col,
 .erp-pagar-page .fi-ta-col .fi-ta-text {
-    font-size: 0.75rem !important;
+    font-size: calc(0.75rem + 2px) !important;
     line-height: 1.15 !important;
     padding: 0 !important;
     margin: 0 !important;
@@ -694,56 +786,6 @@
     font-size: var(--erp-font-size-xs, 0.75rem);
 }
 
-/* Colunas: 1 Número | 2 Emissão | 3 Doc | 4 Fornecedor | 5 Vencimento | 6–9 valores | 10 Pago em | 11 Saldo */
-.erp-pagar-page .fi-ta-header-cell:nth-child(1),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(1) {
-    width: 4.75rem;
-    max-width: 5rem;
-}
-
-.erp-pagar-page .fi-ta-header-cell:nth-child(2),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(2),
-.erp-pagar-page .fi-ta-header-cell:nth-child(5),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(5),
-.erp-pagar-page .fi-ta-header-cell:nth-child(10),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(10) {
-    width: 5.5rem;
-    max-width: 6rem;
-}
-
-.erp-pagar-page .fi-ta-header-cell:nth-child(3),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(3) {
-    width: 2cm !important;
-    min-width: 2cm;
-    max-width: 2cm;
-}
-
-.erp-pagar-page .fi-ta-header-cell:nth-child(4),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(4) {
-    width: calc(7rem + 4cm);
-    min-width: calc(6.5rem + 3cm);
-    max-width: calc(9rem + 4cm);
-}
-
-.erp-pagar-page .fi-ta-header-cell:nth-child(6),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(6),
-.erp-pagar-page .fi-ta-header-cell:nth-child(7),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(7),
-.erp-pagar-page .fi-ta-header-cell:nth-child(8),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(8),
-.erp-pagar-page .fi-ta-header-cell:nth-child(9),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(9) {
-    width: 5.25rem;
-    max-width: 5.75rem;
-}
-
-.erp-pagar-page .fi-ta-header-cell:nth-child(11),
-.erp-pagar-page .fi-ta-row .fi-ta-cell:nth-child(11) {
-    width: calc(5.25rem - 1cm) !important;
-    min-width: calc(5.25rem - 1cm);
-    max-width: calc(5.75rem - 1cm);
-}
-
 /* â”€â”€ RodapÃ© / totais â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 .erp-pagar-page .erp-pagar__footer {
@@ -778,7 +820,7 @@
 }
 
 .erp-pagar-page .erp-pagar__total-label {
-    font-size: var(--erp-font-size-xs);
+    font-size: calc(var(--erp-font-size-xs) + 2px);
     font-weight: 800;
     line-height: 1;
     color: var(--erp-brand-primary);
@@ -788,7 +830,7 @@
 }
 
 .erp-pagar-page .erp-pagar__total-value {
-    font-size: 0.84rem;
+    font-size: calc(0.84rem + 2px);
     font-weight: 800;
     line-height: 1;
     color: var(--erp-brand-primary-dark);
@@ -809,7 +851,7 @@
 }
 
 .erp-pagar-page .erp-pagar__total-meta {
-    font-size: var(--erp-font-size-xs);
+    font-size: calc(var(--erp-font-size-xs) + 2px);
     font-weight: 700;
     color: #1e3a8a;
     white-space: nowrap;
@@ -971,7 +1013,7 @@
 }
 
 .erp-pagar-page .erp-pagar-actions__label {
-    font-size: 0.625rem;
+    font-size: calc(0.625rem + 2px);
     font-weight: 700;
     line-height: 1.1;
 }
@@ -1507,6 +1549,227 @@
     min-height: 0;
     overflow: auto;
     padding: 0.85rem 0.9rem;
+}
+
+.erp-pagar-page .erp-pagar__eye-btn {
+    position: relative;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.35rem;
+    height: 1.15rem;
+    padding: 0;
+    border: 1px solid var(--erp-border-light, #c7d5e8);
+    border-radius: 4px;
+    background: var(--erp-bg-panel, #fff);
+    color: var(--erp-brand-primary, #1e5a9e);
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.erp-pagar-page .erp-pagar__eye-icon {
+    width: calc(0.9rem + 1mm);
+    height: calc(0.9rem + 1mm);
+    display: block;
+}
+
+.erp-pagar-page .erp-pagar__eye-btn:hover {
+    background: var(--erp-row-hover, #e8f2ff);
+    border-color: var(--erp-brand-primary, #1e5a9e);
+}
+
+.erp-pagar-page .erp-pagar__eye-btn:focus-visible {
+    outline: 2px solid var(--erp-brand-primary, #1e5a9e);
+    outline-offset: 1px;
+}
+
+.erp-pagar-page .fi-ta-row.erp-row-selected .erp-pagar__eye-btn {
+    background: #fff;
+    border-color: #1e3a8a;
+    color: #1e3a8a;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__window {
+    width: min(calc(76rem + 2cm), calc(100vw - 1rem));
+    height: min(calc(92vh + 2cm), calc(100vh - 1rem));
+    max-height: calc(100vh - 1rem);
+}
+
+.erp-pagar-page .erp-pagar-view-modal__body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.55rem 0.65rem 0.75rem;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.45rem 0.55rem;
+    border: 1px solid var(--erp-border-light, #d4e0ef);
+    border-radius: 6px;
+    background: #fff;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__section--resumo {
+    gap: 0.28rem;
+    padding: 0.38rem 0.6rem 0.42rem;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__section-title {
+    margin: 0;
+    font-size: 0.68rem;
+    font-weight: 800;
+    color: #1e5a9e;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__section--resumo .erp-pagar-view-modal__fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0;
+    min-width: 0;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__section--resumo .erp-pagar-view-modal__field {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.32rem;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 0.7rem;
+    border-left: 1px solid #d5e0ec;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__section--resumo .erp-pagar-view-modal__field:first-child {
+    padding-left: 0;
+    border-left: 0;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__field--wide {
+    flex: 1 1 14rem;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__section--resumo .erp-pagar-view-modal__label {
+    flex: 0 0 auto;
+    font-size: 0.62rem;
+    font-weight: 700;
+    color: #6b7c90;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__section--resumo .erp-pagar-view-modal__value {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: #1a2332;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__value--valor {
+    color: #0f3460;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__value--pago {
+    color: #166534;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__value--saldo {
+    color: #1e5a9e;
+    font-weight: 800;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__grid-wrap {
+    width: 100%;
+    border: 1px solid var(--erp-border-light, #d4e0ef);
+    border-radius: 6px;
+    overflow: auto;
+    background: #fff;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__grid {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__grid th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 0.28rem 0.35rem;
+    text-align: left;
+    font-weight: 700;
+    color: #fff;
+    background: linear-gradient(180deg, #1e5a9e 0%, #0f3460 100%);
+    border-right: 1px solid rgb(255 255 255 / 25%);
+    white-space: nowrap;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__grid td {
+    padding: 0.18rem 0.35rem;
+    border-right: 1px solid #b8c8d8;
+    border-bottom: 1px solid var(--erp-border-light, #d4e0ef);
+    vertical-align: middle;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__grid tbody tr:nth-child(even) td {
+    background: #f8fafc;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__row--atual td {
+    background: #dbeafe !important;
+    font-weight: 700;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__num {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__center {
+    text-align: center;
+    white-space: nowrap;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__empty {
+    padding: 1rem;
+    text-align: center;
+    color: #64748b;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__footer {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0.4rem 0.65rem;
+    background: linear-gradient(180deg, #1e5a9e 0%, #164a85 100%);
+    border-top: 1px solid #0f3460;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__fechar {
+    border: 1px solid #f87171;
+    border-radius: 6px;
+    padding: 0.32rem 0.95rem;
+    background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
+    color: #fff;
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.erp-pagar-page .erp-pagar-view-modal__fechar:hover {
+    background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%);
 }
 
 @media (max-width: 640px) {
@@ -2212,10 +2475,23 @@
     text-align: left;
 }
 
+.erp-pagar-page .erp-pagar-form-modal__preview-scroll {
+    max-height: 9.5rem;
+    overflow: auto;
+}
+
 .erp-pagar-page .erp-pagar-form-modal__preview-table th:nth-child(1),
 .erp-pagar-page .erp-pagar-form-modal__preview-table td:nth-child(1) {
-    width: 2.2rem;
+    width: 4.2rem;
     text-align: center;
+    font-weight: 700;
+}
+
+.erp-pagar-page .erp-pagar-form-modal__preview-erro {
+    padding: 0.28rem 0.5rem;
+    font-size: 0.7rem;
+    font-weight: 650;
+    color: #b91c1c;
 }
 
 .erp-pagar-page .erp-pagar-form-modal__preview-table td .erp-pagar-form-modal__input {

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <title>Relatório de Contas a Receber</title>
     <style>
-        @page { margin: 5mm; size: A4 landscape; }
+        @page { margin: 7mm 6mm 10mm 6mm; size: A4 landscape; }
         body { margin: 0; }
     </style>
 </head>

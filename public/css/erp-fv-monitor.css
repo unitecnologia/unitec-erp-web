@@ -311,6 +311,99 @@
     color: var(--erp-text-muted, #64748b);
 }
 
+.erp-fv-mon__combo--cliente {
+    z-index: 40;
+}
+
+.erp-fv-monitor-page .erp-fv-mon-cliente-lookup:empty {
+    display: none;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup {
+    position: absolute;
+    top: calc(100% + 2px);
+    left: 0;
+    z-index: 50;
+    min-width: 100%;
+    width: max(100%, 38rem);
+    max-width: min(46rem, calc(100vw - 1.5rem));
+    max-height: 14rem;
+    overflow: auto;
+    border: 1px solid #8ea8c8;
+    background: #fff;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup--empty {
+    padding: 0.35rem 0.5rem;
+    font-size: 0.75rem;
+    color: var(--erp-text-muted, #64748b);
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__todos {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 0.22rem 0.4rem;
+    font-size: 0.75rem;
+    font-weight: 700;
+    background: #fff;
+    border: none;
+    border-bottom: 1px solid #d8e2ef;
+    cursor: pointer;
+    color: #0f172a;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__todos.is-active,
+.erp-fv-monitor-page .erp-cliente-filter-lookup__todos:hover {
+    background: #1e3a8a;
+    color: #fff;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.75rem;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__table th,
+.erp-fv-monitor-page .erp-cliente-filter-lookup__table td {
+    padding: 0.22rem 0.4rem;
+    text-align: left;
+    border-bottom: 1px solid #d8e2ef;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__table td {
+    color: #000;
+    font-weight: 600;
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__table th {
+    background: #0f3460;
+    color: #fff;
+    font-weight: 700;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__row {
+    cursor: pointer;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__row:hover {
+    background: var(--erp-row-hover, #e8f2ff);
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__row--active {
+    background: #1e3a8a !important;
+}
+
+.erp-fv-monitor-page .erp-cliente-filter-lookup__row--active td {
+    color: #fff !important;
+    font-weight: 800;
+}
+
 .erp-fv-mon__combo--select {
     flex: 0 0 7.5rem;
     width: 7.5rem;
@@ -2457,4 +2550,111 @@
 
 .erp-fv-monitor-page .erp-fv-mon-clonar-aviso__btn--nao:hover {
     background: #fff7ed;
+}
+
+.erp-fv-monitor-page .fi-ta-table thead th[data-erp-fv-mon-col],
+.erp-fv-monitor-page .fi-ta-table thead th:has([data-erp-fv-mon-col]) {
+    cursor: context-menu;
+}
+
+.erp-fv-monitor-page .fi-ta-table .erp-fv-mon-col-hidden {
+    display: none !important;
+}
+
+.erp-fv-monitor-page .fi-ta-cell-cliente .erp-fv-mon-cliente {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 700;
+}
+
+.erp-fv-monitor-page .fi-ta-header-cell.erp-fv-mon-cli-extra,
+.erp-fv-monitor-page .fi-ta-cell.erp-fv-mon-cli-extra {
+    max-width: 14rem;
+    overflow: hidden;
+}
+
+.erp-fv-monitor-page .fi-ta-cell.erp-fv-mon-cli-extra .fi-ta-col,
+.erp-fv-monitor-page .fi-ta-cell.erp-fv-mon-cli-extra .fi-ta-text,
+.erp-fv-monitor-page .fi-ta-cell.erp-fv-mon-cli-extra .fi-ta-text-item {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.erp-fv-mon__col-menu {
+    position: fixed;
+    z-index: 100060;
+    min-width: 11.5rem;
+    padding: 0.2rem 0;
+    border: 1px solid #8aa0bb;
+    border-radius: 4px;
+    background: #fff;
+}
+
+.erp-fv-mon__col-menu[hidden] {
+    display: none;
+}
+
+.erp-fv-mon__col-menu button {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0.32rem 0.7rem;
+    border: 0;
+    background: transparent;
+    color: #0f2744;
+    font: inherit;
+    font-size: 0.78rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.erp-fv-mon__col-menu button:hover,
+.erp-fv-mon__col-menu button.is-active {
+    background: #e8f1fb;
+    color: #0f3460;
+}
+
+.erp-fv-mon__col-menu button.is-active {
+    font-weight: 700;
+}
+
+.erp-fv-mon__col-menu [data-erp-fv-mon-cli-panel]:not([hidden]) + [data-erp-fv-mon-col-hide] {
+    border-top: 1px solid #d5e0ee;
+    margin-top: 0.15rem;
+    padding-top: 0.38rem;
+}
+
+.erp-fv-mon__col-menu-title {
+    padding: 0.28rem 0.7rem 0.12rem;
+    color: #4b6280;
+    font-size: 0.72rem;
+    font-weight: 700;
+}
+
+.erp-fv-mon__col-menu [data-erp-fv-mon-col-add-panel]:not([hidden]) {
+    border-top: 1px solid #d5e0ee;
+    margin-top: 0.15rem;
+    padding-top: 0.12rem;
+}
+
+.erp-fv-mon__col-menu [data-erp-fv-mon-col-restore-list]:not(:empty) {
+    border-top: 1px solid #d5e0ee;
+    margin-top: 0.15rem;
+    padding-top: 0.15rem;
+}
+
+.erp-fv-mon__col-menu [data-erp-fv-mon-col-restore-default] {
+    border-top: 1px solid #d5e0ee;
+    margin-top: 0.15rem;
+    padding-top: 0.38rem;
+}
+
+.erp-fv-mon__col-menu [hidden] {
+    display: none;
 }

@@ -215,12 +215,13 @@ final class ProductEstoqueSaldoService
         ?int $estoqueId = null,
         ?Empresa $empresa = null,
         ?EstoqueMovimentacaoContext $movimentacao = null,
+        ?float $pisoSaldoDeposito = null,
     ): void {
         if ($quantidade == 0.0) {
             return;
         }
 
-        $this->ajustar($productId, -$quantidade, $estoqueId, $empresa, $movimentacao);
+        $this->ajustar($productId, -$quantidade, $estoqueId, $empresa, $movimentacao, $pisoSaldoDeposito);
     }
 
     /**
@@ -246,23 +247,34 @@ final class ProductEstoqueSaldoService
         ?int $estoqueId,
         ?Empresa $empresa = null,
         ?EstoqueMovimentacaoContext $movimentacao = null,
+        ?float $pisoSaldoDeposito = null,
     ): void {
-        DB::transaction(function () use ($productId, $delta, $estoqueId, $empresa, $movimentacao): void {
+        DB::transaction(function () use ($productId, $delta, $estoqueId, $empresa, $movimentacao, $pisoSaldoDeposito): void {
             $product = Product::query()->whereKey($productId)->lockForUpdate()->first();
 
             if ($product === null) {
                 return;
             }
 
-            if ($delta < 0 && EstoqueNegativoPolicy::ativo($empresa)) {
+            if ($delta < 0 && ($pisoSaldoDeposito !== null || EstoqueNegativoPolicy::ativo($empresa))) {
                 $saida = abs($delta);
                 $saldoDeposit = null;
 
                 if ($estoqueId !== null && $this->tabelaDisponivel()) {
                     $this->materializarNaoDistribuido($productId, $estoqueId, $product);
                     $saldoDeposit = $this->fisico($productId, $estoqueId);
+                    $piso = $pisoSaldoDeposito ?? 0.0;
 
-                    if ($saldoDeposit < $saida) {
+                    if ($pisoSaldoDeposito !== null) {
+                        if (($saldoDeposit - $saida) < ($piso - 0.0005)) {
+                            throw new \RuntimeException(
+                                'Estoque insuficiente para '.trim((string) ($product->descricao ?? $product->codigo ?? 'produto'))
+                                .' (saldo: '.number_format($saldoDeposit, 3, ',', '.')
+                                .', saída: '.number_format($saida, 3, ',', '.')
+                                .', piso: '.number_format($piso, 3, ',', '.').').'
+                            );
+                        }
+                    } elseif ($saldoDeposit < $saida) {
                         throw new \RuntimeException(
                             'Estoque insuficiente para '.trim((string) ($product->descricao ?? $product->codigo ?? 'produto'))
                             .' (saldo: '.number_format($saldoDeposit, 3, ',', '.')
@@ -272,15 +284,17 @@ final class ProductEstoqueSaldoService
                     }
                 }
 
-                $saldoGlobal = (float) $product->estoque;
+                if ($pisoSaldoDeposito === null) {
+                    $saldoGlobal = (float) $product->estoque;
 
-                if ($saldoGlobal < $saida) {
-                    throw new \RuntimeException(
-                        'Estoque insuficiente para '.trim((string) ($product->descricao ?? $product->codigo ?? 'produto'))
-                        .' (saldo: '.number_format($saldoGlobal, 3, ',', '.')
-                        .', saída: '.number_format($saida, 3, ',', '.').').'
-                        .' Bloqueio de estoque negativo está ativo.'
-                    );
+                    if ($saldoGlobal < $saida) {
+                        throw new \RuntimeException(
+                            'Estoque insuficiente para '.trim((string) ($product->descricao ?? $product->codigo ?? 'produto'))
+                            .' (saldo: '.number_format($saldoGlobal, 3, ',', '.')
+                            .', saída: '.number_format($saida, 3, ',', '.').').'
+                            .' Bloqueio de estoque negativo está ativo.'
+                        );
+                    }
                 }
             }
 

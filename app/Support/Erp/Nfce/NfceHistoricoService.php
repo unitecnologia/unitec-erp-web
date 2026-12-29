@@ -16,19 +16,96 @@ final class NfceHistoricoService
      */
     public function montar(int $nfceId): ?array
     {
-        $nfce = PdvVendaNfce::query()
+        $nfce = NfceEmpresaEscopo::aplicar(
+            PdvVendaNfce::query()->select([
+                'id',
+                'pdv_venda_id',
+                'empresa_id',
+                'operacao',
+                'modelo',
+                'serie',
+                'numero',
+                'chave',
+                'protocolo',
+                'status',
+                'ambiente',
+                'simulada',
+                'motivo_rejeicao',
+                'motivo_contingencia',
+                'autorizada_em',
+            ]),
+            NfceEmpresaEscopo::empresaIdAtiva(),
+        )
             ->with([
-                'pdvVenda.itens.product',
-                'pdvVenda.pagamentos',
-                'pdvVenda.person',
-                'pdvVenda.vendedor',
-                'pdvVenda.venda',
-                'pdvVenda.sessao.terminal',
-                'pdvVenda.sessao.caixaConta',
-                'pdvVenda.user',
-                'empresa',
+                'pdvVenda' => static fn ($q) => $q->select([
+                    'id',
+                    'pdv_caixa_sessao_id',
+                    'user_id',
+                    'vendedor_id',
+                    'venda_id',
+                    'person_id',
+                    'fechado_em',
+                    'cpf_nota',
+                    'nome_nota',
+                    'subtotal',
+                    'acrescimo',
+                    'desconto',
+                    'numero',
+                    'vendedor_nome',
+                    'forma_pagamento',
+                    'observacoes',
+                    'total',
+                ]),
+                'pdvVenda.itens' => static fn ($q) => $q->select([
+                    'id',
+                    'pdv_venda_id',
+                    'product_id',
+                    'codigo',
+                    'descricao',
+                    'unidade',
+                    'quantidade',
+                    'preco_unitario',
+                    'desconto',
+                    'total',
+                ]),
+                'pdvVenda.itens.product' => static fn ($q) => $q->select(['id', 'codigo', 'descricao', 'ncm']),
+                'pdvVenda.pagamentos' => static fn ($q) => $q->select([
+                    'id',
+                    'pdv_venda_id',
+                    'forma',
+                    'valor',
+                    'cartao_nsu',
+                    'cartao_autorizacao',
+                    'cartao_maquininha',
+                    'cartao_bandeira',
+                    'cartao_parcela',
+                ]),
+                'pdvVenda.person' => static fn ($q) => $q->select([
+                    'id',
+                    'codigo',
+                    'nome_razao',
+                    'apelido_fantasia',
+                    'cpf_cnpj',
+                    'rg_ie',
+                    'endereco',
+                    'numero',
+                    'complemento',
+                    'bairro',
+                    'cidade_nome',
+                    'uf',
+                    'cep',
+                    'celular1',
+                    'celular2',
+                ]),
+                'pdvVenda.vendedor' => static fn ($q) => $q->select(['id', 'nome']),
+                'pdvVenda.venda' => static fn ($q) => $q->select(['id', 'numero']),
+                'pdvVenda.sessao' => static fn ($q) => $q->select(['id', 'terminal_id', 'empresa_id', 'caixa_conta_id']),
+                'pdvVenda.sessao.terminal' => static fn ($q) => $q->select(['id', 'nome']),
+                'pdvVenda.sessao.caixaConta' => static fn ($q) => $q->select(['id', 'nome']),
+                'empresa' => static fn ($q) => $q->select(['id', 'nome', 'razao_social']),
             ])
-            ->find($nfceId);
+            ->whereKey($nfceId)
+            ->first();
 
         if (! $nfce) {
             return null;
@@ -41,6 +118,7 @@ final class NfceHistoricoService
         $clienteNome = $this->clienteNome($nfce);
         $statusLabel = $this->statusLabel($nfce);
         $statusCodigo = $this->statusCodigoCss($nfce);
+        $davMap = NfceListDavNumero::aquecer([$nfce]);
 
         return [
             'titulo' => 'NFC-e nº '.$numero.' — '.$clienteNome,
@@ -64,7 +142,7 @@ final class NfceHistoricoService
                 'caixa' => $this->caixaLabel($nfce),
                 'vendedor' => $this->vendedorLabel($venda),
                 'pedido' => $this->pedidoLabel($venda),
-                'dav' => NfceListDavNumero::texto($nfce),
+                'dav' => NfceListDavNumero::texto($nfce, $davMap),
                 'forma_pgto' => (string) ($venda?->forma_pagamento ?: '—'),
                 'total' => ErpMoney::formatBr((float) ($venda?->total ?? 0)),
                 'chave' => filled($nfce->chave) ? (string) $nfce->chave : '—',

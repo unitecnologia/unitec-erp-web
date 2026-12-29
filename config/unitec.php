@@ -2,7 +2,7 @@
 
 return [
     'app_name' => 'UNI SISTEMAS 3.0',
-    'versao' => '6.4.1.303',
+    'versao' => '6.4.1.304',
     'licenca' => env('UNITEC_LICENCA_LOCAL', ''),
 
     /*

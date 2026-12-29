@@ -3305,6 +3305,10 @@ trait ManagesPdvVenda
             return;
         }
 
+        if ($this->bloquearOperacaoPdvComNfe55Indefinida('cancelar')) {
+            return;
+        }
+
         $this->pdvConfirmCancelarVenda = true;
         $this->dispatch('erp-pdv-cancelar-venda-opened');
     }
@@ -3323,7 +3327,25 @@ trait ManagesPdvVenda
         }
 
         $this->pdvConfirmCancelarVenda = false;
+
+        if ($this->bloquearOperacaoPdvComNfe55Indefinida('cancelar')) {
+            $this->dispatch('erp-pdv-focus-search');
+
+            return;
+        }
+
         $this->descartarVendaPdvAguardandoNfe55();
+
+        if ($this->vendaPdvAguardandoNfe55Atual() !== null) {
+            $this->notifyPdvError(
+                'Não é possível cancelar esta venda.',
+                'A NF-e ainda tem situação fiscal indefinida. Regularize a nota antes de cancelar o cupom.',
+            );
+            $this->dispatch('erp-pdv-focus-search');
+
+            return;
+        }
+
         $this->registrarItensCanceladosCupom($this->cupomItens);
         $this->zerarItensMesaAtual();
         // Venda recuperada da espera: F6 descarta o registro (não devolve à lista).
@@ -3869,6 +3891,25 @@ trait ManagesPdvVenda
     protected function executarFinalizarComOperacao(string $operacao, bool $imprimir): void
     {
         $operacao = $this->resolverOperacaoFinalizarPdv($operacao);
+
+        if (! PdvFinalizarOperacao::isNfe55($operacao)
+            && $this->bloquearOperacaoPdvComNfe55Indefinida('emitir')) {
+            return;
+        }
+
+        if (! PdvFinalizarOperacao::isNfe55($operacao)
+            && $this->vendaPdvAguardandoNfe55Atual() !== null) {
+            $this->descartarVendaPdvAguardandoNfe55();
+
+            if ($this->vendaPdvAguardandoNfe55Atual() !== null) {
+                $this->notifyPdvError(
+                    'Não é possível emitir outro documento desta venda.',
+                    'A NF-e ainda tem situação fiscal indefinida ou já foi autorizada. Regularize a nota antes de continuar.',
+                );
+
+                return;
+            }
+        }
 
         if (PdvFinalizarOperacao::isNfe55($operacao)) {
             $this->executarFinalizarVendaNfe55();
@@ -5098,6 +5139,24 @@ trait ManagesPdvVenda
         $this->restaurarSnapshotFinalizarNfe55();
         $this->nfe55PreservarFinalizar = true;
 
+        $vendaPendente = PdvVenda::query()->find($pdvVendaId);
+
+        if (PdvNfeModelo55::vendaAguardandoNfe55($vendaPendente)) {
+            Notification::make()
+                ->title('Situação fiscal da NF-e indefinida.')
+                ->body('A pendência foi preservada. Não cancele o cupom nem emita outra NF-e desta venda até a SEFAZ confirmar a situação.')
+                ->warning()
+                ->persistent()
+                ->send();
+
+            $this->dispatch('erp-pdv-focus-search');
+            $this->dispatch('erp-pdv-caixa-opened');
+
+            return;
+        }
+
+        $this->limparSnapshotFinalizarNfe55();
+
         Notification::make()
             ->title('NF-e não transmitida.')
             ->body('O rascunho foi descartado. A venda e os pagamentos permanecem no PDV para continuar ou cancelar.')
@@ -5124,7 +5183,36 @@ trait ManagesPdvVenda
             return true;
         }
 
+        if (PdvNfeModelo55::situacaoFiscalIndefinida($nfe)) {
+            $this->notifyPdvError(
+                'Situação fiscal da NF-e indefinida.',
+                'Não é possível emitir outra NF-e desta venda. A mesma nota será reaberta para regularizar.',
+            );
+            $this->abrirOverlayNfePdv((int) $venda->id);
+
+            return true;
+        }
+
         $this->descartarVendaPdvAguardandoNfe55((int) $venda->id);
+
+        $vendaPendente = PdvVenda::query()->find((int) $venda->id);
+        $nfePendente = $vendaPendente ? PdvNfeModelo55::nfeAtivaDaVendaPdv($vendaPendente) : null;
+
+        if ($nfePendente && in_array((string) $nfePendente->status, [Nfe::STATUS_TRANSMITIDA, 'autorizada'], true)) {
+            $this->resolverRetornoNfePdv((int) $venda->id);
+
+            return true;
+        }
+
+        if (PdvNfeModelo55::vendaAguardandoNfe55($vendaPendente)) {
+            $this->notifyPdvError(
+                'Situação fiscal da NF-e indefinida.',
+                'Não é possível emitir outra NF-e desta venda. A mesma nota será reaberta para regularizar.',
+            );
+            $this->abrirOverlayNfePdv((int) $venda->id);
+
+            return true;
+        }
 
         return false;
     }
@@ -5175,9 +5263,14 @@ trait ManagesPdvVenda
                 return;
             }
 
-            if ($resultado === \App\Support\Erp\Nfe\NfePdvRascunhoDescarteService::RESULTADO_AUTORIZADA) {
+            if (in_array($resultado, [
+                \App\Support\Erp\Nfe\NfePdvRascunhoDescarteService::RESULTADO_AUTORIZADA,
+                \App\Support\Erp\Nfe\NfePdvRascunhoDescarteService::RESULTADO_PENDENTE,
+            ], true)) {
                 return;
             }
+        } elseif ($nfe && ! in_array((string) $nfe->status, [Nfe::STATUS_TRANSMITIDA, 'autorizada'], true)) {
+            return;
         }
 
         if (Schema::hasTable('tef_intencoes')) {
@@ -5192,6 +5285,30 @@ trait ManagesPdvVenda
         $venda->pagamentos()->delete();
         $venda->itens()->delete();
         $venda->delete();
+    }
+
+    protected function bloquearOperacaoPdvComNfe55Indefinida(string $operacao): bool
+    {
+        $venda = $this->vendaPdvAguardandoNfe55Atual();
+
+        if ($venda === null) {
+            return false;
+        }
+
+        $nfe = PdvNfeModelo55::nfeAtivaDaVendaPdv($venda);
+
+        if (! PdvNfeModelo55::situacaoFiscalIndefinida($nfe)) {
+            return false;
+        }
+
+        $acao = $operacao === 'cancelar' ? 'cancelar o cupom' : 'emitir outro documento';
+
+        $this->notifyPdvError(
+            'Situação fiscal da NF-e indefinida.',
+            'Não é possível '.$acao.' desta venda enquanto a SEFAZ não confirmar a situação da nota.',
+        );
+
+        return true;
     }
 
     /**

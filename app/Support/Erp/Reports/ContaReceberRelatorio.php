@@ -17,16 +17,21 @@ class ContaReceberRelatorio
             'numero' => 'NÚMERO',
             'emissao' => 'EMISSÃO',
             'vencimento' => 'VENCIMENTO',
+            'recebimento' => 'RECEBIMENTO',
+            'empresa' => 'EMPRESA',
             'cliente' => 'CLIENTE',
             'documento' => 'DOCUMENTO',
             'historico' => 'HISTÓRICO',
             'forma' => 'FORMA',
+            'vendedor' => 'VENDEDOR',
+            'plano_contas' => 'PLANO CONTAS',
             'valor' => 'VALOR',
             'desconto' => 'DESCONTO',
             'juros' => 'JUROS',
             'multa' => 'MULTA',
-            'valor_recebido' => 'VALOR RECEBIDO',
+            'valor_recebido' => 'RECEBIDO',
             'saldo' => 'SALDO',
+            'valor_corrigido' => 'VLR. CORRIGIDO',
             'situacao' => 'SITUAÇÃO',
         ];
     }
@@ -36,7 +41,21 @@ class ContaReceberRelatorio
      */
     public static function defaultColumns(): array
     {
-        return array_keys(static::columnDefinitions());
+        return [
+            'numero',
+            'emissao',
+            'vencimento',
+            'cliente',
+            'documento',
+            'forma',
+            'valor',
+            'juros',
+            'multa',
+            'valor_recebido',
+            'saldo',
+            'valor_corrigido',
+            'situacao',
+        ];
     }
 
     /**
@@ -54,7 +73,7 @@ class ContaReceberRelatorio
         $columns = [];
 
         foreach ($requested as $column) {
-            if (in_array($column, $allowed, true)) {
+            if (in_array($column, $allowed, true) && ! in_array($column, $columns, true)) {
                 $columns[] = $column;
             }
         }
@@ -80,44 +99,54 @@ class ContaReceberRelatorio
      */
     public static function formaFiltroLabels(): array
     {
+        return ['todos' => 'Todos'] + ContaReceber::formaLabels();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function agruparLabels(): array
+    {
         return [
-            'todos' => 'Todos',
-            ContaReceber::FORMA_CARTEIRA => 'Carteira',
-            ContaReceber::FORMA_CHEQUE => 'Cheques',
-            ContaReceber::FORMA_CARTAO => 'Cartão',
-            ContaReceber::FORMA_BOLETO => 'Boleto',
+            'nenhum' => 'Sem agrupamento',
+            'cliente' => 'Cliente',
+            'vencimento' => 'Vencimento',
+            'empresa' => 'Empresa',
+            'forma' => 'Forma de pagamento',
         ];
     }
 
-    public static function cellValue(ContaReceber $conta, string $column): string
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    public static function cellValue(array $row, string $column): string
     {
-        return match ($column) {
-            'numero' => static::formatNumero($conta->numero),
-            'emissao' => static::formatDate($conta->emissao),
-            'vencimento' => static::formatDate($conta->vencimento),
-            'cliente' => mb_strtoupper((string) ($conta->cliente?->nome_razao ?? ''), 'UTF-8'),
-            'documento' => (string) ($conta->documento ?? ''),
-            'historico' => mb_strtoupper((string) ($conta->historico ?? ''), 'UTF-8'),
-            'forma' => ContaReceber::formaLabels()[(string) $conta->forma] ?? mb_strtoupper((string) $conta->forma, 'UTF-8'),
-            'valor' => static::formatMoney((float) $conta->valor),
-            'desconto' => static::formatMoney((float) $conta->desconto),
-            'juros' => static::formatMoney((float) $conta->juros),
-            'multa' => static::formatMoney((float) $conta->multa),
-            'valor_recebido' => static::formatMoney((float) $conta->valor_recebido),
-            'saldo' => static::formatMoney((float) $conta->saldo),
-            'situacao' => static::situacaoTitulo($conta),
-            default => '',
-        };
+        if (static::isNumericColumn($column)) {
+            return static::formatMoney((float) ($row[$column] ?? 0));
+        }
+
+        return (string) ($row[$column] ?? '');
     }
 
     public static function situacaoTitulo(ContaReceber $conta): string
     {
-        if ((float) $conta->saldo <= 0) {
+        return static::situacaoFromValores(
+            (float) $conta->saldo,
+            $conta->vencimento,
+            ErpTimezone::toLocal()->startOfDay(),
+        );
+    }
+
+    public static function situacaoFromValores(float $saldo, mixed $vencimento, mixed $hoje = null): string
+    {
+        if ($saldo <= 0) {
             return 'RECEBIDA';
         }
 
-        $hoje = ErpTimezone::toLocal()->startOfDay();
-        $venc = $conta->vencimento ? ErpTimezone::toLocal($conta->vencimento)->startOfDay() : null;
+        $hoje = $hoje instanceof \DateTimeInterface
+            ? Carbon::parse($hoje)->startOfDay()
+            : ErpTimezone::toLocal()->startOfDay();
+        $venc = $vencimento ? ErpTimezone::toLocal($vencimento)->startOfDay() : null;
 
         if ($venc && $venc->lt($hoje)) {
             return 'ATRASADA';
@@ -159,31 +188,42 @@ class ContaReceberRelatorio
 
     public static function isNumericColumn(string $column): bool
     {
-        return in_array($column, ['valor', 'desconto', 'juros', 'multa', 'valor_recebido', 'saldo'], true);
+        return in_array($column, [
+            'valor',
+            'desconto',
+            'juros',
+            'multa',
+            'valor_recebido',
+            'saldo',
+            'valor_corrigido',
+        ], true);
     }
 
     /**
-     * Peso relativo da coluna no papel. A largura final é a fatia entre as colunas visíveis.
-     *
      * @param  list<string>  $visible
      */
     public static function columnWidthPercent(string $column, array $visible): string
     {
         $weights = [
             'numero' => 6,
-            'emissao' => 12,
-            'vencimento' => 13,
-            'cliente' => 34,
-            'documento' => 16,
-            'historico' => 16,
-            'forma' => 10,
-            'valor' => 12,
-            'desconto' => 11,
-            'juros' => 10,
-            'multa' => 9,
-            'valor_recebido' => 13,
-            'saldo' => 12,
-            'situacao' => 12,
+            'emissao' => 9,
+            'vencimento' => 9,
+            'recebimento' => 9,
+            'empresa' => 12,
+            'cliente' => 22,
+            'documento' => 12,
+            'historico' => 14,
+            'forma' => 9,
+            'vendedor' => 11,
+            'plano_contas' => 12,
+            'valor' => 9,
+            'desconto' => 8,
+            'juros' => 8,
+            'multa' => 8,
+            'valor_recebido' => 9,
+            'saldo' => 9,
+            'valor_corrigido' => 10,
+            'situacao' => 9,
         ];
 
         $sum = 0;
@@ -196,5 +236,20 @@ class ContaReceberRelatorio
         $percent = $sum > 0 ? ($weight / $sum) * 100 : 0;
 
         return number_format($percent, 2, '.', '').'%';
+    }
+
+    /**
+     * @param  array<string, float|int>  $totals
+     */
+    public static function totalsLabel(array $totals, string $prefix): string
+    {
+        return $prefix
+            .'  QTD '.((int) ($totals['qtd'] ?? 0))
+            .'  VALOR '.static::formatMoney((float) ($totals['valor'] ?? 0))
+            .'  RECEBIDO '.static::formatMoney((float) ($totals['recebido'] ?? 0))
+            .'  SALDO '.static::formatMoney((float) ($totals['saldo'] ?? 0))
+            .'  JUROS '.static::formatMoney((float) ($totals['juros'] ?? 0))
+            .'  MULTA '.static::formatMoney((float) ($totals['multa'] ?? 0))
+            .'  CORRIGIDO '.static::formatMoney((float) ($totals['valor_corrigido'] ?? 0));
     }
 }

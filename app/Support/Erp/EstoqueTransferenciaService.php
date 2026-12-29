@@ -7,8 +7,10 @@ use App\Models\Estoque;
 use App\Models\EstoqueMovimentacao;
 use App\Models\EstoqueTransferencia;
 use App\Models\EstoqueTransferenciaItem;
+use App\Models\PlanoConta;
 use App\Models\Product;
 use App\Models\ProductEstoqueSaldo;
+use App\Models\RhFuncionario;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -42,7 +44,10 @@ final class EstoqueTransferenciaService
      *     idempotencia_token?: string|null,
      *     transferencia_id?: int|null,
      *     usuario_id?: int|null,
-     *     itens: list<array{product_id: int, qtd: float|int|string}>
+     *     tipo_preco?: string|null,
+     *     funcionario_id?: int|null,
+     *     plano_conta_id?: int|null,
+     *     itens: list<array{product_id: int, qtd: float|int|string, valor_unitario?: float|int|string|null}>
      * }  $payload
      */
     public function confirmar(array $payload): EstoqueTransferencia
@@ -102,16 +107,31 @@ final class EstoqueTransferenciaService
 
             [$empresa, $origem, $destino] = $this->validarDepositosInternos($empresaId, $origemId, $destinoId);
 
+            $fiscal = $this->avaliarFluxoFiscal((int) $empresa->id, (int) $empresa->id);
+            if ($fiscal['exige_nfe']) {
+                throw new EstoqueTransferenciaException(
+                    'Fluxo fiscal de transferência ainda não validado. A NF-e não é emitida automaticamente.'
+                );
+            }
+
             if ($itens === []) {
                 throw new EstoqueTransferenciaException('Inclua ao menos um produto na transferência.');
             }
 
-            $data = trim((string) ($payload['data'] ?? ''));
-            if ($data === '') {
-                $data = now('America/Sao_Paulo')->toDateString();
+            // Número, data e situação são controlados pelo sistema.
+            $data = now('America/Sao_Paulo')->toDateString();
+            if ($transferencia !== null && $transferencia->data !== null) {
+                $data = $transferencia->data->toDateString();
             }
 
             $observacoes = $this->trimObs($payload['observacoes'] ?? null);
+            $tipoPreco = EstoqueTransferenciaPreco::normalizar($payload['tipo_preco'] ?? null);
+            $temPrecoHdr = Schema::hasColumn('estoque_transferencias', 'tipo_preco');
+            $temPrecoItem = Schema::hasColumn('estoque_transferencia_itens', 'valor_unitario');
+            $funcionarioId = $this->funcionarioValido((int) ($payload['funcionario_id'] ?? 0), (int) $empresa->id);
+            $planoContaId = $this->planoContaValido((int) ($payload['plano_conta_id'] ?? 0));
+            $temFuncionario = Schema::hasColumn('estoque_transferencias', 'funcionario_id');
+            $temPlano = Schema::hasColumn('estoque_transferencias', 'plano_conta_id');
 
             if ($transferencia === null) {
                 $transferencia = EstoqueTransferencia::query()->create([
@@ -126,6 +146,9 @@ final class EstoqueTransferenciaService
                     'observacoes' => $observacoes,
                     'usuario_id' => $usuarioId > 0 ? $usuarioId : null,
                     'idempotencia_token' => $token ?? (string) Str::uuid(),
+                    ...($temPrecoHdr ? ['tipo_preco' => $tipoPreco, 'valor_total' => 0] : []),
+                    ...($temFuncionario ? ['funcionario_id' => $funcionarioId] : []),
+                    ...($temPlano ? ['plano_conta_id' => $planoContaId] : []),
                 ]);
 
                 $transferencia = EstoqueTransferencia::query()
@@ -140,6 +163,9 @@ final class EstoqueTransferenciaService
                     'data' => $data,
                     'observacoes' => $observacoes,
                     'modo' => EstoqueTransferencia::MODO_INTERNA,
+                    ...($temPrecoHdr ? ['tipo_preco' => $tipoPreco] : []),
+                    ...($temFuncionario ? ['funcionario_id' => $funcionarioId] : []),
+                    ...($temPlano ? ['plano_conta_id' => $planoContaId] : []),
                 ]);
                 if ($token !== null && $transferencia->idempotencia_token === null) {
                     $transferencia->idempotencia_token = $token;
@@ -149,6 +175,17 @@ final class EstoqueTransferenciaService
             }
 
             $seq = 0;
+            $valorTotalDoc = 0.0;
+            $precosPorProduto = [];
+            foreach ($payload['itens'] ?? [] as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+                $pid = (int) ($row['product_id'] ?? 0);
+                if ($pid > 0 && array_key_exists('valor_unitario', $row)) {
+                    $precosPorProduto[$pid] = $row['valor_unitario'];
+                }
+            }
 
             foreach ($itens as $linha) {
                 $seq++;
@@ -156,9 +193,16 @@ final class EstoqueTransferenciaService
                 $qtd = round((float) $linha['qtd'], 3);
 
                 $disponivel = $this->compat->assertProdutoTransferivel($productId, (int) $origem->id, $qtd);
-                $product = Product::query()->whereKey($productId)->firstOrFail(['id', 'codigo', 'descricao', 'estoque']);
+                $product = Product::query()->whereKey($productId)->firstOrFail();
 
                 $globalAntes = $this->compat->estoqueGlobal($productId);
+                $unitario = EstoqueTransferenciaPreco::unitario(
+                    $product,
+                    $tipoPreco,
+                    $precosPorProduto[$productId] ?? null,
+                );
+                $totalItem = EstoqueTransferenciaPreco::total($qtd, $unitario);
+                $valorTotalDoc = round($valorTotalDoc + $totalItem, 2);
 
                 EstoqueTransferenciaItem::query()->create([
                     'estoque_transferencia_id' => (int) $transferencia->id,
@@ -168,6 +212,7 @@ final class EstoqueTransferenciaService
                     'produto_descricao' => (string) ($product->descricao ?? ''),
                     'qtd' => $qtd,
                     'qtd_disponivel_origem' => $disponivel,
+                    ...($temPrecoItem ? ['valor_unitario' => $unitario, 'valor_total' => $totalItem] : []),
                 ]);
 
                 $origemNumero = (string) $transferencia->numero;
@@ -225,10 +270,90 @@ final class EstoqueTransferenciaService
             $transferencia->situacao = EstoqueTransferencia::SITUACAO_CONFIRMADA;
             $transferencia->confirmado_em = now();
             $transferencia->confirmado_por = $usuarioId > 0 ? $usuarioId : null;
+            if ($temPrecoHdr) {
+                $transferencia->tipo_preco = $tipoPreco;
+                $transferencia->valor_total = $valorTotalDoc;
+            }
+            if ($temFuncionario) {
+                $transferencia->funcionario_id = $funcionarioId;
+            }
+            if ($temPlano) {
+                $transferencia->plano_conta_id = $planoContaId;
+            }
+            // Confirmação interna não é aceite de recebimento e não gera financeiro.
             $transferencia->save();
 
             return $transferencia->load('itens');
         });
+    }
+
+    /**
+     * Aceite efetivo de recebimento. Não usar na confirmação interna.
+     */
+    public function registrarAceite(int $transferenciaId, ?int $usuarioId = null): EstoqueTransferencia
+    {
+        return DB::transaction(function () use ($transferenciaId, $usuarioId): EstoqueTransferencia {
+            $transf = EstoqueTransferencia::query()->whereKey($transferenciaId)->lockForUpdate()->first();
+            if ($transf === null) {
+                throw new EstoqueTransferenciaException('Transferência não encontrada.');
+            }
+
+            $situacao = (string) $transf->situacao;
+            if (! in_array($situacao, [
+                EstoqueTransferencia::SITUACAO_EM_TRANSITO,
+                EstoqueTransferencia::SITUACAO_AGUARDANDO_RECEBIMENTO,
+            ], true)) {
+                throw new EstoqueTransferenciaException('Só há aceite quando a mercadoria está em trânsito ou aguardando recebimento.');
+            }
+
+            if (! Schema::hasColumn('estoque_transferencias', 'aceite_por')) {
+                throw new EstoqueTransferenciaException('Aceite ainda não disponível neste banco.');
+            }
+
+            $uid = (int) ($usuarioId ?? Auth::id() ?? 0);
+            if ($uid <= 0) {
+                throw new EstoqueTransferenciaException('Usuário de aceite não identificado.');
+            }
+
+            $transf->aceite_por = $uid;
+            $transf->aceite_em = now();
+            $transf->recebido_em = now();
+            $transf->situacao = EstoqueTransferencia::SITUACAO_CONFIRMADA;
+            $transf->save();
+
+            return $transf;
+        });
+    }
+
+    /**
+     * Transferência interna (mesmo CNPJ) não exige NF-e. Entre CNPJs permanece bloqueada até o fluxo fiscal.
+     *
+     * @return array{modo: string, exige_nfe: bool, pode_emitir: bool, rotulo: string}
+     */
+    public function avaliarFluxoFiscal(int $empresaOrigemId, int $empresaDestinoId): array
+    {
+        $origem = Empresa::query()->whereKey($empresaOrigemId)->first(['id', 'cnpj']);
+        $destino = Empresa::query()->whereKey($empresaDestinoId)->first(['id', 'cnpj']);
+        $cnpjOrigem = preg_replace('/\D+/', '', (string) ($origem->cnpj ?? '')) ?? '';
+        $cnpjDestino = preg_replace('/\D+/', '', (string) ($destino->cnpj ?? '')) ?? '';
+        $mesmoCnpj = $empresaOrigemId === $empresaDestinoId
+            || ($cnpjOrigem !== '' && $cnpjOrigem === $cnpjDestino);
+
+        if ($mesmoCnpj) {
+            return [
+                'modo' => EstoqueTransferencia::MODO_INTERNA,
+                'exige_nfe' => false,
+                'pode_emitir' => false,
+                'rotulo' => 'Interna — sem NF-e',
+            ];
+        }
+
+        return [
+            'modo' => EstoqueTransferencia::MODO_ENTRE_CNPJS,
+            'exige_nfe' => true,
+            'pode_emitir' => false,
+            'rotulo' => 'Entre CNPJs — NF-e pendente de validação fiscal',
+        ];
     }
 
     /**
@@ -242,10 +367,12 @@ final class EstoqueTransferenciaService
                 throw new EstoqueTransferenciaException('Transferência não encontrada.');
             }
             if ($transf->isConfirmada()) {
-                throw new EstoqueTransferenciaException('Transferência confirmada não pode ser cancelada nesta etapa.');
+                throw new EstoqueTransferenciaException(
+                    'Transferência confirmada deve ser cancelada pelo estorno de estoque, não como rascunho.'
+                );
             }
             if ($transf->situacao === EstoqueTransferencia::SITUACAO_CANCELADA) {
-                return $transf;
+                throw new EstoqueTransferenciaException('Esta transferência já está cancelada.');
             }
             if (! $transf->isRascunho()) {
                 throw new EstoqueTransferenciaException('Situação não permite cancelamento na Etapa 1.');
@@ -255,6 +382,135 @@ final class EstoqueTransferenciaService
             $transf->save();
 
             return $transf;
+        });
+    }
+
+    /**
+     * Cancela transferência confirmada: estorna destino → origem, revalida estoque
+     * e preserva o histórico (documento + movimentos originais + estorno).
+     *
+     * @throws EstoqueTransferenciaException
+     */
+    public function cancelarConfirmada(int $transferenciaId, ?int $empresaId = null, ?int $usuarioId = null): EstoqueTransferencia
+    {
+        if (! Schema::hasTable('estoque_transferencias')) {
+            throw new EstoqueTransferenciaException('Módulo de transferência não migrado.');
+        }
+
+        return DB::transaction(function () use ($transferenciaId, $empresaId, $usuarioId): EstoqueTransferencia {
+            $transf = EstoqueTransferencia::query()
+                ->whereKey($transferenciaId)
+                ->lockForUpdate()
+                ->first();
+
+            if ($transf === null) {
+                throw new EstoqueTransferenciaException('Transferência não encontrada.');
+            }
+
+            $empresaAtiva = (int) ($empresaId ?? 0);
+            if ($empresaAtiva > 0 && (int) $transf->empresa_origem_id !== $empresaAtiva) {
+                throw new EstoqueTransferenciaException('Transferência de outra empresa.');
+            }
+
+            if ($transf->isCancelada()) {
+                throw new EstoqueTransferenciaException('Esta transferência já está cancelada.');
+            }
+
+            if (! $transf->isConfirmada()) {
+                throw new EstoqueTransferenciaException(
+                    'Só é possível cancelar transferências confirmadas (situação: '.$transf->situacaoLabel().').'
+                );
+            }
+
+            $origemId = (int) $transf->estoque_origem_id;
+            $destinoId = (int) $transf->estoque_destino_id;
+            [$empresa, $origem, $destino] = $this->validarDepositosInternos(
+                (int) $transf->empresa_origem_id,
+                $origemId,
+                $destinoId,
+            );
+
+            $itens = $transf->itens()->lockForUpdate()->get();
+            if ($itens->isEmpty()) {
+                throw new EstoqueTransferenciaException('Transferência sem itens para estornar.');
+            }
+
+            $uid = (int) ($usuarioId ?? Auth::id() ?? 0);
+            $numero = (string) $transf->numero;
+            $obsMov = 'Cancelamento da transferência interna '.$numero
+                .' (dep. '.$destino->codigo.' → '.$origem->codigo.')';
+
+            foreach ($itens as $item) {
+                $productId = (int) $item->product_id;
+                $qtd = round((float) $item->qtd, 3);
+                if ($productId <= 0 || $qtd <= self::EPS) {
+                    continue;
+                }
+
+                $pisoDestino = $this->compat->assertEstornoDestinoPermitido(
+                    $productId,
+                    $destinoId,
+                    $qtd,
+                    (int) $transf->id,
+                );
+                $product = Product::query()->whereKey($productId)->first(['id', 'codigo', 'descricao']);
+                $globalAntes = $this->compat->estoqueGlobal($productId);
+
+                try {
+                    $this->saldos->decrementar(
+                        $productId,
+                        $qtd,
+                        $destinoId,
+                        $empresa,
+                        EstoqueMovimentacaoContext::make(
+                            EstoqueMovimentacao::TIPO_CANCELAMENTO_ESTORNO,
+                            empresaId: (int) $empresa->id,
+                            origemTipo: 'estoque_transferencia',
+                            origemId: (int) $transf->id,
+                            origemNumero: $numero,
+                            usuarioId: $uid > 0 ? $uid : null,
+                            observacao: $obsMov.' — saída do destino',
+                        ),
+                        $pisoDestino,
+                    );
+
+                    $this->saldos->incrementar(
+                        $productId,
+                        $qtd,
+                        $origemId,
+                        $empresa,
+                        EstoqueMovimentacaoContext::make(
+                            EstoqueMovimentacao::TIPO_CANCELAMENTO_ESTORNO,
+                            empresaId: (int) $empresa->id,
+                            origemTipo: 'estoque_transferencia',
+                            origemId: (int) $transf->id,
+                            origemNumero: $numero,
+                            usuarioId: $uid > 0 ? $uid : null,
+                            observacao: $obsMov.' — retorno à origem',
+                        ),
+                    );
+                } catch (EstoqueTransferenciaException $e) {
+                    throw $e;
+                } catch (\RuntimeException $e) {
+                    throw new EstoqueTransferenciaException($e->getMessage(), 0, $e);
+                }
+
+                $globalDepois = $this->compat->estoqueGlobal($productId);
+                if (abs($globalDepois - $globalAntes) > self::EPS) {
+                    $label = trim((string) ($product->codigo ?? $productId));
+                    throw new EstoqueTransferenciaException(
+                        'Falha de integridade: o estoque global do produto '.$label
+                        .' mudaria de '.number_format($globalAntes, 3, ',', '.')
+                        .' para '.number_format($globalDepois, 3, ',', '.')
+                        .' no cancelamento. Operação cancelada (rollback).'
+                    );
+                }
+            }
+
+            $transf->situacao = EstoqueTransferencia::SITUACAO_CANCELADA;
+            $transf->save();
+
+            return $transf->load('itens');
         });
     }
 
@@ -368,6 +624,45 @@ final class EstoqueTransferenciaService
         }
 
         return Str::lower($token);
+    }
+
+    private function funcionarioValido(int $funcionarioId, int $empresaId): ?int
+    {
+        if ($funcionarioId <= 0 || ! Schema::hasTable('rh_funcionarios')) {
+            return null;
+        }
+
+        $ok = RhFuncionario::query()
+            ->whereKey($funcionarioId)
+            ->where('ativo', true)
+            ->where(function ($q) use ($empresaId): void {
+                $q->where('empresa_id', $empresaId)->orWhereNull('empresa_id');
+            })
+            ->exists();
+
+        if (! $ok) {
+            throw new EstoqueTransferenciaException('Funcionário responsável inválido para esta empresa.');
+        }
+
+        return $funcionarioId;
+    }
+
+    private function planoContaValido(int $planoContaId): ?int
+    {
+        if ($planoContaId <= 0 || ! Schema::hasTable('planos_contas')) {
+            return null;
+        }
+
+        $ok = PlanoConta::query()
+            ->whereKey($planoContaId)
+            ->where('ativo', true)
+            ->exists();
+
+        if (! $ok) {
+            throw new EstoqueTransferenciaException('Plano de contas inválido.');
+        }
+
+        return $planoContaId;
     }
 
     private function trimObs(mixed $obs): ?string

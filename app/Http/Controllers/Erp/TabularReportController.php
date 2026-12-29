@@ -29,6 +29,24 @@ class TabularReportController extends Controller
         $report = ReportRegistry::make($slug);
         abort_unless(ErpAccess::currentCan($report->permission()), 403);
 
+        if ($slug === 'contas-receber') {
+            $params = $request->query();
+            foreach (['gerar', 'pdf', 'csv', 'auto'] as $key) {
+                unset($params[$key]);
+            }
+
+            return redirect()->to(route('erp.reports.contas-receber.filtros').($params === [] ? '' : '?'.http_build_query($params)));
+        }
+
+        if ($slug === 'contas-pagar') {
+            $params = $request->query();
+            foreach (['gerar', 'pdf', 'csv', 'auto'] as $key) {
+                unset($params[$key]);
+            }
+
+            return redirect()->to(route('erp.reports.contas-pagar.filtros').($params === [] ? '' : '?'.http_build_query($params)));
+        }
+
         $requiresGenerate = $report->requiresExplicitGenerate();
         $wantsExport = $request->boolean('pdf') || $request->boolean('csv');
         // Telas compactas de filtros (sem pré-visualização vazia).

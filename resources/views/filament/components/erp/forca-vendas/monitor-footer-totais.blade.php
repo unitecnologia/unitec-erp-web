@@ -111,8 +111,11 @@
                     }
 
                     const thRect = th.getBoundingClientRect();
-                    // Fora da área visível horizontal → esconde.
-                    if (thRect.right < pagRect.left || thRect.left > pagRect.right) {
+                    const thHidden = th.classList.contains('erp-fv-mon-col-hidden')
+                        || thRect.width < 2
+                        || window.getComputedStyle(th).display === 'none';
+                    // Coluna oculta ou fora da área visível horizontal → esconde.
+                    if (thHidden || thRect.right < pagRect.left || thRect.left > pagRect.right) {
                         box.style.visibility = 'hidden';
                         return;
                     }

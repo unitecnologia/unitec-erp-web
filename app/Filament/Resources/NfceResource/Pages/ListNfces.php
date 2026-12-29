@@ -21,7 +21,6 @@ use App\Support\Erp\Nfce\NfceListCaixaLabel;
 use App\Support\Erp\Nfce\NfceListPeriodo;
 use App\Support\Erp\Nfce\NfceListStatusCounts;
 use App\Support\Erp\Nfce\NfceSubstituicaoPendente;
-use App\Support\Erp\Nfce\NfceSubstituidasCanceladas;
 use App\Support\Erp\Pdv\PdvNfceCupomPrinter;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
@@ -62,7 +61,7 @@ class ListNfces extends ListRecords
     public string $localSearch = '';
 
     #[Url(as: 'campo')]
-    public string $searchColumn = 'serie';
+    public string $searchColumn = 'numero';
 
     #[Url(as: 'status')]
     public string $statusFilter = PdvVendaNfce::TAB_TRANSMITIDOS;
@@ -297,26 +296,10 @@ class ListNfces extends ListRecords
     protected function resumoFiltrosNfce(): array
     {
         if ($this->resumoFiltrosNfceCache === null) {
-            $this->resumoFiltrosNfceCache = NfceListStatusCounts::resumo(
-                $this->buildCountsBaseQuery(),
-                NfceSubstituidasCanceladas::resumo($this->substituidasCanceladasQuery()),
-            );
+            $this->resumoFiltrosNfceCache = NfceListStatusCounts::resumo($this->buildCountsBaseQuery());
         }
 
         return $this->resumoFiltrosNfceCache;
-    }
-
-    protected function substituidasCanceladasQuery(): ?\Illuminate\Database\Query\Builder
-    {
-        return NfceSubstituidasCanceladas::query(
-            $this->empresaIdAtiva(),
-            $this->periodoDeApplied,
-            $this->periodoAteApplied,
-            $this->chaveFilterApplied,
-            $this->searchColumn,
-            $this->localSearch,
-            fn (Builder $query) => $this->applyLocalSearch($query, $this->localSearch),
-        );
     }
 
     /**
@@ -417,7 +400,7 @@ class ListNfces extends ListRecords
 
         $column = in_array($this->searchColumn, [
             'serie', 'numero', 'chave', 'protocolo', 'cpf', 'caixa', 'usuario', 'vendedor', 'pedido',
-        ], true) ? $this->searchColumn : 'serie';
+        ], true) ? $this->searchColumn : 'numero';
 
         $like = '%'.$term.'%';
         $table = $query->getModel()->getTable();
@@ -750,7 +733,7 @@ class ListNfces extends ListRecords
                 View::make('filament.components.erp.nfce.footer-total'),
                 View::make('filament.components.erp.nfce.action-bar'),
                 View::make('filament.components.erp.nfce.fiscal-modals'),
-                View::make('filament.components.erp.nfce.historico-modal'),
+                View::make('filament.components.erp.nfce.historico-modal-host'),
                 View::make('filament.components.erp.nfce.fiscal-progress'),
                 View::make('filament.components.erp.nfce.email-contador-modal'),
                 View::make('filament.components.erp.nfce.enviar-modal'),

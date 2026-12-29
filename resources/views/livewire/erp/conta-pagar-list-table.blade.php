@@ -15,6 +15,7 @@
         ['key' => 'valor_pago', 'label' => 'Vl. Pago', 'sortable' => false, 'align' => 'start', 'html' => true],
         ['key' => 'pago_em', 'label' => 'Pago Em', 'sortable' => false, 'align' => 'center'],
         ['key' => 'saldo', 'label' => 'Saldo', 'sortable' => false, 'align' => 'start', 'html' => true],
+        ['key' => 'visualizar', 'label' => '', 'sortable' => false, 'align' => 'center', 'html' => true],
     ];
 @endphp
 

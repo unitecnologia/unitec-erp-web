@@ -11,6 +11,7 @@ use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpMoney;
 use App\Support\Erp\ErpTimezone;
 use App\Support\ForcaVendas\ForcaVendasEdicaoLockService;
+use App\Support\ForcaVendas\MonitorVendasGridColunasPreferences;
 use BackedEnum;
 use Illuminate\Database\Eloquent\Builder;
 use Filament\Resources\Resource;
@@ -94,6 +95,12 @@ class ForcaVendasMonitorResource extends Resource
         'nf_nfc' => 'text',
         'situacao' => 'text',
         'cliente' => 'text',
+        'cli_codigo' => 'text',
+        'cli_fantasia' => 'text',
+        'cli_cpf_cnpj' => 'text',
+        'cli_cidade' => 'text',
+        'cli_bairro' => 'text',
+        'cli_endereco' => 'text',
         'vendedor' => 'text',
         'data_abert' => 'datetime',
         'data_fech' => 'datetime',
@@ -113,6 +120,15 @@ class ForcaVendasMonitorResource extends Resource
         $table = self::monitorTable($table);
 
         foreach ($table->getColumns() as $name => $column) {
+            if ($name !== 'selecionar') {
+                $column->extraHeaderAttributes([
+                    'data-erp-fv-mon-col' => $name,
+                ], merge: true);
+                $column->extraCellAttributes([
+                    'data-erp-fv-mon-col' => $name,
+                ], merge: true);
+            }
+
             if (isset(self::GRID_SORT_TYPES[$name])) {
                 $column->extraHeaderAttributes([
                     'data-erp-csort-key' => $name,
@@ -126,6 +142,31 @@ class ForcaVendasMonitorResource extends Resource
             'data-erp-csort-scope' => (string) (auth()->id() ?? 0),
             'data-erp-csort-stripe' => 'fi-striped',
         ], merge: true);
+    }
+
+    /**
+     * @return list<TextColumn>
+     */
+    private static function colunasExtrasCliente(): array
+    {
+        $colunas = [];
+
+        foreach (MonitorVendasGridColunasPreferences::colunasExtras() as $chave => $meta) {
+            $colunas[] = TextColumn::make($chave)
+                ->label($meta['label'])
+                ->wrap(false)
+                ->placeholder('—')
+                ->extraHeaderAttributes(['class' => 'erp-fv-mon-cli-extra'])
+                ->extraCellAttributes(['class' => 'erp-fv-mon-cli-extra'])
+                ->state(fn (ForcaVendasOrder $record): string => MonitorVendasGridColunasPreferences::extraValor($record, $chave))
+                ->tooltip(function (ForcaVendasOrder $record) use ($chave): ?string {
+                    $valor = MonitorVendasGridColunasPreferences::extraValor($record, $chave);
+
+                    return $valor !== '—' ? $valor : null;
+                });
+        }
+
+        return $colunas;
     }
 
     private static function monitorTable(Table $table): Table
@@ -177,12 +218,11 @@ class ForcaVendasMonitorResource extends Resource
                     ->view('filament.components.erp.forca-vendas.monitor-local-cell')
                     ->alignCenter()
                     ->disabledClick(),
-                TextColumn::make('cliente')
-                    ->label('Cliente')
+                ViewColumn::make('cliente')
+                    ->label('Nome')
                     ->grow()
-                    ->wrap(false)
-                    ->weight(FontWeight::Bold)
-                    ->state(fn (ForcaVendasOrder $record): string => $record->clienteNome()),
+                    ->view('filament.components.erp.forca-vendas.monitor-cliente-cell'),
+                ...self::colunasExtrasCliente(),
                 TextColumn::make('vendedor')
                     ->label('Vendedor')
                     ->wrap(false)

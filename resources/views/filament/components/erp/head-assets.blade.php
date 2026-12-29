@@ -20,8 +20,16 @@
     <script src="{{ asset('js/erp-compras-lanc-colunas.js') }}?v={{ $version }}-v4" defer data-navigate-track></script>
     <script src="{{ asset('js/erp-compras-parcelas.js') }}?v={{ $version }}-v5" data-navigate-track></script>
 @endif
+@if (ErpPageAssets::resourceSegment() === 'estoque-transferencias')
+    <script src="{{ asset('js/erp-estoque-transf.js') }}?v={{ $version }}-v9"></script>
+@endif
+@if (ErpPageAssets::resourceSegment() === 'forca-vendas-monitor')
+    <script src="{{ asset('js/erp-fv-monitor-cliente-lookup.js') }}?v={{ $version }}-v1"></script>
+    <script src="{{ asset('js/erp-fv-monitor-colunas.js') }}?v={{ $version }}-v4"></script>
+@endif
 @if (ErpPageAssets::resourceSegment() === 'contas-receber')
     <script src="{{ asset('js/erp-receber-form-enter.js') }}?v={{ $version }}"></script>
+    <script src="{{ asset('js/erp-receber-list-search.js') }}?v={{ $version }}-v3"></script>
     <script src="{{ asset('js/erp-receber-boleto-venc-progress.js') }}?v={{ $version }}-v2"></script>
     <script src="{{ asset('js/erp-boleto-print.js') }}?v={{ $version }}-v2"></script>
 @endif
@@ -30,7 +38,9 @@
 @endif
 @if (ErpPageAssets::resourceSegment() === 'contas-pagar')
     <script src="{{ asset('js/erp-pagar-form-enter.js') }}?v={{ $version }}-v4" data-navigate-track></script>
+    <script src="{{ asset('js/erp-pagar-list-search.js') }}?v={{ $version }}-v1"></script>
     <script src="{{ asset('js/erp-pagar-baixa-enter.js') }}?v={{ $version }}-v6" data-navigate-track></script>
+    <script src="{{ asset('js/erp-pagar-parcelas.js') }}?v={{ $version }}-v5" data-navigate-track></script>
 @endif
 @php
     $descontoSegment = ErpPageAssets::resourceSegment();

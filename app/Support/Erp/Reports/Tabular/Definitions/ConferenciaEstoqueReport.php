@@ -4,10 +4,14 @@ namespace App\Support\Erp\Reports\Tabular\Definitions;
 
 use App\Models\Product;
 use App\Support\Erp\Reports\Tabular\AbstractTabularReport;
+use App\Support\Erp\Reports\Tabular\Concerns\FiltersEstoqueDeposito;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ConferenciaEstoqueReport extends AbstractTabularReport
 {
+    use FiltersEstoqueDeposito;
+
     public function slug(): string
     {
         return 'conferencia-estoque';
@@ -50,6 +54,7 @@ class ConferenciaEstoqueReport extends AbstractTabularReport
     public function filterFields(): array
     {
         return $this->withColumnsField([
+            ...$this->estoqueDepositoFilterFields(),
             ['key' => 'grupo', 'label' => 'Grupo', 'type' => 'text'],
             ['key' => 'q', 'label' => 'Pesquisa', 'type' => 'text'],
         ]);
@@ -60,19 +65,39 @@ class ConferenciaEstoqueReport extends AbstractTabularReport
         $columns = $this->resolveColumns($request->query('cols'));
         $grupo = trim((string) $request->query('grupo', ''));
         $q = trim((string) $request->query('q', ''));
+        $estoqueFiltro = $this->resolveEstoqueDepositoFiltro($request);
+        $products = (new Product)->getTable();
 
-        $rows = Product::query()
-            ->where('ativo', true)
-            ->when($grupo !== '', fn ($query) => $query->where('grupo', 'like', '%' . $grupo . '%'))
-            ->when($q !== '', function ($query) use ($q): void {
-                $like = '%' . $q . '%';
-                $query->where(function ($inner) use ($like): void {
-                    $inner->where('codigo', 'like', $like)
-                        ->orWhere('descricao', 'like', $like)
-                        ->orWhere('codigo_barras', 'like', $like);
+        $query = Product::query()
+            ->where($products.'.ativo', true)
+            ->when($grupo !== '', fn ($query) => $query->where($products.'.grupo', 'like', '%'.$grupo.'%'))
+            ->when($q !== '', function ($query) use ($q, $products): void {
+                $like = '%'.$q.'%';
+                $query->where(function ($inner) use ($like, $products): void {
+                    $inner->where($products.'.codigo', 'like', $like)
+                        ->orWhere($products.'.descricao', 'like', $like)
+                        ->orWhere($products.'.codigo_barras', 'like', $like);
                 });
-            })
-            ->orderBy('descricao')
+            });
+
+        if ($estoqueFiltro === '') {
+            $estoqueExpr = static::sqlTable($products).'.estoque';
+        } else {
+            $this->applyEstoqueDepositoJoin($query, $products, $estoqueFiltro);
+            $estoqueExpr = $this->estoqueDepositoQuantidadeSql($products, $estoqueFiltro);
+        }
+
+        $rows = $query
+            ->select([
+                $products.'.codigo',
+                $products.'.codigo_barras',
+                $products.'.descricao',
+                $products.'.grupo',
+                $products.'.localizacao',
+                $products.'.unidade',
+                DB::raw('('.$estoqueExpr.') as estoque_atual'),
+            ])
+            ->orderBy($products.'.descricao')
             ->limit(5000)
             ->get()
             ->map(fn (Product $product): array => [
@@ -82,18 +107,22 @@ class ConferenciaEstoqueReport extends AbstractTabularReport
                 'grupo' => (string) ($product->grupo ?? ''),
                 'localizacao' => (string) ($product->localizacao ?? ''),
                 'unidade' => mb_strtoupper((string) ($product->unidade ?: 'UN'), 'UTF-8'),
-                'estoque' => static::formatQuantity((float) $product->estoque),
+                'estoque' => static::formatQuantity((float) ($product->estoque_atual ?? 0)),
                 'conferido' => '',
             ])
             ->all();
 
         $summary = ['LISTAGEM PARA CONFERÊNCIA FÍSICA'];
+        $estoqueResumo = $this->estoqueDepositoSummaryLine($estoqueFiltro);
+        if ($estoqueResumo !== null) {
+            $summary[] = $estoqueResumo;
+        }
         if ($grupo !== '') {
-            $summary[] = 'GRUPO: ' . mb_strtoupper($grupo, 'UTF-8');
+            $summary[] = 'GRUPO: '.mb_strtoupper($grupo, 'UTF-8');
         }
 
         return $this->result(
-            ['grupo' => $grupo, 'q' => $q, 'cols' => $columns],
+            $this->withEstoqueDepositoFilterValue(['grupo' => $grupo, 'q' => $q, 'cols' => $columns], $estoqueFiltro),
             $columns,
             $rows,
             $summary,

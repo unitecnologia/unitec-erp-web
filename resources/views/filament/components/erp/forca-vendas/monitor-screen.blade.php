@@ -12,7 +12,13 @@
 @endphp
 
 <div class="erp-fv-mon-root">
-<div class="erp-nfe erp-fv-mon" wire:ignore.self>
+<div
+    class="erp-nfe erp-fv-mon"
+    wire:ignore.self
+    data-erp-fv-mon-col-hidden="{{ implode(' ', $this->monitorColunasOcultas) }}"
+    data-erp-fv-mon-col-extras="{{ implode(' ', $this->monitorColunasExtras) }}"
+    data-erp-fv-mon-cli-modo="{{ $this->monitorClienteModo }}"
+>
 
     {{-- Cabeçalho com contador de próxima atualização --}}
     {{-- O contador dispara o poll (5s); pausa com a aba oculta e atualiza ao voltar. --}}
@@ -150,84 +156,18 @@
                     ])
 
                     @if ($this->filtroCampo === 'cliente')
-                        <div
-                            class="erp-fv-mon__combo"
-                            x-data="{
-                                open: false,
-                                ativo: 0,
-                                q: @js($this->filtroClienteNome()),
-                                itens: [],
-                                itensLoaded: false,
-                                itensLoading: false,
-                                async ensureItens() {
-                                    if (this.itensLoaded || this.itensLoading) return;
-                                    this.itensLoading = true;
-                                    try {
-                                        const data = await $wire.clientesLookupData();
-                                        this.itens = Array.isArray(data) ? data : [];
-                                        this.itensLoaded = true;
-                                    } catch (e) {
-                                        this.itens = [];
-                                    } finally {
-                                        this.itensLoading = false;
-                                    }
-                                },
-                                filtrados() {
-                                    const t = this.q.toLowerCase().trim();
-                                    const base = t === '' ? this.itens : this.itens.filter(c => c.busca.includes(t));
-                                    return base.slice(0, 50);
-                                },
-                                opcoes() {
-                                    return [{ id: 'todos', nome: '<todos os clientes>' }, ...this.filtrados()];
-                                },
-                                abrir() {
-                                    this.open = true;
-                                    this.ativo = 0;
-                                    this.ensureItens();
-                                },
-                                mover(d) {
-                                    if (! this.open) { this.abrir(); return; }
-                                    const total = this.opcoes().length;
-                                    if (total === 0) return;
-                                    this.ativo = (this.ativo + d + total) % total;
-                                    this.$nextTick(() => {
-                                        const el = this.$refs.panel?.querySelector('.is-active');
-                                        if (el) el.scrollIntoView({ block: 'nearest' });
-                                    });
-                                },
-                                confirmar() {
-                                    const op = this.opcoes()[this.ativo];
-                                    if (op) this.escolher(op.id, op.id === 'todos' ? '' : op.nome);
-                                },
-                                escolher(id, nome) {
-                                    this.q = id === 'todos' ? '' : nome;
-                                    this.open = false;
-                                    window.__erpFvMonAplicarFiltroValor(this.$wire, id);
-                                },
-                            }"
-                            @click.outside="open = false"
-                            @keydown.escape.stop="open = false"
-                        >
-                            <input type="text" x-model="q"
-                                   @focus="abrir()" @click="abrir()"
-                                   @input="open = true; ativo = 0; ensureItens()"
-                                   @keydown.arrow-down.prevent="mover(1)"
-                                   @keydown.arrow-up.prevent="mover(-1)"
-                                   @keydown.enter.prevent="confirmar()"
-                                   class="erp-nfe__input erp-fv-mon__combo-input"
-                                   placeholder="Digite nome ou CNPJ..." autocomplete="off">
-                            <div class="erp-fv-mon__combo-panel" x-ref="panel" x-show="open" x-cloak x-transition.opacity>
-                                <div class="erp-fv-mon__combo-empty" x-show="itensLoading">Carregando...</div>
-                                <template x-for="(op, i) in opcoes()" :key="op.id">
-                                    <button type="button"
-                                            class="erp-fv-mon__combo-item"
-                                            :class="{ 'is-active': i === ativo }"
-                                            @mouseenter="ativo = i"
-                                            @click="escolher(op.id, op.id === 'todos' ? '' : op.nome)"
-                                            x-text="op.nome"></button>
-                                </template>
-                                <div class="erp-fv-mon__combo-empty" x-show="!itensLoading && filtrados().length === 0 && q.trim() !== ''">Nenhum cliente encontrado</div>
-                            </div>
+                        <div class="erp-fv-mon__combo erp-fv-mon__combo--cliente" wire:ignore data-erp-fv-mon-cliente-host>
+                            <input
+                                type="text"
+                                value="{{ $this->filtroClienteNome() }}"
+                                data-erp-fv-mon-cliente-search
+                                data-lookup-url="{{ route('erp.monitor.clientes-lookup') }}"
+                                data-confirmed-term="{{ $this->filtroClienteNome() }}"
+                                class="erp-nfe__input erp-fv-mon__combo-input"
+                                placeholder="Código, nome, cidade ou CPF/CNPJ..."
+                                autocomplete="off"
+                            >
+                            <div class="erp-fv-mon-cliente-lookup" data-erp-fv-mon-cliente-panel></div>
                         </div>
                     @elseif ($this->filtroCampo === 'meio_pgto')
                         @php
@@ -435,6 +375,37 @@
     ])
 
     @include('filament.components.erp.form-scripts')
+
+    <div
+        id="erp-fv-mon-col-menu"
+        class="erp-fv-mon__col-menu"
+        hidden
+        wire:ignore
+        role="menu"
+        aria-label="Configurar colunas"
+    >
+        <div data-erp-fv-mon-cli-panel hidden>
+            <button type="button" role="menuitemradio" data-erp-fv-mon-cli-modo="nome">Nome</button>
+            <button type="button" role="menuitemradio" data-erp-fv-mon-cli-modo="fantasia">Nome Fantasia</button>
+            <button type="button" role="menuitemradio" data-erp-fv-mon-cli-modo="codigo">Código</button>
+            <button type="button" role="menuitemradio" data-erp-fv-mon-cli-modo="cpf_cnpj">CPF/CNPJ</button>
+            <button type="button" role="menuitemradio" data-erp-fv-mon-cli-modo="cidade">Cidade</button>
+            <button type="button" role="menuitemradio" data-erp-fv-mon-cli-modo="bairro">Bairro</button>
+            <button type="button" role="menuitemradio" data-erp-fv-mon-cli-modo="endereco">Endereço</button>
+        </div>
+        <button type="button" role="menuitem" data-erp-fv-mon-col-hide="1">Ocultar coluna</button>
+        <div data-erp-fv-mon-col-add-panel>
+            <div class="erp-fv-mon__col-menu-title">Adicionar coluna</div>
+            <button type="button" role="menuitem" data-erp-fv-mon-col-add="cli_codigo">Código do Cliente</button>
+            <button type="button" role="menuitem" data-erp-fv-mon-col-add="cli_fantasia">Nome Fantasia</button>
+            <button type="button" role="menuitem" data-erp-fv-mon-col-add="cli_cpf_cnpj">CPF/CNPJ</button>
+            <button type="button" role="menuitem" data-erp-fv-mon-col-add="cli_cidade">Cidade</button>
+            <button type="button" role="menuitem" data-erp-fv-mon-col-add="cli_bairro">Bairro</button>
+            <button type="button" role="menuitem" data-erp-fv-mon-col-add="cli_endereco">Endereço</button>
+        </div>
+        <div data-erp-fv-mon-col-restore-list></div>
+        <button type="button" role="menuitem" data-erp-fv-mon-col-restore-default="1">Restaurar padrão</button>
+    </div>
 
     @once
         @script

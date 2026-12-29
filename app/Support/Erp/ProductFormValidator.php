@@ -43,7 +43,7 @@ class ProductFormValidator
 
         self::validateServicoFiscal($data);
 
-        self::validateCestIfRequired($data);
+        self::validateCestFormat($data);
 
         self::validateCombustivel($data);
 
@@ -184,22 +184,23 @@ class ProductFormValidator
     }
 
     /**
+     * CEST no cadastro é opcional: produto ST migrado pode ainda não ter o código.
+     * Se informado, exige 7 dígitos. A emissão continua validando CEST inválido
+     * e só inclui o campo no XML quando houver valor.
+     *
      * @param  array<string, mixed>  $data
      */
-    protected static function validateCestIfRequired(array $data): void
+    protected static function validateCestFormat(array $data): void
     {
-        $cst = trim((string) ($data['cst_icms'] ?? ''));
-        $suffix = strlen($cst) >= 3 ? substr($cst, 1, 2) : '';
-
-        if (! in_array($suffix, ['10', '30', '60', '61', '70'], true)) {
+        $cest = trim((string) ($data['cest'] ?? ''));
+        if ($cest === '') {
             return;
         }
 
-        $cest = trim((string) ($data['cest'] ?? ''));
-
-        if ($cest === '') {
+        $digits = preg_replace('/\D/', '', $cest) ?? '';
+        if (strlen($digits) !== 7) {
             throw ValidationException::withMessages([
-                'cest' => 'Informe o CEST!',
+                'cest' => 'CEST deve ter 7 dígitos.',
             ]);
         }
     }

@@ -2,14 +2,14 @@
 
 namespace App\Http\Controllers\Erp;
 
-use App\Filament\Resources\ContaReceberResource;
 use App\Http\Controllers\Controller;
 use App\Models\Empresa;
-use App\Support\Erp\Queries\ContaReceberListQueryBuilder;
+use App\Support\Erp\ErpAccess;
+use App\Support\Erp\Queries\ContaReceberRelatorioQuery;
 use App\Support\Erp\Reports\ContaReceberRelatorio;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
@@ -18,73 +18,86 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ContaReceberRelatorioController extends Controller
 {
-    public function __invoke(Request $request): View|Response|StreamedResponse
+    public function __invoke(Request $request): View|Response|StreamedResponse|RedirectResponse
     {
-        $empresa = $this->currentEmpresa();
-        $builder = ContaReceberListQueryBuilder::fromRequest($request);
-        $campos = $request->query('campos', []);
-        if (is_array($campos)) {
-            $builder->searchFieldsActive = array_values(array_filter(
-                $campos,
-                fn (mixed $campo): bool => is_string($campo) && $campo !== '',
-            ));
+        abort_unless(ErpAccess::currentCan('contas_receber.print'), 403);
+
+        $wantsExport = $request->boolean('pdf') || $request->boolean('csv');
+
+        if (! $request->boolean('gerar') && ! $wantsExport) {
+            return redirect()->to($this->filtersUrl($request));
         }
 
-        $contas = $builder->build()->reorder('vencimento')->orderBy('id')->get();
+        if ($wantsExport && ! $request->boolean('gerar')) {
+            abort(422, 'Gere o relatório antes de exportar.');
+        }
+
+        $query = ContaReceberRelatorioQuery::fromRequest($request);
         $columns = ContaReceberRelatorio::resolveColumns($request->query('cols'));
+        $fetched = $query->fetch($request);
+        $empresa = $this->currentEmpresa();
 
         $data = [
             'empresa' => $empresa,
-            'contas' => $contas,
+            'groups' => $fetched['groups'],
+            'rows' => $fetched['rows'],
             'columns' => $columns,
             'columnLabels' => ContaReceberRelatorio::columnDefinitions(),
             'reportTitle' => 'RELATÓRIO DE CONTAS A RECEBER',
-            'situacaoLabel' => ContaReceberRelatorio::situacaoLabels()[$builder->situacaoFilter] ?? 'Todos',
-            'formaLabel' => ContaReceberRelatorio::formaFiltroLabels()[$builder->formaFilter] ?? 'Todos',
-            'periodoLabel' => $this->periodoLabel($builder),
-            'searchLabel' => filled($builder->localSearch) ? mb_strtoupper($builder->localSearch, 'UTF-8') : null,
+            'summaryLines' => $query->summaryLines($request),
             'printedAt' => now(),
             'empresaEndereco' => $this->formatEmpresaEndereco($empresa),
             'logoDataUri' => $this->logoDataUri($empresa),
             'logoUrl' => $empresa?->logoUrl(),
-            'resumo' => [
-                'qtd' => $contas->count(),
-                'valor' => round((float) $contas->sum('valor'), 2),
-                'recebido' => round((float) $contas->sum('valor_recebido'), 2),
-                'saldo' => round((float) $contas->sum('saldo'), 2),
-            ],
-            'filters' => $this->filterState($request, $builder, $columns),
-            'filterOptions' => [
-                'situacao' => ContaReceberRelatorio::situacaoLabels(),
-                'forma' => ContaReceberRelatorio::formaFiltroLabels(),
-                'columns' => ContaReceberRelatorio::columnDefinitions(),
-            ],
+            'resumo' => $fetched['totals'],
+            'agrupar' => $query->agrupar,
+            'filters' => $this->filterState($request, $query, $columns),
             'reportUrl' => route('erp.reports.contas-receber'),
-            'closeUrl' => $this->closeUrl($builder),
+            'filtersUrl' => $this->filtersUrl($request),
+            'closeUrl' => $this->closeUrl($request),
             'autoPrint' => $request->boolean('auto'),
         ];
 
         if ($request->boolean('pdf')) {
-            return Pdf::loadView('reports.contas-receber-pdf', $data)
-                ->setPaper('a4', 'landscape')
-                ->download('relatorio-contas-receber.pdf');
+            $pdf = Pdf::loadView('reports.contas-receber-pdf', $data)
+                ->setPaper('a4', 'landscape');
+
+            $dompdf = $pdf->getDomPDF();
+            $dompdf->render();
+            $canvas = $dompdf->getCanvas();
+            $font = $dompdf->getFontMetrics()->getFont('Helvetica');
+            $canvas->page_text(
+                $canvas->get_width() - 78,
+                $canvas->get_height() - 18,
+                'Pág. {PAGE_NUM} / {PAGE_COUNT}',
+                $font,
+                7,
+                [0.2, 0.2, 0.2]
+            );
+
+            return response($dompdf->output(), 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'attachment; filename="relatorio-contas-receber.pdf"',
+            ]);
         }
 
         if ($request->boolean('csv')) {
-            return $this->csvResponse($contas, $columns);
+            return $this->csvResponse($fetched['groups'], $columns, $query->agrupar, $fetched['totals']);
         }
 
         return view('reports.contas-receber', $data);
     }
 
     /**
+     * @param  list<array{key: string, label: string, rows: list<array<string, mixed>>, totals: array<string, float|int>}>  $groups
      * @param  list<string>  $columns
+     * @param  array<string, float|int>  $totals
      */
-    protected function csvResponse(Collection $contas, array $columns): StreamedResponse
+    protected function csvResponse(array $groups, array $columns, string $agrupar, array $totals): StreamedResponse
     {
         $labels = ContaReceberRelatorio::columnDefinitions();
 
-        return response()->streamDownload(function () use ($contas, $columns, $labels): void {
+        return response()->streamDownload(function () use ($groups, $columns, $labels, $agrupar, $totals): void {
             $handle = fopen('php://output', 'w');
 
             if ($handle === false) {
@@ -92,18 +105,52 @@ class ContaReceberRelatorioController extends Controller
             }
 
             fwrite($handle, "\xEF\xBB\xBF");
-            fputcsv($handle, array_map(fn (string $column): string => $labels[$column] ?? $column, $columns), ';');
 
-            foreach ($contas as $conta) {
-                fputcsv(
-                    $handle,
-                    array_map(
-                        fn (string $column): string => ContaReceberRelatorio::cellValue($conta, $column),
-                        $columns,
-                    ),
-                    ';',
-                );
+            $header = [];
+            if ($agrupar !== 'nenhum') {
+                $header[] = 'GRUPO';
             }
+            foreach ($columns as $column) {
+                $header[] = $labels[$column] ?? $column;
+            }
+            fputcsv($handle, $header, ';');
+
+            foreach ($groups as $group) {
+                foreach ($group['rows'] as $row) {
+                    $line = [];
+                    if ($agrupar !== 'nenhum') {
+                        $line[] = $group['label'];
+                    }
+                    foreach ($columns as $column) {
+                        $line[] = ContaReceberRelatorio::cellValue($row, $column);
+                    }
+                    fputcsv($handle, $line, ';');
+                }
+
+                if ($agrupar !== 'nenhum') {
+                    fputcsv($handle, [
+                        'SUBTOTAL '.$group['label'],
+                        'QTD '.$group['totals']['qtd'],
+                        'VALOR '.ContaReceberRelatorio::formatMoney((float) $group['totals']['valor']),
+                        'RECEBIDO '.ContaReceberRelatorio::formatMoney((float) $group['totals']['recebido']),
+                        'SALDO '.ContaReceberRelatorio::formatMoney((float) $group['totals']['saldo']),
+                        'JUROS '.ContaReceberRelatorio::formatMoney((float) $group['totals']['juros']),
+                        'MULTA '.ContaReceberRelatorio::formatMoney((float) $group['totals']['multa']),
+                        'CORRIGIDO '.ContaReceberRelatorio::formatMoney((float) $group['totals']['valor_corrigido']),
+                    ], ';');
+                }
+            }
+
+            fputcsv($handle, [
+                'TOTAL GERAL',
+                'QTD '.$totals['qtd'],
+                'VALOR '.ContaReceberRelatorio::formatMoney((float) $totals['valor']),
+                'RECEBIDO '.ContaReceberRelatorio::formatMoney((float) $totals['recebido']),
+                'SALDO '.ContaReceberRelatorio::formatMoney((float) $totals['saldo']),
+                'JUROS '.ContaReceberRelatorio::formatMoney((float) $totals['juros']),
+                'MULTA '.ContaReceberRelatorio::formatMoney((float) $totals['multa']),
+                'CORRIGIDO '.ContaReceberRelatorio::formatMoney((float) $totals['valor_corrigido']),
+            ], ';');
 
             fclose($handle);
         }, 'relatorio-contas-receber.csv', [
@@ -115,54 +162,36 @@ class ContaReceberRelatorioController extends Controller
      * @param  list<string>  $columns
      * @return array<string, mixed>
      */
-    protected function filterState(
-        Request $request,
-        ContaReceberListQueryBuilder $builder,
-        array $columns,
-    ): array {
-        return [
-            'situacao' => $builder->situacaoFilter,
-            'forma' => array_key_exists($builder->formaFilter, ContaReceberRelatorio::formaFiltroLabels())
-                ? $builder->formaFilter
-                : 'todos',
-            'cliente' => $builder->clienteFilter,
-            'campo' => $builder->searchColumn,
-            'q' => $builder->localSearch,
-            'de' => $builder->periodoDe,
-            'ate' => $builder->periodoAte,
-            'campos' => $builder->searchFieldsActive,
-            'cols' => $request->has('cols')
-                ? $columns
-                : ContaReceberRelatorio::defaultColumns(),
-        ];
+    protected function filterState(Request $request, ContaReceberRelatorioQuery $query, array $columns): array
+    {
+        return array_merge($query->filterQuery(), [
+            'gerar' => 1,
+            'cols' => $columns,
+            'return' => $this->filtersUrl($request),
+        ]);
     }
 
-    protected function periodoLabel(ContaReceberListQueryBuilder $builder): string
+    protected function filtersUrl(Request $request): string
     {
-        if (! filled($builder->periodoDe) && ! filled($builder->periodoAte)) {
-            return 'Todos';
+        $params = $request->query();
+        foreach (['gerar', 'pdf', 'csv', 'auto', 'return'] as $key) {
+            unset($params[$key]);
         }
 
-        $de = filled($builder->periodoDe)
-            ? ContaReceberRelatorio::formatDate($builder->periodoDe)
-            : '…';
-        $ate = filled($builder->periodoAte)
-            ? ContaReceberRelatorio::formatDate($builder->periodoAte)
-            : '…';
+        $base = route('erp.reports.contas-receber.filtros');
 
-        return $de.' a '.$ate;
+        return $params === [] ? $base : $base.'?'.http_build_query($params);
     }
 
-    protected function closeUrl(ContaReceberListQueryBuilder $builder): string
+    protected function closeUrl(Request $request): string
     {
-        $params = array_filter(
-            $builder->reportFilters(),
-            fn ($value): bool => filled($value),
-        );
+        $returnUrl = trim((string) $request->query('return'));
 
-        $url = ContaReceberResource::getUrl('index');
+        if ($returnUrl !== '' && str_starts_with($returnUrl, url('/admin'))) {
+            return $returnUrl;
+        }
 
-        return $params === [] ? $url : $url.'?'.http_build_query($params);
+        return $this->filtersUrl($request);
     }
 
     protected function currentEmpresa(): ?Empresa

@@ -39,6 +39,7 @@ use App\Support\ForcaVendas\ForcaVendasMonitorCancelamentoService;
 use App\Support\ForcaVendas\ForcaVendasMonitorTotaisAggregator;
 use App\Support\ForcaVendas\ForcaVendasTelaVendaService;
 use App\Support\ForcaVendas\MonitorMeioPgtoQuery;
+use App\Support\ForcaVendas\MonitorVendasGridColunasPreferences;
 use Carbon\Carbon;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
@@ -90,6 +91,22 @@ class ListForcaVendasMonitor extends ListRecords
 
     /** Sequência do auto-apply de período (descarta response Livewire mais antiga). */
     public int $periodoApplySeq = 0;
+
+    /**
+     * Colunas ocultas da grade, por usuário.
+     *
+     * @var list<string>
+     */
+    public array $monitorColunasOcultas = [];
+
+    /**
+     * Colunas extras do cliente visíveis, por usuário e empresa.
+     *
+     * @var list<string>
+     */
+    public array $monitorColunasExtras = [];
+
+    public string $monitorClienteModo = MonitorVendasGridColunasPreferences::CLIENTE_NOME;
 
     /**
      * IDs dos pedidos marcados (check-boxes) para faturar/cancelar em lote.
@@ -257,6 +274,10 @@ class ListForcaVendasMonitor extends ListRecords
         ErpScreen::set('Monitor de Vendas');
 
         $this->situacaoFilter = $this->resolveSituacaoFilterOnMount();
+        $prefsColunas = MonitorVendasGridColunasPreferences::loadPreferencias();
+        $this->monitorColunasOcultas = $prefsColunas['ocultas'];
+        $this->monitorColunasExtras = $prefsColunas['extras'];
+        $this->monitorClienteModo = $prefsColunas['cliente_modo'];
 
         // Padrão: do dia de hoje até o fim do mês. Usa o fuso local
         // (America/Sao_Paulo); senão as datas saem +1 dia, pois o servidor é UTC.
@@ -310,7 +331,28 @@ class ListForcaVendasMonitor extends ListRecords
     public function table(Table $table): Table
     {
         // Clique: azul claro (detalhe). Duplo/checkbox: azul forte (marcado).
-        return ForcaVendasMonitorResource::table($table)
+        $table = ForcaVendasMonitorResource::table($table);
+        $table->getColumn('cliente')?->label(
+            MonitorVendasGridColunasPreferences::clienteModoLabel($this->monitorClienteModo)
+        );
+
+        $extrasVisiveis = array_fill_keys($this->monitorColunasExtras, true);
+        foreach (MonitorVendasGridColunasPreferences::colunasExtrasKeys() as $chave) {
+            $oculta = ! isset($extrasVisiveis[$chave]);
+            $classe = $oculta ? 'erp-fv-mon-cli-extra erp-fv-mon-col-hidden' : 'erp-fv-mon-cli-extra';
+            $table->getColumn($chave)?->extraHeaderAttributes([
+                'class' => $classe,
+                'data-erp-fv-mon-col' => $chave,
+                'data-erp-csort-key' => $chave,
+                'data-erp-csort-type' => 'text',
+            ], merge: true);
+            $table->getColumn($chave)?->extraCellAttributes([
+                'class' => $classe,
+                'data-erp-fv-mon-col' => $chave,
+            ], merge: true);
+        }
+
+        return $table
             ->recordUrl(null)
             ->recordAction(null)
             ->recordClasses(function (Model $record): string {
@@ -349,7 +391,7 @@ class ListForcaVendasMonitor extends ListRecords
             ->with([
                 'user:id,name',
                 'vendedor:id,nome',
-                'cliente:id,nome_razao',
+                'cliente:id,codigo,nome_razao,apelido_fantasia,cpf_cnpj,cidade_nome,uf,bairro,endereco,numero',
                 'empresa:id,param_pix_habilitar',
                 'pedido' => fn ($q) => $q
                     ->select(['id', 'numero', 'subtotal', 'desconto_valor', 'forma_pagamento'])
@@ -956,6 +998,43 @@ class ListForcaVendasMonitor extends ListRecords
         );
     }
 
+    /**
+     * @param  list<string>|array<int, mixed>  $ocultas
+     */
+    public function salvarMonitorGridColunas(array $ocultas = [], ?string $clienteModo = null, ?array $extras = null): void
+    {
+        $this->monitorColunasOcultas = MonitorVendasGridColunasPreferences::normalize($ocultas);
+        if ($clienteModo !== null) {
+            $this->monitorClienteModo = MonitorVendasGridColunasPreferences::normalizeClienteModo($clienteModo);
+        }
+        if ($extras !== null) {
+            $this->monitorColunasExtras = MonitorVendasGridColunasPreferences::normalizeExtras($extras);
+        }
+        MonitorVendasGridColunasPreferences::save(
+            $this->monitorColunasOcultas,
+            $this->monitorClienteModo,
+            null,
+            null,
+            $this->monitorColunasExtras,
+        );
+        $this->skipRender();
+    }
+
+    public function restaurarMonitorGridColunasPadrao(): void
+    {
+        $this->monitorColunasOcultas = [];
+        $this->monitorColunasExtras = [];
+        $this->monitorClienteModo = MonitorVendasGridColunasPreferences::CLIENTE_NOME;
+        MonitorVendasGridColunasPreferences::save(
+            [],
+            MonitorVendasGridColunasPreferences::CLIENTE_NOME,
+            null,
+            null,
+            [],
+        );
+        $this->skipRender();
+    }
+
     public function updatedFiltroCampo(): void
     {
         // Ao trocar o campo, reinicia o valor conforme o tipo de controle.
@@ -1025,32 +1104,6 @@ class ListForcaVendasMonitor extends ListRecords
             'desconto', 'acrescimo', 'tt_bruto', 'tt_liquido' => 'number',
             default => 'text',
         };
-    }
-
-    /**
-     * Dados para o combobox de busca de clientes (nome / CNPJ) no filtro.
-     *
-     * @return array<int, array{id: string, nome: string, busca: string}>
-     */
-    public function clientesLookupData(): array
-    {
-        return Person::query()
-            ->where('is_cliente', true)
-            ->whereIn('id', ForcaVendasMonitorResource::ordersQuery()->whereNotNull('cliente_id')->distinct()->pluck('cliente_id'))
-            ->orderBy('nome_razao')
-            ->get(['id', 'nome_razao', 'apelido_fantasia', 'cpf_cnpj'])
-            ->map(fn (Person $p): array => [
-                'id' => (string) $p->id,
-                'nome' => (string) $p->nome_razao,
-                'busca' => mb_strtolower(trim(
-                    ($p->nome_razao ?? '') . ' '
-                    . ($p->apelido_fantasia ?? '') . ' '
-                    . ($p->cpf_cnpj ?? '') . ' '
-                    . preg_replace('/\D/', '', (string) $p->cpf_cnpj)
-                ), 'UTF-8'),
-            ])
-            ->values()
-            ->all();
     }
 
     /**

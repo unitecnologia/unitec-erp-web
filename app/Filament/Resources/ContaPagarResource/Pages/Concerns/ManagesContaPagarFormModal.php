@@ -332,61 +332,14 @@ trait ManagesContaPagarFormModal
         $this->closeContaFormFornecedorLookup();
     }
 
-    public function updatedContaFormValor(): void
+    /**
+     * @param  list<array{vencimento?: string, valor_br?: string, valor?: mixed}>  $preview
+     */
+    public function salvarContaFormComPreview(array $preview = [], bool $abrirNovo = false): void
     {
-        if ($this->contaFormRecordId !== null) {
-            return;
-        }
-
-        $this->contaFormParcelasManuais = false;
-        $this->rebuildContaFormParcelasPreview();
-    }
-
-    public function updatedContaFormParcelas(): void
-    {
-        if ($this->contaFormRecordId !== null) {
-            return;
-        }
-
-        $this->contaFormParcelasManuais = false;
-        $this->rebuildContaFormParcelasPreview();
-    }
-
-    public function updatedContaFormVencimento(): void
-    {
-        if ($this->contaFormRecordId !== null) {
-            return;
-        }
-
-        $this->contaFormParcelasManuais = false;
-        $this->rebuildContaFormParcelasPreview();
-        // O datepicker sincroniza no ENTER; remount devolvia o foco ao vencimento.
-        $this->skipRender();
-    }
-
-    public function updatedContaFormIntervalo(): void
-    {
-        if ($this->contaFormRecordId !== null) {
-            return;
-        }
-
-        $this->contaFormParcelasManuais = false;
-        $this->rebuildContaFormParcelasPreview();
-    }
-
-    public function updatedContaFormIntervaloUnidade(): void
-    {
-        if ($this->contaFormRecordId !== null) {
-            return;
-        }
-
-        $this->contaFormParcelasManuais = false;
-        $this->rebuildContaFormParcelasPreview();
-    }
-
-    public function updatedContaFormParcelasPreview($value, ?string $key = null): void
-    {
-        $this->contaFormParcelasManuais = true;
+        $this->contaFormParcelasPreview = $this->normalizarPreviewRecebido($preview);
+        $this->contaFormParcelasManuais = $this->contaFormParcelasPreview !== [];
+        $this->persistirContaForm(abrirNovo: $abrirNovo && $this->contaFormRecordId === null);
     }
 
     protected function rebuildContaFormParcelasPreview(): void
@@ -472,10 +425,10 @@ trait ManagesContaPagarFormModal
         }
 
         $rules = [
-            'contaFormEmissao' => ['required', 'date'],
+            'contaFormEmissao' => ['required', 'string', $this->regraDataBrOuIso()],
             'contaFormDocumento' => ['nullable', 'string', 'max:40'],
             'contaFormFornecedorId' => ['required', 'integer', 'exists:people,id'],
-            'contaFormVencimento' => ['required', 'date'],
+            'contaFormVencimento' => ['required', 'string', $this->regraDataBrOuIso()],
             'contaFormCompetencia' => $this->regraCompetenciaMesAno(),
             'contaFormPlanoContaId' => ['nullable', 'integer'],
             'contaFormHistorico' => ['nullable', 'string', 'max:500'],
@@ -483,8 +436,8 @@ trait ManagesContaPagarFormModal
         ];
 
         if ($this->contaFormRecordId === null) {
-            $rules['contaFormParcelas'] = ['required', 'integer', 'min:1', 'max:120'];
-            $rules['contaFormIntervalo'] = ['required', 'integer', 'min:1', 'max:3650'];
+            $rules['contaFormParcelas'] = ['required', 'regex:/^\d+$/', 'integer', 'min:1', 'max:120'];
+            $rules['contaFormIntervalo'] = ['required', 'regex:/^\d+$/', 'integer', 'min:1', 'max:3650'];
             $rules['contaFormIntervaloUnidade'] = ['required', 'in:meses,dias'];
         }
 
@@ -494,6 +447,10 @@ trait ManagesContaPagarFormModal
                 'contaFormFornecedorId.required' => 'Selecione o fornecedor.',
                 'contaFormEmissao.required' => 'Informe a emissão.',
                 'contaFormVencimento.required' => 'Informe o vencimento.',
+                'contaFormEmissao' => 'Informe a emissão no formato DD/MM/AAAA.',
+                'contaFormVencimento' => 'Informe o vencimento no formato DD/MM/AAAA.',
+                'contaFormParcelas.regex' => 'Informe a quantidade de parcelas entre 1 e 120.',
+                'contaFormIntervalo.regex' => 'Informe o intervalo em dias ou meses.',
                 'contaFormCompetencia' => 'Informe a competência como MM/AAAA (ex.: 11/2026).',
             ],
             [
@@ -511,9 +468,9 @@ trait ManagesContaPagarFormModal
             ],
         );
 
-        $valor = ErpMoney::parseBr($this->contaFormValor);
+        $valor = ErpMoney::tryParseBr($this->contaFormValor);
 
-        if ($valor <= 0) {
+        if ($valor === null || $valor <= 0) {
             Notification::make()
                 ->title('Informe um valor maior que zero.')
                 ->warning()
@@ -539,7 +496,7 @@ trait ManagesContaPagarFormModal
                 $idSelecionar = (int) $conta->getKey();
                 $mensagem = 'Conta alterada.';
             } else {
-                $parcelas = max(1, min(120, (int) $this->contaFormParcelas));
+                $parcelas = (int) $this->contaFormParcelas;
                 $criadas = $this->criarContasDoFormulario($valor, $parcelas);
                 $qtd = count($criadas);
                 $primeira = $criadas[0] ?? null;
@@ -673,35 +630,37 @@ trait ManagesContaPagarFormModal
             ]);
         }
 
-        if (! $this->contaFormParcelasManuais || $this->contaFormParcelasPreview === []) {
-            $this->rebuildContaFormParcelasPreview();
-        }
-
         if ($this->contaFormParcelasPreview === []) {
             return $service->criar([
                 ...$dadosBase,
                 'vencimento' => $this->contaFormVencimento,
                 'valor' => $valor,
                 'parcelas' => $parcelas,
-                'intervalo' => max(1, (int) $this->contaFormIntervalo),
+                'intervalo' => (int) $this->contaFormIntervalo,
                 'intervalo_unidade' => $this->contaFormIntervaloUnidade,
             ]);
+        }
+
+        if (count($this->contaFormParcelasPreview) !== $parcelas) {
+            throw new InvalidArgumentException('A prévia das parcelas não confere com a quantidade informada.');
         }
 
         $lista = [];
         $somaCentavos = 0;
 
         foreach ($this->contaFormParcelasPreview as $i => $row) {
-            $parcelaValor = ErpMoney::parseBr($row['valor_br'] ?? 0);
+            $parcelaValor = ErpMoney::tryParseBr($row['valor_br'] ?? ($row['valor'] ?? null));
             $vencimento = trim((string) ($row['vencimento'] ?? ''));
 
-            if ($parcelaValor <= 0) {
+            if ($parcelaValor === null || $parcelaValor <= 0) {
                 throw new InvalidArgumentException('Parcela '.($i + 1).' com valor inválido.');
             }
 
             if ($vencimento === '') {
                 throw new InvalidArgumentException('Parcela '.($i + 1).' sem vencimento.');
             }
+
+            $service->parseData($vencimento, 'vencimento da parcela '.($i + 1));
 
             $somaCentavos += (int) round($parcelaValor * 100);
             $lista[] = [
@@ -723,7 +682,7 @@ trait ManagesContaPagarFormModal
 
     protected function fillContaFormForCreate(): void
     {
-        $hoje = ErpTimezone::toLocal()->toDateString();
+        $hoje = ErpTimezone::toLocal()->format('d/m/Y');
 
         $this->contaFormRecordId = null;
         $this->contaFormNumero = ContaPagar::nextNumero();
@@ -753,13 +712,13 @@ trait ManagesContaPagarFormModal
     {
         $this->contaFormRecordId = (int) $conta->id;
         $this->contaFormNumero = (string) ($conta->numero ?? '');
-        $this->contaFormEmissao = optional($conta->emissao)?->format('Y-m-d') ?? ErpTimezone::toLocal()->toDateString();
+        $this->contaFormEmissao = optional($conta->emissao)?->format('d/m/Y') ?? ErpTimezone::toLocal()->format('d/m/Y');
         $this->contaFormDocumento = (string) ($conta->documento ?? '');
         $this->contaFormEmpresa = $this->contaFormEmpresaAtual();
         $this->contaFormFornecedorId = (string) ($conta->fornecedor_id ?? '');
         $this->contaFormFornecedorBusca = mb_strtoupper(trim((string) ($conta->fornecedor?->nome_razao ?? '')), 'UTF-8');
         $this->closeContaFormFornecedorLookup();
-        $this->contaFormVencimento = optional($conta->vencimento)?->format('Y-m-d') ?? ErpTimezone::toLocal()->toDateString();
+        $this->contaFormVencimento = optional($conta->vencimento)?->format('d/m/Y') ?? ErpTimezone::toLocal()->format('d/m/Y');
         $this->contaFormCompetencia = Schema::hasColumn('contas_pagar', 'competencia')
             ? ContaPagarCompetencia::formatMesAno($conta->competencia ?? null)
             : '';
@@ -812,6 +771,40 @@ trait ManagesContaPagarFormModal
         if (preg_match('/^(\d{1,2})\/(\d{4})$/', $raw, $m) === 1) {
             $this->contaFormCompetencia = sprintf('%02d/%04d', (int) $m[1], (int) $m[2]);
         }
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $preview
+     * @return list<array{n: int, vencimento: string, valor_br: string}>
+     */
+    private function normalizarPreviewRecebido(array $preview): array
+    {
+        $out = [];
+
+        foreach ($preview as $i => $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $out[] = [
+                'n' => $i + 1,
+                'vencimento' => trim((string) ($row['vencimento'] ?? '')),
+                'valor_br' => trim((string) ($row['valor_br'] ?? $row['valor'] ?? '')),
+            ];
+        }
+
+        return $out;
+    }
+
+    private function regraDataBrOuIso(): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail): void {
+            try {
+                app(ContaPagarCadastroService::class)->parseData((string) $value, 'data');
+            } catch (InvalidArgumentException) {
+                $fail('Informe a data no formato DD/MM/AAAA.');
+            }
+        };
     }
 
     /** @return list<mixed> */

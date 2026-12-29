@@ -41,46 +41,21 @@
                 'wireMethod' => 'toggleSearchField',
                 'closeOnSelect' => false,
             ])
-            <span
-                class="erp-receber__locate-search-field"
-                @if ($clienteLookup)
-                    x-data="{
-                        hideClienteLookup() {
-                            this.$root.querySelectorAll('.erp-cliente-filter-lookup').forEach((el) => {
-                                el.style.display = 'none';
-                            });
-                        }
-                    }"
-                @endif
-            >
+            <span class="erp-receber__locate-search-field" data-erp-receber-search-host>
                 <input
                     type="text"
-                    wire:model.live.debounce.150ms="localSearch"
+                    value="{{ $this->localSearch }}"
                     wire:key="receber-local-search-{{ $clienteLookup ? 'cliente' : 'texto' }}"
-                    @if ($clienteLookup)
-                        wire:focus="openLocalClienteLookup"
-                        wire:keydown.arrow-up.prevent="moveLocalClienteSelection(-1)"
-                        wire:keydown.arrow-down.prevent="moveLocalClienteSelection(1)"
-                        x-on:keydown.enter.prevent="hideClienteLookup(); $wire.handleLocalClienteEnter()"
-                        x-on:keydown.escape.prevent="hideClienteLookup(); $wire.closeLocalClienteLookup()"
-                        x-on:input="if (String($event.target.value || '').trim() === '') { hideClienteLookup(); $wire.closeLocalClienteLookup() }"
-                        data-erp-uppercase
-                        placeholder="DIGITE O NOME DO CLIENTE"
-                    @else
-                        placeholder="DIGITE AQUI SUA PESQUISA"
-                    @endif
+                    data-erp-receber-search
+                    data-cliente-lookup="{{ $clienteLookup ? '1' : '0' }}"
+                    data-lookup-url="{{ route('erp.contas-receber.clientes-lookup') }}"
+                    data-confirmed-term="{{ $this->localClienteConfirmedTerm }}"
+                    @if ($clienteLookup) data-erp-uppercase @endif
+                    placeholder="{{ $clienteLookup ? 'DIGITE O NOME DO CLIENTE' : 'DIGITE AQUI SUA PESQUISA' }}"
                     class="erp-receber__input erp-receber__search-text"
                     autocomplete="off"
                 >
-                @if ($clienteLookup && $this->localClienteLookupOpen && filled($this->localSearch))
-                    @if ($this->localClienteResults !== [])
-                        @include('filament.components.erp.shared.local-cliente-lookup-panel')
-                    @else
-                        <div class="erp-cliente-filter-lookup erp-cliente-filter-lookup--empty">
-                            Nenhum cliente encontrado.
-                        </div>
-                    @endif
-                @endif
+                <div class="erp-receber-search-lookup" wire:ignore></div>
             </span>
         </div>
 

@@ -12,7 +12,7 @@ class ContaPagarCadastroParcelasTest extends TestCase
         $service = new ContaPagarCadastroService();
         $valores = $service->distribuirValor(100.00, 3);
 
-        $this->assertSame([33.34, 33.33, 33.33], $valores);
+        $this->assertSame([33.33, 33.33, 33.34], $valores);
         $this->assertSame(10000, (int) round(array_sum($valores) * 100));
     }
 
@@ -33,6 +33,10 @@ class ContaPagarCadastroParcelasTest extends TestCase
         $this->assertSame('2026-01-31', $preview[0]['vencimento']);
         $this->assertSame('2026-02-28', $preview[1]['vencimento']);
         $this->assertSame('2026-03-31', $preview[2]['vencimento']);
+        $this->assertSame('31/01/2026', $preview[0]['vencimento_br']);
+        $this->assertSame('01/03', $preview[0]['rotulo']);
+        $this->assertSame('03/03', $preview[2]['rotulo']);
+        $this->assertSame([33.33, 33.33, 33.34], array_column($preview, 'valor'));
         $this->assertSame(10000, (int) round(array_sum(array_column($preview, 'valor')) * 100));
     }
 

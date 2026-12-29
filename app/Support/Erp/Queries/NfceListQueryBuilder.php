@@ -14,7 +14,7 @@ class NfceListQueryBuilder
 {
     public function __construct(
         public string $statusFilter = PdvVendaNfce::TAB_TRANSMITIDOS,
-        public string $searchColumn = 'serie',
+        public string $searchColumn = 'numero',
         public string $localSearch = '',
         public string $periodoDe = '',
         public string $periodoAte = '',
@@ -29,7 +29,7 @@ class NfceListQueryBuilder
     {
         return new self(
             statusFilter: PdvVendaNfce::normalizeTabFilter((string) $request->query('status', PdvVendaNfce::TAB_TRANSMITIDOS)),
-            searchColumn: (string) $request->query('campo', 'serie'),
+            searchColumn: (string) $request->query('campo', 'numero'),
             localSearch: trim((string) $request->query('q', '')),
             periodoDe: (string) $request->query('de', ''),
             periodoAte: (string) $request->query('ate', ''),
@@ -91,7 +91,7 @@ class NfceListQueryBuilder
 
         $column = in_array($this->searchColumn, [
             'serie', 'numero', 'chave', 'protocolo', 'cpf', 'caixa', 'usuario', 'vendedor', 'pedido',
-        ], true) ? $this->searchColumn : 'serie';
+        ], true) ? $this->searchColumn : 'numero';
 
         $like = '%'.$term.'%';
         $table = $query->getModel()->getTable();

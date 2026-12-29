@@ -10,6 +10,7 @@ use Filament\Resources\Resource;
 use Filament\Support\Enums\FontWeight;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Table;
 
 class EstoqueTransferenciaResource extends Resource
@@ -36,6 +37,11 @@ class EstoqueTransferenciaResource extends Resource
     {
         return $table
             ->columns([
+                ViewColumn::make('selecionar')
+                    ->label('')
+                    ->view('filament.components.erp.estoque-transferencias.select-cell')
+                    ->alignCenter()
+                    ->width('2.4rem'),
                 TextColumn::make('data')
                     ->label('Data')
                     ->date('d/m/Y')

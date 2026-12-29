@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Erp\AjusteEstoqueListagemReportController;
+use App\Http\Controllers\Erp\EstoqueTransferenciaReportController;
 use App\Http\Controllers\Erp\BoletoPdfReportController;
 use App\Http\Controllers\Erp\AtualizacaoProgressController;
 use App\Http\Controllers\Erp\TiktokMidiaUploadController;
@@ -21,6 +22,7 @@ use App\Http\Controllers\Erp\ExpedicaoSeparacaoReportController;
 use App\Http\Controllers\Erp\ErpWarmUrlsController;
 use App\Http\Controllers\Erp\ErpBrowserResetController;
 use App\Http\Controllers\Erp\DeviceServiceEnsureController;
+use App\Http\Controllers\Erp\MonitorClienteLookupController;
 use App\Http\Controllers\Erp\MonitorPedidosReportController;
 use App\Http\Controllers\Erp\OrcamentoReportController;
 use App\Http\Controllers\Erp\OrdemServicoReportController;
@@ -63,7 +65,14 @@ use App\Http\Controllers\Erp\RhEscalasListagemReportController;
 use App\Http\Controllers\Erp\RhEscalaMensalReportController;
 use App\Http\Controllers\Erp\RhTreinamentosListagemReportController;
 use App\Http\Controllers\Erp\ContaReceberCartoesReportController;
+use App\Http\Controllers\Erp\ContaPagarRelatorioController;
+use App\Http\Controllers\Erp\ContaPagarRelatorioFiltrosController;
+use App\Http\Controllers\Erp\ContaPagarFornecedorLookupController;
+use App\Http\Controllers\Erp\ContaPagarRelatorioFornecedorLookupController;
+use App\Http\Controllers\Erp\ContaReceberClienteLookupController;
+use App\Http\Controllers\Erp\ContaReceberRelatorioClienteLookupController;
 use App\Http\Controllers\Erp\ContaReceberRelatorioController;
+use App\Http\Controllers\Erp\ContaReceberRelatorioFiltrosController;
 use App\Http\Controllers\Erp\ReciboEscPosPrintController;
 use App\Http\Controllers\Erp\ReciboReportController;
 use App\Http\Controllers\Erp\TabularReportController;
@@ -126,10 +135,18 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::get('/admin/erp/ordens-servico/clientes-lookup', OsClienteLookupController::class)
         ->middleware('erp.permission:ordens_servico.access')
         ->name('erp.os.clientes-lookup');
+    Route::get('/admin/erp/contas-receber/clientes-lookup', ContaReceberClienteLookupController::class)
+        ->middleware('erp.permission:contas_receber.access')
+        ->name('erp.contas-receber.clientes-lookup');
+    Route::get('/admin/erp/contas-pagar/fornecedores-lookup', ContaPagarFornecedorLookupController::class)
+        ->middleware('erp.permission:contas_pagar.access')
+        ->name('erp.contas-pagar.fornecedores-lookup');
     Route::get('/admin/erp/forca-vendas/produtos-lookup', FvProdutoLookupController::class)
         ->name('erp.fv.produtos-lookup');
     Route::get('/admin/erp/forca-vendas/clientes-lookup', FvClienteLookupController::class)
         ->name('erp.fv.clientes-lookup');
+    Route::get('/admin/erp/monitor-vendas/clientes-lookup', MonitorClienteLookupController::class)
+        ->name('erp.monitor.clientes-lookup');
     Route::post('/admin/erp/device-service/ensure', DeviceServiceEnsureController::class)
         ->name('erp.device-service.ensure');
     Route::get('/admin/erp/files/{path}', PublicStorageFileController::class)
@@ -207,9 +224,24 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::get('/admin/reports/contas-receber-cartoes', ContaReceberCartoesReportController::class)
         ->middleware('erp.permission:contas_receber.print')
         ->name('erp.reports.contas-receber-cartoes');
+    Route::get('/admin/relatorio-contas-receber', ContaReceberRelatorioFiltrosController::class)
+        ->middleware('erp.permission:contas_receber.print')
+        ->name('erp.reports.contas-receber.filtros');
+    Route::get('/admin/relatorio-contas-receber/clientes-lookup', ContaReceberRelatorioClienteLookupController::class)
+        ->middleware('erp.permission:contas_receber.print')
+        ->name('erp.reports.contas-receber.clientes-lookup');
     Route::get('/admin/reports/contas-receber', ContaReceberRelatorioController::class)
         ->middleware('erp.permission:contas_receber.print')
         ->name('erp.reports.contas-receber');
+    Route::get('/admin/relatorio-contas-pagar', ContaPagarRelatorioFiltrosController::class)
+        ->middleware('erp.permission:contas_pagar.print')
+        ->name('erp.reports.contas-pagar.filtros');
+    Route::get('/admin/relatorio-contas-pagar/fornecedores-lookup', ContaPagarRelatorioFornecedorLookupController::class)
+        ->middleware('erp.permission:contas_pagar.print')
+        ->name('erp.reports.contas-pagar.fornecedores-lookup');
+    Route::get('/admin/reports/contas-pagar', ContaPagarRelatorioController::class)
+        ->middleware('erp.permission:contas_pagar.print')
+        ->name('erp.reports.contas-pagar');
     Route::get('/admin/reports/recibo/{recibo}', ReciboReportController::class)
         ->middleware('erp.permission:recibos.print')
         ->name('erp.reports.recibo');
@@ -222,6 +254,8 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::get('/admin/reports/ajustes-estoque-listagem', AjusteEstoqueListagemReportController::class)
         ->middleware('erp.permission:ajuste_estoque.access')
         ->name('erp.reports.ajustes-estoque-listagem');
+    Route::get('/admin/reports/estoque-transferencia', EstoqueTransferenciaReportController::class)
+        ->name('erp.reports.estoque-transferencia');
     Route::get('/admin/reports/comissao-vendedores', ComissaoVendedoresReportController::class)
         ->middleware('erp.permission:vendas.print')
         ->name('erp.reports.comissao-vendedores');

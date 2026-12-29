@@ -4,7 +4,7 @@
         fn (string $label): string => mb_strtoupper($label, 'UTF-8'),
         $this->searchColumnLabels,
     );
-    $searchColumn = array_key_exists($this->searchColumn, $searchFields) ? $this->searchColumn : 'serie';
+    $searchColumn = array_key_exists($this->searchColumn, $searchFields) ? $this->searchColumn : 'numero';
     $placeholders = [
         'serie' => 'Digite a série',
         'numero' => 'Digite o número',

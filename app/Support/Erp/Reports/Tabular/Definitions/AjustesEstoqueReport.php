@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Support\Erp\ErpContext;
 use App\Support\Erp\ErpSchema;
 use App\Support\Erp\Reports\Tabular\AbstractTabularReport;
+use App\Support\Erp\Reports\Tabular\Concerns\FiltersEstoqueDeposito;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -25,6 +26,8 @@ use Illuminate\Support\Facades\Schema;
  */
 class AjustesEstoqueReport extends AbstractTabularReport
 {
+    use FiltersEstoqueDeposito;
+
     private const ROW_LIMIT = 5000;
 
     private const EPS = 0.0005;
@@ -121,6 +124,7 @@ class AjustesEstoqueReport extends AbstractTabularReport
     {
         return $this->withColumnsField([
             ...$this->periodFilterFields(),
+            ...$this->estoqueDepositoFilterFields(),
             [
                 'key' => 'q',
                 'label' => 'Produto (código/descrição)',
@@ -157,10 +161,11 @@ class AjustesEstoqueReport extends AbstractTabularReport
         $grupo = trim((string) $request->query('grupo', ''));
         $usuarioId = (int) $request->query('usuario', 0);
         $tipoFiltro = $this->resolveTipoFiltro($request->query('tipo'));
+        $estoqueFiltro = $this->resolveEstoqueDepositoFiltro($request);
 
         if (! ErpSchema::hasTable('estoque_movimentacoes')) {
             return $this->result(
-                $this->filtersPayload($request, $de, $ate, $q, $grupo, $usuarioId, $tipoFiltro, $columns),
+                $this->filtersPayload($request, $de, $ate, $q, $grupo, $usuarioId, $tipoFiltro, $estoqueFiltro, $columns),
                 $columns,
                 [],
                 ['Extrato de estoque (estoque_movimentacoes) indisponível nesta instalação.'],
@@ -244,6 +249,10 @@ class AjustesEstoqueReport extends AbstractTabularReport
 
         $this->applyTipoFiltro($query, $tipoFiltro);
 
+        if ($estoqueFiltro !== '' && $estoqueFiltro !== 'todos' && Schema::hasColumn($movTable, 'estoque_id')) {
+            $query->where('m.estoque_id', (int) $estoqueFiltro);
+        }
+
         $totalCount = (clone $query)->toBase()->getCountForPagination();
         $movs = $query->limit(self::ROW_LIMIT)->get();
         $truncated = $totalCount > $movs->count();
@@ -314,6 +323,10 @@ class AjustesEstoqueReport extends AbstractTabularReport
         if ($tipoFiltro !== 'todos') {
             $summary[] = 'TIPO: '.mb_strtoupper($this->tipoOptions()[$tipoFiltro] ?? $tipoFiltro, 'UTF-8');
         }
+        $estoqueResumo = $this->estoqueDepositoSummaryLine($estoqueFiltro);
+        if ($estoqueResumo !== null) {
+            $summary[] = $estoqueResumo;
+        }
 
         $summary[] = 'REGISTROS: '.number_format($totalCount, 0, ',', '.').($truncated ? ' (exibindo '.number_format(count($rows), 0, ',', '.').')' : '');
 
@@ -327,7 +340,7 @@ class AjustesEstoqueReport extends AbstractTabularReport
         }
 
         $result = $this->result(
-            $this->filtersPayload($request, $de, $ate, $q, $grupo, $usuarioId, $tipoFiltro, $columns),
+            $this->filtersPayload($request, $de, $ate, $q, $grupo, $usuarioId, $tipoFiltro, $estoqueFiltro, $columns),
             $columns,
             $rows,
             $summary,
@@ -357,9 +370,10 @@ class AjustesEstoqueReport extends AbstractTabularReport
         string $grupo,
         int $usuarioId,
         string $tipoFiltro,
+        string $estoqueFiltro,
         array $columns,
     ): array {
-        return $this->withEmpresaFilterValue([
+        return $this->withEmpresaFilterValue($this->withEstoqueDepositoFilterValue([
             'de' => $de->toDateString(),
             'ate' => $ate->toDateString(),
             'q' => $q,
@@ -368,7 +382,7 @@ class AjustesEstoqueReport extends AbstractTabularReport
             'tipo' => $tipoFiltro,
             'cols' => $columns,
             'gerar' => '1',
-        ], $request);
+        ], $estoqueFiltro), $request);
     }
 
     private function applyEscopoAjustes(Builder $query): void

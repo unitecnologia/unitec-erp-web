@@ -34,11 +34,17 @@ class EstoqueTransferencia extends Model
         'numero',
         'situacao',
         'modo',
+        'tipo_preco',
+        'valor_total',
         'data',
         'observacoes',
         'usuario_id',
+        'funcionario_id',
+        'plano_conta_id',
         'confirmado_em',
         'confirmado_por',
+        'aceite_por',
+        'aceite_em',
         'idempotencia_token',
         'nfe_saida_id',
         'nfe_entrada_id',
@@ -50,7 +56,9 @@ class EstoqueTransferencia extends Model
     {
         return [
             'data' => 'date',
+            'valor_total' => 'decimal:2',
             'confirmado_em' => 'datetime',
+            'aceite_em' => 'datetime',
             'enviado_em' => 'datetime',
             'recebido_em' => 'datetime',
         ];
@@ -96,6 +104,11 @@ class EstoqueTransferencia extends Model
         return $this->situacao === self::SITUACAO_RASCUNHO;
     }
 
+    public function isCancelada(): bool
+    {
+        return $this->situacao === self::SITUACAO_CANCELADA;
+    }
+
     public function itens(): HasMany
     {
         return $this->hasMany(EstoqueTransferenciaItem::class)->orderBy('item');
@@ -126,8 +139,28 @@ class EstoqueTransferencia extends Model
         return $this->belongsTo(User::class, 'usuario_id');
     }
 
+    public function funcionario(): BelongsTo
+    {
+        return $this->belongsTo(RhFuncionario::class, 'funcionario_id');
+    }
+
+    public function planoConta(): BelongsTo
+    {
+        return $this->belongsTo(PlanoConta::class, 'plano_conta_id');
+    }
+
     public function confirmadoPorUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'confirmado_por');
+    }
+
+    public function aceitePorUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'aceite_por');
+    }
+
+    public function temAceiteEfetivo(): bool
+    {
+        return $this->aceite_em !== null && (int) ($this->aceite_por ?? 0) > 0;
     }
 }
